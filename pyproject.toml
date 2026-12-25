@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autonomous-waf"
+description = "Finds unusual traffic in your AWS WAF logs and writes count-only rules for it"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "awaf/sample/SOURCE.txt"]
+requires-python = ">=3.12"
+dependencies = ["boto3[crt]>=1.41", "duckdb>=1.4,<3"]
+dynamic = ["version"]
+
+[project.scripts]
+awaf = "awaf.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "pytest-xdist"]
+
+[tool.hatch.version]
+path = "awaf/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["awaf"]
+
+[tool.hatch.build.targets.sdist]
+include = ["awaf", "specs", "README.md", "LICENSE", "pyproject.toml"]

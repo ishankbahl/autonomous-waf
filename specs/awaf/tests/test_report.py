@@ -1,0 +1,154 @@
+# Traces: AWAF-REPORT, AWAF-SCORES, AWAF-LIMIT
+import csv
+import json
+import re
+from datetime import timedelta
+
+import pytest
+from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
+
+from awaf import aws_rules, compare, report, run
+from awaf.aws_logs import Logs
+from awaf.messages import note
+from awaf.report import Report
+
+NASTY = '</script><img src=x onerror=alert(1)>"\'&<b>'
+SECRET_PAGE, SECRET_NAME = "/hidden-page-771.php", "SecretTool/9 " + NASTY
+
+
+def build(folder, extra, status_share=1.0, ai=None, notes=(), days=1):
+    con, first = tls_site(extra, 6 + days), DAY - timedelta(days=days - 1)
+    logs = Logs(con, "secret-site.example", first, days, list(notes), {"requests": 34560, "days_of_logs": 7 + days, "firewall_logs": True, "status_share": status_share,
+                "fingerprint_share": 1.0, "stopped_already": 0, "behind_proxy": False, "joined_by_id": True})
+    r = Report(logs, folder, ai=ai)
+    run.run(con, first, days, on_alert=r.add, fits=aws_rules.fits)
+    return r, r.write().read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def made(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("report")
+    r, page = build(folder, tls_scan(SECRET_NAME, TOOL_TLS, path=lambda i: SECRET_PAGE))
+    return folder, r, page
+
+
+def scores_in(page):
+    return json.loads(re.search(r'<script type="application/json" id="base">(.*?)</script>', page, re.S).group(1))
+
+
+def test_scores_hold_no_address_page_browser_name_or_site(made):
+    _, r, page = made
+    text = json.dumps(scores_in(page))
+    assert scores_in(page)["alerts"]
+    for secret in ("99.9.", "10.1.", "hidden-page", "SecretTool", "Mozilla", "secret-site", TOOL_TLS, BROWSER_TLS, "2026"):
+        assert secret not in text
+
+
+def test_scores_only_have_known_fields(made):
+    s = scores_in(made[2])
+    assert set(s) == {"made_by", "demo", "days_checked", "days_of_history", "requests_about", "firewall_logs", "share_with_status", "share_with_fingerprint", "behind_proxy", "joined_by_id", "notes", "limit_only_visitors", "alerts", "would_use"}
+    assert set(s["alerts"][0]) == {"number", "day", "about", "score", "requests_about", "came_back", "visitors_about", "share_failed", "share_limit_stops", "rule_uses", "rule_hits_normal", "normal_requests_about", "ai_says", "mark"}
+    assert (s["requests_about"], s["alerts"][0]["requests_about"], s["alerts"][0]["mark"]) == (35000, 120, None)
+
+
+def test_text_from_visitors_cannot_run_in_the_page(made):
+    page = made[2]
+    assert "<img" not in page and "onerror=alert" in page
+    assert page.count("<script") == 2 and "default-src 'none'" in page and "unsafe" not in page
+    assert not re.search(r'(?:src|href)="(?!#)', page) and " style=" not in page
+
+
+def test_page_shows_no_visitor_address(made):
+    assert "99.9.0." not in made[2] and "10.1.0." not in made[2]
+
+
+def test_each_rule_is_saved_and_only_counts(made):
+    folder, r, _ = made
+    saved = [json.loads(p.read_text(encoding="utf-8")) for p in (folder / "rules").glob("*.json")]
+    assert len(saved) == sum(1 for i in r.items if i["alert"].rule) >= 1
+    assert all(s["Action"] == {"Count": {}} for s in saved)
+
+
+def test_spreadsheet_does_not_run_visitor_text(tmp_path):
+    r, _ = build(tmp_path, tls_scan("=cmd|' /C calc'!A0", TOOL_TLS))
+    rows = list(csv.DictReader(open(next((tmp_path / "requests").glob("*.csv")), encoding="utf-8-sig")))
+    assert rows and all(x["browser_name"].startswith("'=cmd") for x in rows)
+
+
+def test_new_fingerprint_gets_a_warning(tmp_path):
+    _, page = build(tmp_path, tls_scan(CHROME.format(140), TOOL_TLS))
+    assert "never seen here in the days before" in page
+
+
+def test_without_status_it_does_not_claim_a_comparison(tmp_path):
+    r, page = build(tmp_path, tls_scan("x/1", TOOL_TLS, status=0), status_share=0)
+    assert "nothing to compare with" in page and "would have stopped" not in page
+    assert scores_in(page)["alerts"][0]["share_limit_stops"] is None
+
+
+def test_quiet_week_says_so(tmp_path):
+    _, page = build(tmp_path, [], notes=[note("no_ja4")])
+    assert "Nothing unusual was found." in page and note("no_ja4")["what"] in page
+    assert scores_in(page)["alerts"] == [] and scores_in(page)["notes"] == ["no_ja4"]
+
+
+def test_second_run_removes_the_first_runs_files(tmp_path):
+    build(tmp_path, tls_scan("x/1", TOOL_TLS))
+    build(tmp_path, [])
+    assert not list(tmp_path.glob("*/awaf-*"))
+
+
+def test_a_cut_off_run_leaves_no_older_page(tmp_path):
+    r, _ = build(tmp_path, [])
+    Report(r.logs, tmp_path)
+    assert not (tmp_path / "report.html").exists()
+
+
+def test_traffic_that_comes_back_is_one_alert_that_says_so(tmp_path):
+    later = DAY + timedelta(hours=9)
+    r, page = build(tmp_path, tls_scan("x/1", TOOL_TLS) + tls_scan("x/1", TOOL_TLS, at=later))
+    assert len(r.items) == 1 and scores_in(page)["alerts"][0]["came_back"] == 1
+    assert f"1 later burst too, on {later:%d %B at %H:%M}" in page
+
+
+def test_traffic_that_comes_back_much_later_points_to_the_old_rule(tmp_path):
+    visits = [tls_scan("x/1", TOOL_TLS, at=DAY + timedelta(days=d, hours=5)) for d in (-9, -5, 0)]
+    r, page = build(tmp_path, sum(visits, []), days=10)
+    assert [bool(i["aws"]) for i in r.items] == [True, False]
+    assert 'The rule from <a href="#a1">burst 1</a> counts this too' in page and "Every rule we tried" not in page
+
+
+def test_visitors_in_a_burst_that_came_back_are_not_called_missed(tmp_path):
+    one_visitor = lambda at: tls_scan("x/1", TOOL_TLS, clients=1, at=at)
+    r, page = build(tmp_path, tls_scan("x/1", TOOL_TLS) + [(ts, "99.9.7.7", *rest) for ts, _, *rest in one_visitor(DAY + timedelta(hours=9))])
+    assert len(r.items) == 1 and "would not have blocked anyone that this tool did not flag" in page
+
+
+def test_cut_short_lists_say_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(report, "CSV_ROWS", 50)
+    _, page = build(tmp_path, tls_scan("x/1", TOOL_TLS))
+    assert "The first 50 of the 120 requests" in page and "<i>all others</i></td><td>110<" in page
+
+
+@pytest.mark.parametrize("site, shown", [("123456789012:EDFDVBD6EXAMPLE", "CloudFront distribution EDFDVBD6EXAMPLE"), ("123456789012-app/shop/50dc6c495c0c9188", "load balancer shop"), ("www.example.com", "www.example.com")])
+def test_site_is_named_without_the_account_number(site, shown):
+    assert report.site_name(site) == shown
+
+
+# 60 failures in a minute from one visitor: the limit starts at the 51st and lasts 4 hours after the last one.
+def test_failed_request_limit():
+    start = DAY + timedelta(hours=5)
+    rows = [(start + timedelta(seconds=i), "99.9.0.1", "a", "GET", "/x", 404, None) for i in range(60)]
+    rows += [(start + timedelta(hours=h), "99.9.0.1", "a", "GET", "/x", 200, None) for h in (3, 5)]
+    rows += [(start + timedelta(minutes=i), "99.9.0.2", "b", "GET", "/y", 404, None) for i in range(60)]
+    con = tls_site(rows)
+    compare.block(con)
+    assert con.execute("SELECT client, a, b FROM spans").fetchall() == [("99.9.0.1", start + timedelta(seconds=50), start + timedelta(hours=4, seconds=59))]
+    total, shown = compare.only_limit(con, [], DAY, DAY + timedelta(days=1))
+    assert total == 1 and shown[0]["requests"] == 61 and "client" not in shown[0]
+
+
+def test_ai_answers_are_shown_but_change_no_rule(tmp_path):
+    says = lambda con, a: ("likely normal", {"attack": {"reason": "<i>calm</i>"}, "business": None})
+    r, page = build(tmp_path, tls_scan("x/1", TOOL_TLS), ai=says)
+    assert "likely normal" in page and "&lt;i&gt;calm" in page and r.items[0]["aws"]

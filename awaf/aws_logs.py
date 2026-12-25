@@ -1,0 +1,252 @@
+# Reads AWS firewall and access logs from a folder into one events table (2026-12-25)
+import gzip
+import pathlib
+import re
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+import duckdb
+
+from awaf import good_bots, store
+from awaf.messages import Stop, note
+
+MIN_HISTORY = 3
+HEADER = "STRUCT(name VARCHAR, value VARCHAR)[]"
+# Query text and cookies are never named here, so they are never read into the table.
+WAF_COLUMNS = {"timestamp": "BIGINT", "action": "VARCHAR", "httpSourceName": "VARCHAR", "httpSourceId": "VARCHAR", "ja4Fingerprint": "VARCHAR", "labels": "STRUCT(name VARCHAR)[]",
+               "httpRequest": f"STRUCT(clientIp VARCHAR, headers {HEADER}, uri VARCHAR, httpMethod VARCHAR, requestId VARCHAR)"}
+CLOUDFRONT = ["date", "time", "c-ip", "cs-method", "cs-uri-stem", "sc-status", "cs(User-Agent)", "x-edge-request-id"]
+ALB = r'^(\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) "([^"]*)" "([^"]*)" (\S+) (\S+) (\S+) "([^"]*)"'
+ALB_FIELDS = ["type", "time", "elb", "client", "target", "t1", "t2", "t3", "status", "target_status", "got", "sent", "request", "ua", "cipher", "tls", "group", "trace"]
+ACCESS = "ts TIMESTAMP, site VARCHAR, ip VARCHAR, id VARCHAR, status INTEGER, ua VARCHAR, method VARCHAR, path VARCHAR"
+
+
+@dataclass
+class Logs:
+    con: object
+    site: str
+    first_day: datetime
+    days: int
+    notes: list = field(default_factory=list)
+    facts: dict = field(default_factory=dict)
+
+
+def first_line(path):
+    try:
+        with open(path, "rb") as raw:
+            zipped = raw.read(2) == b"\x1f\x8b"
+        with (gzip.open(path, "rb") if zipped else open(path, "rb")) as f:
+            line, fields = f.readline(200_000), b""
+            if line.startswith(b"#Version"):
+                fields = f.readline(20_000)
+        return line.decode("utf-8", "replace"), fields.decode("utf-8", "replace").strip()
+    except (OSError, EOFError):
+        return "", ""
+
+
+def kind(path):
+    line, fields = first_line(path)
+    if line.startswith("PAR1"):
+        return "parquet"
+    if line.startswith("{"):
+        if '"httpRequest"' in line and '"webaclId"' in line:
+            return "waf" if line.count('"webaclId"') == 1 else "waf_joined"
+        return "cloudfront_json" if '"cs-uri-stem"' in line or '"x-edge-request-id"' in line else None
+    if line.startswith("#Version") and "cs-uri-stem" in fields:
+        return fields
+    return "alb" if re.match(ALB, line) else None
+
+
+def sort_files(folder):
+    paths = [p for p in pathlib.Path(folder).rglob("*") if p.is_file() and not p.name.startswith(".") and not p.name.endswith(".part")]
+    found = {}
+    with ThreadPoolExecutor(16) as pool:
+        for path, name in zip(paths, pool.map(kind, paths)):
+            if name:
+                found.setdefault(name, []).append(str(path))
+    return found
+
+
+def damaged(path):
+    try:
+        with open(path, "rb") as raw:
+            if raw.read(2) != b"\x1f\x8b":
+                return False
+        with gzip.open(path, "rb") as f:
+            while f.read(1 << 20):
+                pass
+        return False
+    except (OSError, EOFError, zlib.error):
+        return True
+
+
+def header(name):
+    return f"list_filter(httpRequest.headers, lambda h: lower(h.name) = '{name}')[1].value"
+
+
+def read_waf(con, files, joined=()):
+    con.execute("CREATE OR REPLACE TABLE waf (ts TIMESTAMP, action VARCHAR, source VARCHAR, site VARCHAR, ip VARCHAR, id VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, ja4 VARCHAR, forwarded VARCHAR, behind BOOLEAN, verified BOOLEAN)")
+    for paths, shape in ((files, "newline_delimited"), (joined, "unstructured")):
+        if paths:
+            con.execute(f"""INSERT INTO waf SELECT epoch_ms("timestamp"), action, httpSourceName, coalesce(httpSourceId, '-'), httpRequest.clientIp, httpRequest.requestId, {header('user-agent')},
+                httpRequest.httpMethod, split_part(httpRequest.uri, '?', 1), nullif(nullif(ja4Fingerprint, ''), '-'),
+                coalesce({header('cf-connecting-ip')}, trim(string_split({header('x-forwarded-for')}, ',')[-1])),
+                {header('x-amz-cf-id')} IS NOT NULL OR {header('cf-connecting-ip')} IS NOT NULL,
+                coalesce(list_has_any(list_transform(labels, lambda l: l.name), ['awswaf:managed:aws:bot-control:bot:verified', 'awswaf:managed:aws:bot-control:bot:web_bot_auth:verified']), FALSE)
+                FROM read_json(?, format='{shape}', columns={WAF_COLUMNS}, ignore_errors={'true' if shape == 'newline_delimited' else 'false'}) WHERE "timestamp" IS NOT NULL""", [list(paths)])
+
+
+# CloudFront writes a space in a browser name as %20, and some older files do it twice.
+def cloudfront_select(source):
+    ua = "url_decode(\"cs(User-Agent)\")"
+    return f"""SELECT try_cast("date" || ' ' || "time" AS TIMESTAMP), coalesce(nullif(regexp_extract(filename, '([A-Z0-9]{{8,}})[./]\\d{{4}}[-/]\\d\\d[-/]\\d\\d', 1), ''), '-'), "c-ip", "x-edge-request-id", coalesce(try_cast("sc-status" AS INTEGER), 0),
+        nullif(CASE WHEN contains({ua}, '%20') THEN url_decode({ua}) ELSE {ua} END, '-'), "cs-method", split_part("cs-uri-stem", '?', 1) FROM {source}"""
+
+
+# Load balancers write a quote mark as \x22 and a backslash as \x5C.
+def plain(field):
+    return f"""replace(replace({field}, '\\x22', '"'), '\\x5C', '\\')"""
+
+
+def read_access(con, found):
+    con.execute(f"CREATE OR REPLACE TABLE access ({ACCESS})")
+    if files := found.get("cloudfront_json"):
+        cols = {c: "VARCHAR" for c in CLOUDFRONT}
+        con.execute(f"INSERT INTO access {cloudfront_select(f'read_json(?, format=$$newline_delimited$$, columns={cols}, ignore_errors=true, filename=true)')}", [files])
+    for fields, files in found.items():
+        if fields.startswith("#Fields:"):
+            # This line comes from the log file, so only names we know may go into the query.
+            raw = fields.removeprefix("#Fields:").split()
+            names = [n if n in CLOUDFRONT and raw.index(n) == i else f"unused_{i}" for i, n in enumerate(raw)]
+            missing = [c for c in CLOUDFRONT if c not in names]
+            cols = ", ".join(f"NULL::VARCHAR AS \"{c}\"" for c in missing)
+            types = {n: "VARCHAR" for n in names}
+            source = f"read_csv(?, delim='\t', header=false, skip=2, quote='', escape='', auto_detect=false, columns={types}, null_padding=true, ignore_errors=true, filename=true)"
+            con.execute(f"INSERT INTO access {cloudfront_select(f'(SELECT *{", " + cols if cols else ""} FROM {source})')}", [files])
+    if files := found.get("alb"):
+        con.execute(f"""INSERT INTO access SELECT try_cast(replace(f."time", 'Z', '') AS TIMESTAMP), f.elb, regexp_extract(f.client, '^\\[?(.*?)\\]?:\\d+$', 1), f.trace, coalesce(try_cast(f.status AS INTEGER), 0),
+            nullif({plain('f.ua')}, '-'), split_part(f.request, ' ', 1), regexp_extract({plain('f.request')}, '^\\S+ [a-zA-Z]+://[^/]*(/[^?]*?)(?:\\?.*)?(?: HTTP/[0-9.]+)?$', 1)
+            FROM (SELECT regexp_extract(line, ?, {ALB_FIELDS}) AS f FROM read_csv(?, delim='\x01', header=false, quote='', escape='', auto_detect=false, columns={{'line': 'VARCHAR'}}, ignore_errors=true)) WHERE f."time" <> ''""", [ALB, files])
+    con.execute("DELETE FROM access WHERE ts IS NULL OR ip IS NULL")
+
+
+def pick_site(con, table, wanted):
+    sites = con.execute(f"SELECT site, count(*) FROM {table} GROUP BY 1 ORDER BY 2 DESC, 1").fetchall()
+    names = [s for s, _ in sites]
+    if wanted and wanted not in names:
+        raise Stop("no_such_site", site=wanted, names=", ".join(names[:10]))
+    return wanted or names[0], names
+
+
+# A load balancer keeps one trace id for several requests when the visitor sends its own, so repeats are paired up in time order.
+def add_status(con):
+    con.execute("CREATE OR REPLACE TABLE a AS SELECT *, row_number() OVER (PARTITION BY key ORDER BY ts) AS rn FROM (SELECT ts, ip, path, status, coalesce(nullif(regexp_extract(id, 'Root=([^;]+)', 1), ''), id) AS key FROM access)")
+    con.execute("CREATE OR REPLACE TABLE w AS SELECT * REPLACE (coalesce(nullif(regexp_extract(id, 'Root=([^;]+)', 1), ''), id) AS id), row_number() OVER (PARTITION BY coalesce(nullif(regexp_extract(id, 'Root=([^;]+)', 1), ''), id) ORDER BY ts) AS rn FROM visits")
+    span = con.execute("SELECT min(ts), max(ts) FROM a").fetchone()
+    both, same = con.execute("SELECT count(*), count(*) FILTER (id IN (SELECT key FROM a)) FROM w WHERE ts BETWEEN ? AND ?", span).fetchone()
+    by_id = both == 0 or same >= 0.5 * both
+    if by_id:
+        con.execute("CREATE OR REPLACE TABLE joined AS SELECT w.* EXCLUDE (rn), a.status FROM w LEFT JOIN a ON w.id = a.key AND w.rn = a.rn")
+    else:
+        # Access logs are stamped when the answer went out and only to the second, so the match may be slightly later than the request.
+        con.execute("""CREATE OR REPLACE TABLE joined AS SELECT w.* EXCLUDE (rn), CASE WHEN a.ts <= w.ts + INTERVAL 60 SECOND THEN a.status END AS status
+            FROM w ASOF LEFT JOIN (SELECT ts + INTERVAL 1 SECOND AS late, * FROM a) a ON w.ip = a.ip AND w.path = a.path AND a.late >= w.ts""")
+    con.execute("DROP TABLE a; DROP TABLE w")
+    return by_id
+
+
+def full_days(con, table):
+    first, last = con.execute(f"SELECT min(ts), max(ts) FROM {table}").fetchone()
+    midnight = lambda t: t.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = midnight(first) if first - midnight(first) < timedelta(hours=1) else midnight(first) + timedelta(days=1)
+    end = midnight(last) + timedelta(days=1) if midnight(last) + timedelta(days=1) - last < timedelta(hours=1) else midnight(last)
+    return start, end
+
+
+def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=()):
+    folder = pathlib.Path(folder)
+    if not folder.is_dir():
+        raise Stop("no_folder", folder=folder)
+    found = sort_files(folder)
+    parquet = found.pop("parquet", None)
+    if not found:
+        raise Stop("only_parquet" if parquet else "no_files", folder=folder)
+    try:
+        con = store.connect(memory, threads, db, only=folder)
+    except duckdb.IOException:
+        raise Stop("file_in_use", folder=pathlib.Path(db).parent)
+    try:
+        return prepare(con, folder, found, site, list(notes))
+    except BaseException as error:
+        con.close()
+        if isinstance(error, duckdb.IOException):
+            bad = [p for p in sum(found.values(), []) if damaged(p)]
+            if bad:
+                raise Stop("damaged_files", files=", ".join(bad[:5]) + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")) from None
+        raise
+
+
+def prepare(con, folder, found, site, notes):
+    firewall = "waf" in found or "waf_joined" in found
+    read_access(con, found)
+    has_access = con.execute("SELECT count(*) > 0 FROM access").fetchone()[0]
+    if firewall:
+        read_waf(con, found.get("waf", []), found.get("waf_joined", []))
+        chosen, names = pick_site(con, "waf", site)
+        stopped = con.execute("SELECT count(*) FROM waf WHERE site = ? AND action <> 'ALLOW'", [chosen]).fetchone()[0]
+        source, behind = con.execute("SELECT mode(source), avg(behind::INT) > 0.5 FROM waf WHERE site = ?", [chosen]).fetchone()
+        proxy = bool(behind) and source != "CF"
+        client = "coalesce(nullif(forwarded, ''), ip)" if proxy else "ip"
+        con.execute(f"CREATE OR REPLACE TABLE visits AS SELECT ts, ip, id, {client} AS client, ua, method, path, {'NULL::VARCHAR' if proxy else 'ja4'} AS ja4, verified FROM waf WHERE site = ? AND action = 'ALLOW' AND ip IS NOT NULL", [chosen])
+        con.execute("DROP TABLE waf")
+        if not con.execute("SELECT count(*) FROM visits").fetchone()[0]:
+            raise Stop("no_visitor_requests")
+        if has_access:
+            con.execute("CREATE OR REPLACE TABLE here AS SELECT * FROM access WHERE ends_with(?, site)", [chosen])
+            if con.execute("SELECT count(*) FROM here").fetchone()[0]:
+                con.execute("DROP TABLE access; ALTER TABLE here RENAME TO access")
+            by_id = add_status(con)
+            share = con.execute("SELECT avg((status IS NOT NULL)::INT) FROM joined").fetchone()[0]
+            if not by_id:
+                notes.append(note("ids_differ"))
+            if share < 0.9:
+                notes.append(note("some_status", share=f"{share:.0%}"))
+        else:
+            con.execute("CREATE OR REPLACE TABLE joined AS SELECT *, NULL::INTEGER AS status FROM visits")
+            share, by_id = 0, None
+            notes.append(note("no_access_logs"))
+        if proxy:
+            notes.append(note("proxy"))
+        if stopped:
+            notes.append(note("blocked_already", n=f"{stopped:,}"))
+    else:
+        if not has_access:
+            raise Stop("wrong_shape", place=folder)
+        chosen, names = pick_site(con, "access", site)
+        con.execute("CREATE OR REPLACE TABLE joined AS SELECT ts, ip AS client, ua, method, path, NULL::VARCHAR AS ja4, FALSE AS verified, status FROM access WHERE site = ?", [chosen])
+        stopped, proxy, share, by_id = 0, False, 1, None
+        notes.append(note("only_access_logs"))
+        if "alb" in found:
+            notes.append(note("alb_only"))
+    if len(names) > 1:
+        notes.append(note("other_sites", n=len(names), site=chosen, names=", ".join(n for n in names if n != chosen)[:300]))
+    start, end = full_days(con, "joined")
+    have = max((end - start).days, 0)
+    if have < MIN_HISTORY + 1:
+        raise Stop("too_few_days", have=have, need=MIN_HISTORY + 1, history=MIN_HISTORY)
+    select = f"SELECT ts, client, ua, method, path, coalesce(status, 0) AS status, ja4, verified FROM joined WHERE ts >= TIMESTAMP '{start}' AND ts < TIMESTAMP '{end}'"
+    con.execute(f"CREATE OR REPLACE TABLE events AS {store.finish(select, ja4='ja4', good_bot=f'(verified OR {good_bots.sql()})')} ORDER BY ts")
+    con.execute("DROP TABLE joined; DROP TABLE IF EXISTS access; DROP TABLE IF EXISTS visits; CHECKPOINT")
+    total, ja4, hours = con.execute("SELECT count(*), avg((ja4 IS NOT NULL)::INT), count(DISTINCT time_bucket(INTERVAL 1 HOUR, ts)) FROM events").fetchone()
+    if firewall and not proxy and ja4 < 0.5:
+        notes.append(note("no_ja4"))
+    if 0 < have * 24 - hours <= have * 12:
+        notes.append(note("gaps", hours=have * 24 - hours))
+    history = min(7, have - 1)
+    if history < 7:
+        notes.append(note("short_history", days=history))
+    first_day = start + timedelta(days=history)
+    return Logs(con, chosen, first_day, (end - first_day).days, notes, {
+        "requests": total, "days_of_logs": have, "firewall_logs": firewall, "status_share": round(share, 3), "fingerprint_share": round(ja4, 3), "stopped_already": stopped, "behind_proxy": proxy, "joined_by_id": by_id})

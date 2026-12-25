@@ -1,0 +1,78 @@
+# Attacks that copy a normal browser name but not its connection fingerprint (2026-12-25)
+from datetime import timedelta
+
+from awaf import detect, rules, run
+from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
+
+
+# Traces: AWAF-JA4
+def test_attack_behind_a_common_browser_name_gets_a_fingerprint_rule():
+    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS))
+    alerts = run.run(con, DAY, 1)
+    assert [a.rule for a in alerts] == [rules.Rule(ja4=TOOL_TLS)]
+    assert alerts[0].replay.normal_hits == 0
+    s, v = alerts[0].rule.sql()
+    assert con.execute(f"SELECT count(*) FILTER (net = '99.9'), count(*) FILTER (net <> '99.9') FROM events WHERE {s}", v).fetchone() == (120, 0)
+
+
+# Traces: AWAF-JA4
+def test_same_attack_without_fingerprints_has_no_safe_rule():
+    alerts = run.run(tls_site(tls_scan(CHROME.format(140), None), tls="NULL"), DAY, 1)
+    assert alerts and all(a.rule is None for a in alerts)
+
+
+# Traces: AWAF-JA4
+def test_browser_fingerprint_is_never_a_rule():
+    alerts = run.run(tls_site(tls_scan(CHROME.format(140), BROWSER_TLS)), DAY, 1)
+    assert alerts and all(a.rule is None for a in alerts)
+
+
+# Traces: AWAF-JA4
+def test_new_browser_version_with_a_new_fingerprint_is_left_alone():
+    con = tls_site([])
+    con.execute("UPDATE events SET ua = ?, ja4 = 't13d1517h2_new_new' WHERE ts >= ?", [CHROME.format(141), DAY + timedelta(hours=9)])
+    assert run.run(con, DAY, 1) == []
+
+
+# Traces: AWAF-JA4
+def test_claiming_a_new_browser_version_blocks_the_fingerprint_rule_only():
+    alerts = run.run(tls_site(tls_scan(CHROME.format(141), TOOL_TLS, path=lambda i: "/.git/config")), DAY, 1)
+    assert alerts[0].rule.paths == ("/.git/config",) and alerts[0].rule.ja4 is None
+
+
+# Traces: AWAF-JA4
+def test_fingerprint_alone_is_not_enough_when_nothing_failed():
+    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=400, path=lambda i: "/search", status=200))
+    alerts = run.run(con, DAY, 1)
+    assert len(alerts) == 1 and alerts[0].rule.ja4 == TOOL_TLS
+    assert alerts[0].rule.ua or alerts[0].rule.paths
+
+
+# Traces: AWAF-JA4
+def test_fingerprints_are_ignored_until_the_history_has_them():
+    con = tls_site([], tls=f"CASE WHEN i > 7 * 4320 THEN '{BROWSER_TLS}' END")
+    assert detect.build_baseline(con, DAY)["ja4_share"] == 0
+    assert run.run(con, DAY, 1) == []
+
+
+# Traces: AWAF-JA4
+def test_v6_addresses_group_by_network():
+    con = tls_site([(DAY, "2001:db8:1::5", "x", "GET", "/", 200, None)])
+    assert con.execute("SELECT net FROM events WHERE ua = 'x'").fetchone()[0] == "2001:db8"
+
+
+# Traces: AWAF-ONE-ALERT
+def test_a_scan_over_many_new_pages_is_one_alert():
+    pages = [f"/probe{chr(97 + i)}.php" for i in range(12)]
+    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=480, clients=240, path=lambda i: pages[i % 12]))
+    alerts = run.run(con, DAY, 1)
+    assert [(a.flag.kind, a.flag.n) for a in alerts] == [("ja4", 480)]
+    assert alerts[0].rule.ja4 == TOOL_TLS and alerts[0].replay.passed
+
+
+# Traces: AWAF-ONE-ALERT
+def test_folding_never_trades_rules_for_one_visitor_without_a_rule():
+    rows = [r for k in range(4) for r in tls_scan(f"tool{k}/1", None, n=60, clients=1, path=lambda i, k=k: f"/part{k}{chr(97 + i % 3)}.php")]
+    con = tls_site(rows, tls="NULL")
+    alerts = run.run(con, DAY, 1)
+    assert alerts and any(a.rule for a in alerts) and all(a.rule for a in alerts if a.flag.kind != "client")

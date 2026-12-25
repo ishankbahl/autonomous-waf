@@ -1,0 +1,107 @@
+import pathlib
+import sys
+from datetime import datetime, timedelta
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
+from awaf import detect, rules, run, store
+
+DAY = datetime(2026, 1, 8)
+CHROME = "Mozilla/5.0 Chrome/140"
+
+
+def site(extra, history_days=7):
+    con = store.connect("1GB", 2)
+    con.execute("CREATE TABLE raw (ts TIMESTAMP, client VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, status INTEGER)")
+    con.execute(f"""INSERT INTO raw SELECT TIMESTAMP '{DAY}' - INTERVAL {history_days} DAY + INTERVAL (i * 20) SECOND, '10.1.' || (i % 300),
+        '{CHROME}', 'GET', CASE i % 3 WHEN 0 THEN '/' WHEN 1 THEN '/search' ELSE '/item/' || i END, 200 FROM range({(history_days + 1) * 4320}) t(i)""")
+    if extra:
+        con.executemany("INSERT INTO raw VALUES (?, ?, ?, ?, ?, ?)", extra)
+    con.execute(f"CREATE TABLE events AS {store.finish('SELECT * FROM raw')}")
+    return con
+
+
+def scan(ua, n, clients, path, at=DAY + timedelta(hours=5), status=404):
+    return [(at + timedelta(seconds=i), f"99.9.{i % clients}", ua, "GET", path(i), status) for i in range(n)]
+
+
+# Traces: AWAF-FLAG
+def test_quiet_day_has_no_flags():
+    assert run.run(site([]), DAY, 1) == []
+
+
+# Traces: AWAF-FLAG
+def test_one_client_asking_for_unknown_pages_is_flagged():
+    alerts = run.run(site(scan("scanner/1", 200, 1, lambda i: f"/x{i}.php")), DAY, 1)
+    assert len(alerts) == 1
+    assert alerts[0].rule == rules.Rule(ua="scanner/1")
+
+
+# Traces: AWAF-FLAG
+def test_scan_spread_over_many_clients_is_flagged():
+    alerts = run.run(site(scan("spread/1", 60, 60, lambda i: "/.git/config")), DAY, 1)
+    assert alerts[0].flag.facts["clients"] == 60
+    assert alerts[0].rule is not None
+
+
+# Traces: AWAF-BASELINE
+def test_same_day_traffic_is_not_in_its_own_baseline():
+    con = site(scan("late/1", 50, 1, lambda i: f"/y{i}"))
+    detect.build_baseline(con, DAY)
+    assert con.execute("SELECT count(*) FROM hist WHERE ua = 'late/1' OR ts >= ?", [DAY]).fetchone()[0] == 0
+
+
+# Traces: AWAF-REPLAY
+def test_common_browser_name_alone_is_never_a_rule():
+    alerts = run.run(site(scan(CHROME, 60, 60, lambda i: "/.git/config")), DAY, 1)
+    assert alerts and all(a.rule is None or a.rule.paths == ("/.git/config",) for a in alerts)
+
+
+# Traces: AWAF-REPLAY
+def test_rule_that_hits_a_good_crawler_is_rejected():
+    bot = "Mozilla/5.0 (compatible; Googlebot/2.1)"
+    con = site([(DAY - timedelta(days=2), "66.249.1", bot, "GET", "/old", 200)] + scan(bot, 80, 40, lambda i: "/old"))
+    base = detect.build_baseline(con, DAY)
+    detect.score_range(con, DAY, DAY + timedelta(days=1), base)
+    con.execute("CREATE TEMP TABLE suspects AS SELECT * FROM cur WHERE ua = ?", [bot])
+    result = rules.replay(con, [rules.Rule(ua=bot)], base["days"])[0]
+    assert result.good_bot_hits == 1 and not result.passed
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("hits,ok", [(10, True), (11, False)])
+def test_limit_is_one_in_ten_thousand(hits, ok):
+    assert rules.Replay(7, 100_000, hits, 0, 1.0).passed is ok
+
+
+# Traces: AWAF-REPLAY
+def test_short_history_is_reported():
+    alerts = run.run(site(scan("scanner/1", 200, 1, lambda i: f"/x{i}.php"), history_days=3), DAY, 1)
+    assert alerts[0].history_days == pytest.approx(3, abs=0.1)
+
+
+# Traces: AWAF-NO-IP
+def test_rule_fields_have_no_address():
+    alerts = run.run(site(scan("scanner/1", 200, 1, lambda i: f"/x{i}.php")), DAY, 1)
+    assert set(alerts[0].rule.as_dict()) <= {"user_agent", "method", "paths", "path_starts_with", "tls_fingerprint"}
+    assert "99.9" not in str(alerts[0].rule)
+
+
+# Traces: AWAF-REPLAY
+def test_new_version_of_a_common_browser_is_replayed_as_that_browser():
+    con = site([])
+    con.execute(f"UPDATE events SET ua = 'Mozilla/5.0 Chrome/141' WHERE ts >= TIMESTAMP '{DAY}' + INTERVAL 9 HOUR")
+    detect.build_baseline(con, DAY)
+    con.execute("CREATE TEMP TABLE suspects AS SELECT * FROM events WHERE ua = 'Mozilla/5.0 Chrome/141'")
+    result = rules.replay(con, [rules.Rule(ua="Mozilla/5.0 Chrome/141")], 7)[0]
+    assert result.normal_hits == 30240
+    assert not result.passed
+    assert run.run(con, DAY, 1) == []
+
+
+# Traces: AWAF-REPLAY
+def test_new_browser_version_can_be_blocked_on_a_page_nobody_else_uses():
+    alerts = run.run(site(scan("Mozilla/5.0 Chrome/141", 60, 60, lambda i: "/.git/config")), DAY, 1)
+    assert alerts[0].rule is not None
+    assert alerts[0].rule.paths == ("/.git/config",)

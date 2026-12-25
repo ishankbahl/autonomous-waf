@@ -1,0 +1,46 @@
+ours: recorded attacks 24/60; by tool 6.0/17
+rate limit: recorded attacks 0/60; by tool 0.0/17
+failed-request limit: recorded attacks 15/60; by tool 7.4/17
+half stopped, ours: recorded attacks 19/60; by tool 3.2/17
+half stopped, rate limit: recorded attacks 0/60; by tool 0.0/17
+half stopped, failed-request limit: recorded attacks 14/60; by tool 6.4/17
+half stopped, failed-request limit of 10: recorded attacks 48/60; by tool 12.0/17
+half stopped, list of script names: recorded attacks 15/60; by tool 3.0/17
+list of script names: normal hit 0.0124%, visitors 90
+held 2018-03-17 2018-03-31 14 days; rate limit used: 5000 ; failed-request limit used: 50
+attacks                              n  alert  caught  limit  failed  stop%  lim%  fail%  only missing pages
+generated, 1 visitor                 4      0       0      0       0      0     0      0                   0
+generated, 10 or more visitors       7      6       3      0       0     41     0      0                   0
+generated: password guessing         6      3       3      0       0     48     0      0                   0
+generated: scraping                  5      3       0      0       0      0     0      0                   0
+honeypot: scan                      56     27      23      0      12     34     0     17                  22
+lab: ai agent                        1      1       1      0       1     10     0     92                   0
+lab: manual                          1      0       0      0       0      0     0      0                   0
+lab: scan                            2      2       0      0       2      1     0     87                   0
+recorded, 1 visitor                 49     23      22      0      15     35     0     25                  20
+recorded, 10 or more visitors        5      3       2      0       0     39     0      0                   2
+recorded, 2 to 9 visitors            6      4       0      0       0      0     0      0                   0
+  limit     5: attacks  64  normal hit 95.6675%  visitors 11164
+  limit    10: attacks  61  normal hit 90.6187%  visitors 10771
+  limit    20: attacks  53  normal hit 78.8388%  visitors 9295
+  limit    50: attacks  19  normal hit 45.0619%  visitors 5273
+  limit   100: attacks  16  normal hit 20.3274%  visitors 2410
+  limit   200: attacks   7  normal hit 4.2064%  visitors 440
+  limit   300: attacks   6  normal hit 0.9648%  visitors 79
+  limit   500: attacks   4  normal hit 0.0695%  visitors 9
+  limit  1000: attacks   1  normal hit 0.0000%  visitors 0
+  limit  2000: attacks   1  normal hit 0.0000%  visitors 0
+  limit  5000: attacks   0  normal hit 0.0000%  visitors 0
+  failed     5: attacks  55  normal hit 0.5579%  visitors 57
+  failed    10: attacks  50  normal hit 0.2629%  visitors 23
+  failed    20: attacks  34  normal hit 0.0154%  visitors 6
+  failed    50: attacks  15  normal hit 0.0000%  visitors 0
+  failed   100: attacks  12  normal hit 0.0000%  visitors 0
+  failed   200: attacks   7  normal hit 0.0000%  visitors 0
+  failed   300: attacks   5  normal hit 0.0000%  visitors 0
+  failed   500: attacks   3  normal hit 0.0000%  visitors 0
+  failed  1000: attacks   1  normal hit 0.0000%  visitors 0
+  failed  2000: attacks   1  normal hit 0.0000%  visitors 0
+  failed  5000: attacks   0  normal hit 0.0000%  visitors 0
+alerts 57; on library traffic 16 = 1.14 a day, 2 with a rule
+normal hit after drafting: attack rules 0.0049%, all rules 0.0064%, good crawler hits 0

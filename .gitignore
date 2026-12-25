@@ -1,0 +1,11 @@
+data/
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+results/raw/
+.claude/plans/
+awaf-data/
+awaf-report/
+awaf-demo/
+awaf-error.txt

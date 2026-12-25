@@ -1,0 +1,8 @@
+e3b0c44298fc1c14 *awaf/__init__.py
+7eed7143934305e9 *awaf/detect.py
+d5d84a340368aa18 *awaf/review.py
+9bfec347564b6def *awaf/rules.py
+a4613264181e3c6a *awaf/run.py
+405a2109f5588a40 *awaf/store.py
+75e86c76e04fe7c9 *bench/score.py
+1552036d8bede16e *data/mixed/mixed.parquet

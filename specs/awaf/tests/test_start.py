@@ -1,0 +1,384 @@
+# Traces: AWAF-READONLY, AWAF-EASY-START, AWAF-MESSAGES
+import builtins
+import io
+import json
+import re
+import sys
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from botocore import exceptions as problems
+from conftest import BROWSER_TLS, CHROME, TOOL_TLS
+from fake_aws import ACCESS_BUCKET, BALANCER, DIST, FIREWALL_BUCKET, FakeAws, acl_arn
+
+from awaf import aws_setup, cli, messages
+from bench import aws_files
+
+TODAY = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+DAYS = 9
+S3 = f"arn:aws:s3:::{FIREWALL_BUCKET}"
+
+
+def traffic(days=DAYS):
+    rows = []
+    for i in range(days * 288):
+        t = TODAY - timedelta(days=days) + timedelta(minutes=5 * i)
+        rows.append({"ts": t, "ip": f"10.1.0.{i % 250}", "ua": CHROME.format(140), "path": ("/", "/search", f"/item/{i}")[i % 3], "status": 200, "ja4": BROWSER_TLS})
+    at = TODAY - timedelta(hours=5)
+    rows += [{"ts": at + timedelta(seconds=i), "ip": f"99.9.0.{i % 60}", "ua": "scanner/1.0", "path": f"/old{chr(97 + i % 26)}{chr(97 + i // 26)}.php", "status": 404, "ja4": TOOL_TLS} for i in range(300)]
+    return [r | {"i": i, "method": "GET"} for i, r in enumerate(sorted(rows, key=lambda r: r["ts"]))]
+
+
+@pytest.fixture(scope="session")
+def files(tmp_path_factory):
+    root, rows = tmp_path_factory.mktemp("made"), traffic()
+    aws_files.write_waf(root / "waf", rows, minutes=60)
+    aws_files.write_waf(root / "waf-alb", rows, minutes=60, source="ALB", site=f"123456789012-{BALANCER}")
+    for shape in ("tsv", "json", "alb"):
+        aws_files.write_access(root / shape, rows, shape)
+    return root
+
+
+@pytest.fixture
+def cloud(files, monkeypatch, tmp_path):
+    fake = FakeAws()
+    fake.firewall(S3)
+    fake.upload(FIREWALL_BUCKET, files / "waf")
+    fake.legacy = {"Enabled": True, "IncludeCookies": False, "Bucket": f"{ACCESS_BUCKET}.s3.amazonaws.com", "Prefix": "cdn/"}
+    fake.upload(ACCESS_BUCKET, files / "tsv")
+    monkeypatch.setattr(aws_setup.boto3, "Session", fake.session)
+    monkeypatch.chdir(tmp_path)
+    return fake
+
+
+def answers(monkeypatch, *typed):
+    left = list(typed)
+
+    def read(prompt=""):
+        print(prompt)
+        if not left:
+            raise EOFError
+        return left.pop(0)
+    monkeypatch.setattr(builtins, "input", read)
+
+
+def start(*args):
+    return cli.main(["start", "--no-open", *args])
+
+
+def test_demo_leaves_a_real_report_alone(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "awaf-report").mkdir()
+    (tmp_path / "awaf-report/report.html").write_text("mine", encoding="utf-8")
+    assert not cli.main(["demo", "--no-open"])
+    assert (tmp_path / "awaf-report/report.html").read_text(encoding="utf-8") == "mine"
+    assert "a university library (demo)" in (tmp_path / "awaf-demo/report.html").read_text(encoding="utf-8")
+
+
+def scores(tmp_path):
+    return json.loads((tmp_path / "awaf-report/scores.json").read_text(encoding="utf-8"))
+
+
+def alerts(tmp_path):
+    return len(list((tmp_path / "awaf-report/rules").glob("awaf-*.json")))
+
+
+def only_read(fake):
+    assert {(s, op) for s, op, _ in fake.calls} <= set(aws_setup.READS)
+
+
+def test_cloudfront_site_goes_from_nothing_to_a_report(cloud, monkeypatch, tmp_path, capsys):
+    answers(monkeypatch, "y")
+    assert start() == 0
+    said = capsys.readouterr().out
+    assert "This copies 9 days" in said and "Nothing in AWS is changed" in said
+    assert f"s3://{ACCESS_BUCKET} ({DIST})" in said
+    assert alerts(tmp_path) == 1
+    only_read(cloud)
+
+
+def test_load_balancer_site_goes_from_nothing_to_a_report(files, monkeypatch, tmp_path, capsys):
+    fake = FakeAws()
+    fake.firewall(S3 + "/team", "us-east-2", "regional")
+    for key, data in {p.relative_to(files / "waf-alb").as_posix(): p.read_bytes() for p in (files / "waf-alb").rglob("*.gz")}.items():
+        fake.buckets.setdefault(FIREWALL_BUCKET, {})["team/" + key.replace("/cloudfront/", "/us-east-2/")] = data
+    fake.balancer = [{"Key": "access_logs.s3.enabled", "Value": "true"}, {"Key": "access_logs.s3.bucket", "Value": ACCESS_BUCKET}, {"Key": "access_logs.s3.prefix", "Value": "lb"}]
+    fake.upload(ACCESS_BUCKET, files / "alb", "lb/")
+    monkeypatch.setattr(aws_setup.boto3, "Session", fake.session)
+    monkeypatch.chdir(tmp_path)
+    assert start("--yes") == 0
+    assert f"s3://{ACCESS_BUCKET} (shop)" in capsys.readouterr().out
+    assert alerts(tmp_path) == 1
+    only_read(fake)
+
+
+@pytest.mark.parametrize("suffix", ["", "{DistributionId}/{yyyy}/{MM}/{dd}/{HH}"])
+def test_new_style_cloudfront_logs_are_found(cloud, files, monkeypatch, tmp_path, suffix):
+    cloud.legacy = {"Enabled": False, "IncludeCookies": False, "Bucket": "", "Prefix": ""}
+    cloud.deliveries = [{"to": f"arn:aws:s3:::{ACCESS_BUCKET}", "format": "json", "s3": {"enableHiveCompatiblePath": False} | ({"suffixPath": suffix} if suffix else {})}]
+    cloud.buckets[ACCESS_BUCKET] = {}
+    for path in (files / "json").rglob("*.gz"):
+        day = re.search(r"(\d{4})-(\d\d)-(\d\d)-(\d\d)", path.name)
+        folder = suffix and "/".join([DIST, *day.groups()]) + "/"
+        cloud.buckets[ACCESS_BUCKET][f"AWSLogs/{aws_files.ACCOUNT}/CloudFront/{folder}{path.name}"] = path.read_bytes()
+    assert start("--yes") == 0
+    assert list((tmp_path / "awaf-data/shop-acl/logs/access").glob(f"{DIST}.*.gz"))
+    assert alerts(tmp_path) == 1
+
+
+def test_firewall_logs_in_cloudwatch(cloud, files, tmp_path, capsys):
+    group = f"arn:aws:logs:us-east-1:{aws_files.ACCOUNT}:log-group:aws-waf-logs-shop"
+    cloud.logging[acl_arn()]["LogDestinationConfigs"] = [group]
+    cloud.groups["aws-waf-logs-shop"] = [aws_files.waf(r) for r in traffic()]
+    assert start("--yes", "--days", "9") == 0
+    assert "size not known" in capsys.readouterr().out
+    assert alerts(tmp_path) == 1
+    only_read(cloud)
+
+
+@pytest.mark.parametrize("typed", [["n"], []], ids=["no", "no keyboard"])
+def test_saying_no_copies_nothing(cloud, monkeypatch, tmp_path, capsys, typed):
+    answers(monkeypatch, *typed)
+    assert start() == 1
+    assert messages.STOPS["copy_said_no"][0] in capsys.readouterr().out
+    assert "GetObject" not in {op for _, op, _ in cloud.calls}
+    assert not (tmp_path / "awaf-data").exists()
+
+
+def test_fewer_days_can_be_typed(cloud, monkeypatch, tmp_path, capsys):
+    answers(monkeypatch, "99", "5", "y")
+    assert start() == 0
+    said = capsys.readouterr().out
+    assert "Pick a number from 4 to 8." in said and "This copies 5 days" in said
+    assert len({p.name[:10] for p in (tmp_path / "awaf-data/shop-acl/logs/waf").iterdir()}) == 5
+
+
+def test_a_second_run_copies_only_what_is_missing(cloud, tmp_path):
+    assert start("--yes") == 0
+    copied = sorted((tmp_path / "awaf-data/shop-acl/logs").rglob("*.gz"))
+    copied[5].unlink()
+    before = len(cloud.calls)
+    assert start("--yes") == 0
+    assert [op for _, op, _ in cloud.calls[before:]].count("GetObject") == 1
+
+
+def test_a_broken_copy_says_how_far_it_got_and_goes_on_next_time(cloud, monkeypatch, tmp_path, capsys):
+    whole, count = cloud.GetObject, []
+
+    def breaks(region, **sent):
+        count.append(1)
+        if len(count) > 40:
+            cloud.denied["GetObject"] = "SlowDown"
+        return whole(region, **sent)
+    monkeypatch.setattr(cloud, "GetObject", breaks)
+    monkeypatch.setattr(aws_setup, "THREADS", 4)
+    assert start("--yes") == 1
+    assert re.search(r"[34]\d of \d+", capsys.readouterr().out)
+    cloud.denied.clear()
+    monkeypatch.setattr(cloud, "GetObject", whole)
+    assert start("--yes") == 0
+
+
+def test_writing_to_aws_is_refused():
+    aws = aws_setup.Aws(FakeAws().session())
+    for service, call, sent in (("s3", "put_object", {"Bucket": "b", "Key": "k", "Body": b""}), ("wafv2", "delete_logging_configuration", {"ResourceArn": acl_arn()}), ("wafv2", "get_web_acl", {"Name": "a", "Scope": "REGIONAL", "Id": "1"})):
+        with pytest.raises(RuntimeError, match="this tool only reads"):
+            getattr(aws.client(service, "us-east-1"), call)(**sent)
+
+
+def test_the_policy_covers_every_call_and_nothing_else():
+    allowed = {a for s in aws_setup.policy()["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])}
+    assert allowed == {a for a in aws_setup.READS.values() if a}
+    assert all(re.match(r"\w+:(List|Get|Describe|Filter)", a) for a in allowed)
+
+
+def test_access_logs_that_are_closed_to_us_are_skipped(cloud, tmp_path, capsys):
+    cloud.denied["GetDistributionConfig"] = "AccessDenied"
+    assert start("--yes") == 0
+    page = (tmp_path / "awaf-report/report.html").read_text(encoding="utf-8")
+    assert "The access logs were skipped." in page and "cloudfront:GetDistributionConfig" in page
+
+
+@pytest.mark.parametrize("bucket", [FIREWALL_BUCKET, ACCESS_BUCKET])
+def test_a_file_that_vanishes_during_the_copy_is_left_out(cloud, monkeypatch, tmp_path, bucket):
+    whole, gone = cloud.GetObject, sorted(cloud.buckets[bucket])[0]
+
+    def expired(region, **sent):
+        if sent["Key"] == gone:
+            cloud.buckets[bucket].pop(gone, None)
+        return whole(region, **sent)
+    monkeypatch.setattr(cloud, "GetObject", expired)
+    assert start("--yes") == 0
+    assert alerts(tmp_path) == 1
+    assert not list((tmp_path / "awaf-data").rglob("*.part"))
+
+
+@pytest.mark.parametrize("why,says", [("no", f"s3:GetObject on the bucket {ACCESS_BUCKET}"), ("not authorized to perform: kms:Decrypt", f"s3://{ACCESS_BUCKET}")])
+def test_access_logs_we_cannot_open_do_not_stop_the_run(cloud, monkeypatch, tmp_path, why, says):
+    whole, cloud.why = cloud.GetObject, why
+
+    def closed(region, **sent):
+        if sent["Bucket"] == ACCESS_BUCKET:
+            raise problems.ClientError({"Error": {"Code": "AccessDenied", "Message": why}}, "GetObject")
+        return whole(region, **sent)
+    monkeypatch.setattr(cloud, "GetObject", closed)
+    assert start("--yes") == 0
+    page = (tmp_path / "awaf-report/report.html").read_text(encoding="utf-8")
+    assert "The access logs were skipped." in page and says in page
+
+
+def test_two_firewalls_with_one_name_can_be_told_apart(cloud, capsys, monkeypatch):
+    cloud.firewall(S3, "eu-west-1", "regional", "shop-acl")
+    answers(monkeypatch)
+    assert start("--firewall", "shop-acl") == 1
+    assert "shop-acl (CloudFront), shop-acl (eu-west-1)" in capsys.readouterr().out
+    assert start("--firewall", "shop-acl (CloudFront)", "--yes") == 0
+
+
+def locked(cloud):
+    cloud.denied["GetObject"], cloud.why = "AccessDenied", "User is not authorized to perform: kms:Decrypt on the resource"
+
+
+def bucket_gone(cloud):
+    cloud.denied["ListObjectsV2"] = "NoSuchBucket"
+
+
+def two_firewalls(cloud):
+    cloud.firewall(S3, "eu-west-1", "regional", "second-acl")
+
+
+def no_firewalls(cloud):
+    cloud.acls.clear()
+
+
+def logging_off(cloud):
+    cloud.logging.clear()
+
+
+def to_firehose(cloud):
+    cloud.logging[acl_arn()]["LogDestinationConfigs"] = ["arn:aws:firehose:us-east-1:123456789012:deliverystream/aws-waf-logs-x"]
+
+
+def empty_bucket(cloud):
+    cloud.buckets[FIREWALL_BUCKET].clear()
+
+
+def not_logs(cloud):
+    cloud.buckets[FIREWALL_BUCKET] = {k: b"hello" for k in cloud.buckets[FIREWALL_BUCKET]}
+
+
+def refuse(name, code="AccessDeniedException"):
+    return lambda cloud: cloud.denied.update({name: code})
+
+
+def full_disk(cloud):
+    aws_setup.shutil.disk_usage = lambda _: type("Disk", (), {"free": 1000})()
+
+
+@pytest.mark.parametrize("name,setup,args,says", [
+    ("no_firewall", no_firewalls, (), aws_files.ACCOUNT),
+    ("no_such_firewall", None, ("--firewall", "nope"), "shop-acl"),
+    ("many_firewalls", two_firewalls, (), "shop-acl (CloudFront), second-acl (eu-west-1)"),
+    ("logging_off", logging_off, (), "shop-acl"),
+    ("firehose", to_firehose, (), "aws-waf-logs-x"),
+    ("no_logs_in_bucket", empty_bucket, (), f"s3://{FIREWALL_BUCKET}/AWSLogs/123456789012/WAFLogs/cloudfront/shop-acl/"),
+    ("wrong_shape", not_logs, ("--yes",), FIREWALL_BUCKET),
+    ("no_permission", refuse("ListWebACLs"), (), "wafv2:ListWebACLs"),
+    ("no_permission", refuse("ListLoggingConfigurations"), (), "wafv2:ListLoggingConfigurations"),
+    ("no_permission", refuse("ListObjectsV2", "AccessDenied"), (), f"s3:ListBucket on the bucket {FIREWALL_BUCKET}"),
+    ("no_permission", refuse("GetObject", "AccessDenied"), ("--yes",), f"s3:GetObject on the bucket {FIREWALL_BUCKET}"),
+    ("no_key", locked, ("--yes",), f"s3://{FIREWALL_BUCKET}"),
+    ("gone", bucket_gone, (), f"s3://{FIREWALL_BUCKET}"),
+    ("sign_in_expired", refuse("GetCallerIdentity", "ExpiredToken"), (), "sign in"),
+    ("aws_error", refuse("ListWebACLs", "WAFInternalErrorException"), (), "WAFInternalErrorException"),
+    ("disk_full", full_disk, ("--yes",), "GB"),
+    ("too_few_days", None, ("--yes", "--days", "4"), "days"),
+])
+def test_each_missing_piece_says_what_to_do(cloud, monkeypatch, tmp_path, capsys, name, setup, args, says):
+    monkeypatch.setattr(aws_setup.shutil, "disk_usage", aws_setup.shutil.disk_usage)
+    if name == "too_few_days":
+        cut = f"{TODAY - timedelta(days=2):%Y/%m/%d}"
+        cloud.buckets[FIREWALL_BUCKET] = {k: v for k, v in cloud.buckets[FIREWALL_BUCKET].items() if k.split("shop-acl/")[1][:10] >= cut}
+        cloud.legacy = cloud.legacy | {"Enabled": False}
+    if setup:
+        setup(cloud)
+    answers(monkeypatch)
+    assert start(*args) == 1
+    said = capsys.readouterr().out
+    first = max(re.split(r"\{\w+\}", messages.STOPS[name][0]), key=len)
+    assert first in said and says.lower() in said.lower() and "\nNext: " in said
+    assert "Traceback" not in said and not re.search(r"\{\w+\}", said)
+    only_read(cloud)
+
+
+def own_config(monkeypatch, tmp_path, text=""):
+    (tmp_path / "config").write_text(text)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.mark.parametrize("config,args,name,says", [
+    ("", (), "no_sign_in", "awaf start FOLDER"),
+    ("[profile a]\nregion=us-east-1\n[profile b]\nregion=us-east-1\n", (), "many_profiles", "a, b"),
+    ("", ("--profile", "zz"), "no_profiles", "aws configure"),
+    ("[profile a]\nregion=us-east-1\n", ("--profile", "zz"), "no_profile", "one of these: a"),
+    ("[profile a]\nregion=us-east-1\nsso_start_url=https://x.awsapps.com/start\nsso_region=us-east-1\nsso_account_id=123456789012\nsso_role_name=r\n", ("--profile", "a"), "sign_in_expired", "sign in"),
+])
+def test_sign_in_problems(monkeypatch, tmp_path, capsys, config, args, name, says):
+    own_config(monkeypatch, tmp_path, config)
+    answers(monkeypatch)
+    assert start(*args) == 1
+    said = capsys.readouterr().out
+    assert messages.STOPS[name][0].split("{")[0] in said and says.lower() in said.lower()
+
+
+def test_an_unexpected_error_leaves_a_note_without_log_contents(cloud, monkeypatch, tmp_path, capsys):
+    def bad(*_, **__):
+        raise ValueError("visitor 10.1.0.7 asked for /secret")
+    monkeypatch.setattr(cli, "finish", bad)
+    assert start("--yes") == 1
+    left = (tmp_path / "awaf-error.txt").read_text()
+    assert "ValueError" in left and "10.1.0.7" not in left + capsys.readouterr().out and "/secret" not in left
+
+
+# Traces: AWAF-MESSAGES
+def test_a_missing_ai_package_stops_before_anything_is_copied(cloud, monkeypatch, capsys, tmp_path):
+    monkeypatch.setitem(sys.modules, "anthropic", None)
+    assert start("--yes", "--ai") == 1
+    assert messages.STOPS["no_ai"][0] in capsys.readouterr().out
+    assert not cloud.calls and not (tmp_path / "awaf-data").exists()
+
+
+# Traces: AWAF-MESSAGES
+def test_a_file_in_place_of_a_folder_says_so(tmp_path, capsys):
+    file = tmp_path / "logs.gz"
+    file.write_bytes(b"")
+    assert start(str(file)) == 1
+    assert "is a file, not a folder" in capsys.readouterr().out
+
+
+# Traces: AWAF-MESSAGES
+def test_a_folder_name_without_quotes_gets_a_hint(capsys):
+    assert start("my", "web", "logs") == 1
+    assert 'awaf start "my web logs"' in capsys.readouterr().out
+
+
+# Traces: AWAF-MESSAGES
+def test_an_unknown_option_shows_the_options_of_that_command(capsys):
+    with pytest.raises(SystemExit):
+        start("--nope")
+    said = capsys.readouterr().err
+    assert "--firewall" in said and "--nope" in said
+
+
+# Traces: AWAF-EASY-START
+def test_a_failed_run_leaves_no_database(cloud, monkeypatch, tmp_path):
+    def stopped(*_, **__):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(cli, "finish", stopped)
+    assert start("--yes") == 1
+    assert list(tmp_path.glob("awaf-data/*/logs")) and not list(tmp_path.glob("awaf-data/**/awaf.duckdb*"))

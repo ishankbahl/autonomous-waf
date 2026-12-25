@@ -1,0 +1,79 @@
+# Asks the AI reviewers through the Claude Code program on this computer, which its owner signed in to (2026-12-26)
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+
+from awaf import review
+from awaf.messages import Stop
+
+# No tools, plugins or hooks: visitors typed part of the text, so whatever reads it must not be able to act.
+LOCKED = ("-p", "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--output-format", "stream-json", "--verbose")
+NEARLY_FULL = 0.9
+KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH")
+
+
+def surroundings():
+    # Started from inside Claude Code, these describe that session and confuse a second one.
+    inside = "CLAUDECODE" in os.environ
+    return {k: v for k, v in os.environ.items() if not inside or k in KEPT or not k.startswith(("CLAUDE", "ANTHROPIC"))}
+
+
+def run(*args, data=""):
+    program = shutil.which("claude")
+    if not program:
+        raise Stop("no_claude_code")
+    # An empty folder, so it cannot pick up a project's files or settings.
+    with tempfile.TemporaryDirectory() as empty:
+        return subprocess.run([program, *args], input=data, env=surroundings(), cwd=empty, capture_output=True, text=True, encoding="utf-8", timeout=180)
+
+
+# It only asks Claude Code how it is signed in. It never sees the sign-in itself.
+def signed_in():
+    try:
+        status = json.loads(run("auth", "status").stdout)
+        if status["loggedIn"] and "--safe-mode" not in run("--help").stdout:
+            raise ValueError
+    except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired):
+        raise Stop("old_claude_code") from None
+    if not status["loggedIn"]:
+        raise Stop("no_claude_code_sign_in")
+    if status.get("authMethod") == "claude.ai":
+        return "The questions count towards your own Claude plan."
+    return f"Claude Code is not using a Claude plan (its sign-in is: {status.get('authMethod')}), so the questions may be billed."
+
+
+class Asker:
+    def __init__(self):
+        self.stop, self.used, self.models, self.cost = False, 0, set(), 0
+
+    def __call__(self, role, data):
+        if self.stop:
+            raise review.NoAnswer("your Claude plan is close to its limit, so awaf stopped asking")
+        try:
+            done = run(*LOCKED, "--model", review.MODEL, "--effort", "low", "--system-prompt", review.ROLES[role],
+                       "--json-schema", json.dumps(review.schema(role)), data=json.dumps(data, ensure_ascii=True))
+        except subprocess.TimeoutExpired:
+            raise review.NoAnswer("Claude Code took too long to answer") from None
+        said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+        for message in said:
+            self.note(message)
+        reply = next((m for m in said if m.get("type") == "result"), {})
+        if reply.get("is_error") or not reply.get("structured_output"):
+            raise review.NoAnswer("your Claude plan is at its limit" if self.stop else "Claude Code gave no usable answer")
+        return reply["structured_output"]
+
+    # Stops near a plan limit, so a long run cannot lock people out of their own plan.
+    def note(self, message):
+        kind = message.get("type")
+        if kind == "rate_limit_event":
+            limit = message["rate_limit_info"]
+            self.used = max([self.used, *(w.get("utilization") or 0 for w in (limit.get("unifiedWindows") or {}).values())])
+            self.stop |= self.used >= NEARLY_FULL or bool(limit.get("isUsingOverage")) or limit.get("status") == "rejected"
+        elif kind == "assistant":
+            self.models.add(message["message"]["model"])
+        elif kind == "result":
+            self.cost += message.get("total_cost_usd") or 0
+        elif kind == "system" and set(message.get("tools") or ()) - {"StructuredOutput"}:
+            raise review.NoAnswer("Claude Code would not switch its tools off")

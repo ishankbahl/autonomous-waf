@@ -1,0 +1,77 @@
+# Every message a person can get when something is missing: what is wrong, then the exact next step (2026-12-25)
+
+SHARE_PERMISSIONS = "Run `awaf permissions` and send what it prints to whoever manages your AWS account. It only allows reading."
+
+
+class Stop(Exception):
+    def __init__(self, name, /, **facts):
+        what, self.next = (t.format(**facts) for t in STOPS[name])
+        self.name, self.what = name, what
+        super().__init__(f"{what}\nNext: {self.next}")
+
+
+def note(name, /, **facts):
+    return {"name": name, "what": NOTES[name][0].format(**facts), "next": NOTES[name][1].format(**facts)}
+
+
+STOPS = {
+    "no_sign_in": ("You are not signed in to AWS on this computer.",
+                   "Sign in the way you normally do for the AWS command line (`aws login`, or `aws sso login --profile NAME`), then run the same command. If you use a profile, add `--profile NAME`. If this computer has no `aws` command yet, install it first: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html. If you already have the log files, run `awaf start FOLDER` instead: that needs no sign-in."),
+    "sign_in_expired": ("Your AWS sign-in has expired.", "Sign in again (`aws login`, or `aws sso login --profile NAME`), then run the same command."),
+    "no_profile": ("There is no AWS profile called {profile} on this computer.", "Run it again with one of these: {names}."),
+    "no_profiles": ("There is no AWS profile called {profile} on this computer, and no others are set up.", "Set one up with `aws login`, `aws configure sso` or `aws configure`, then run the same command. If you already have the log files, run `awaf start FOLDER` instead: that needs no sign-in."),
+    "no_key": ("The files in {place} are encrypted with a KMS key that your AWS sign-in cannot use.", "Ask the person who manages AWS to allow `kms:Decrypt` on that key for you, then run the same command."),
+    "gone": ("{place} is not there any more.", "Run the same command again. It lists the files afresh."),
+    "no_permission": ("Your AWS sign-in is not allowed to do {action}.", SHARE_PERMISSIONS),
+    "no_firewall": ("There is no AWS WAF web ACL in account {account}.", "If the firewall is in another account, run `awaf start --profile NAME` with that account's profile."),
+    "no_such_firewall": ("There is no web ACL called {name}.", "Run it again with `--firewall` and one of these: {names}."),
+    "many_profiles": ("There are several AWS profiles on this computer.", "Run it again with `--profile` and one of these: {names}."),
+    "many_firewalls": ("Several web ACLs save their logs.", "Run it again with `--firewall` and one of these: {names}."),
+    "no_connection": ("This computer could not reach AWS.", "Check the internet connection, and the company VPN or proxy if there is one. Then run the same command again."),
+    "aws_error": ("AWS answered {action} with an error: {code}.", "Run the same command again. If it keeps happening, copy the logs to a folder yourself and run `awaf start FOLDER`."),
+    "logging_off": ("The web ACL {acl} does not save its logs, so there is nothing to read yet.",
+                    "Turn logging on: AWS WAF console, open {acl}, Logging, and send the logs to an S3 bucket whose name starts with aws-waf-logs-. Come back after 4 full days (8 is better) and run `awaf start` again."),
+    "firehose": ("The web ACL {acl} sends its logs through Firehose ({stream}), and this tool cannot tell where they end up.",
+                 "Find the S3 bucket that Firehose stream writes to, copy the last 14 days with `aws s3 sync s3://BUCKET/PATH awaf-logs`, then run `awaf start awaf-logs`."),
+    "no_logs_in_bucket": ("Logging is on for {acl}, but there are no log files for the last {days} days in {place}.", "If logging was only just turned on, come back after 4 full days. Otherwise check in the AWS WAF console where {acl} sends its logs."),
+    "no_folder": ("The folder {folder} does not exist.", "Check the spelling, or drag the folder onto this window to paste its full path."),
+    "extra_words": ("`awaf start` takes one folder, but got more words after it: {extra}.", 'If the folder name has a space in it, put quotes around it: awaf start "{whole}"'),
+    "file_not_folder": ("{folder} is a file, not a folder.", "Put the log files in a folder, and run `awaf start` with the name of that folder."),
+    "no_files": ("There are no AWS log files in {folder}.", "Put the AWS WAF log files (.log.gz) in it. CloudFront or load balancer access logs also work, alone or beside them."),
+    "damaged_files": ("Some log files are damaged or only partly copied: {files}.", "Copy them again or delete them, then run it again."),
+    "only_parquet": ("The log files in {folder} are Parquet files, which this tool cannot read.", "In the log delivery settings, choose JSON as the output format, or ask for the AWS WAF logs instead."),
+    "no_such_site": ("The logs have no site called {site}.", "Run it again with one of these: {names}."),
+    "no_visitor_requests": ("The logs only have requests the firewall already stopped, so there is no normal traffic to compare with.",
+                            "Check the logging filter in the AWS WAF console: it must also keep allowed requests. Come back after 4 full days."),
+    "too_few_days": ("The logs cover {have} full days. At least {need} are needed: {history} to learn what is normal and 1 to check.", "Come back when there are {need} full days, or use `--days` to copy more if older logs exist."),
+    "wrong_shape": ("The first files from {place} do not look like AWS logs.", "Check that nothing rewrites the files after AWS saves them. If they were converted, use the original files."),
+    "disk_full": ("There is not enough free space: the logs need about {need} and {folder} has {free}.", "Free some space, run it with `--days 8`, or pick another drive with `--data FOLDER`."),
+    "file_in_use": ("Another run is still using {folder}.", "Wait for it to finish, or pick another folder with `--data FOLDER`."),
+    "copy_said_no": ("Nothing was copied.", "Run `awaf start` again when you are ready, or `awaf demo` to see what the result looks like."),
+    "copy_failed": ("Copying stopped after {done} of {total} files: {why}.", "Run the same command again. It carries on where it stopped."),
+    "no_ai_sign_in": ("The AI reviewers need a Claude API sign-in, and none works on this computer.", "Run `ant auth login`, or set ANTHROPIC_API_KEY, or run without `--ai`. How to: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart"),
+    "no_claude_code": ("`--claude-code` needs the Claude Code program, and it is not on this computer.", "Install it (https://code.claude.com/docs/en/setup), run `claude` once to sign in, or run without `--claude-code`."),
+    "no_claude_code_sign_in": ("Claude Code is not signed in on this computer.", "Run `claude auth login`, or run without `--claude-code`."),
+    "old_claude_code": ("The Claude Code on this computer did not answer as expected, most likely because it is an older version.", "Run `claude update`, or run without `--claude-code`."),
+    "no_ai": ("The AI reviewers need an extra package that is not installed.", "Run the install command again with `--with anthropic` added, or run without `--ai`."),
+}
+
+NOTES = {
+    "short_history": ("Only {days} days of history were available for the first days checked, instead of 7.", "Expect more false alarms. Run it again when there are 8 or more full days."),
+    "filtered": ("The firewall is set to keep only some of its logs.", "Results only cover what was kept. To see everything, remove the logging filter in the AWS WAF console."),
+    "redacted": ("The firewall hides {fields} in its logs.", "Rules cannot use hidden fields. If your policy allows it, stop hiding them in the AWS WAF console."),
+    "no_access_logs": ("There are no access logs, so the tool cannot see which requests failed.", "It still works, but misses some attacks and cannot compare with a failed-request limit. Turn on access logs for the CloudFront distribution or load balancer to fix both."),
+    "access_logs_closed": ("The access logs were skipped. {why}", "Results are better with them. Run `awaf permissions` to see what is needed."),
+    "access_parquet": ("The access logs of {site} are Parquet files, which this tool cannot read.", "Choose JSON as the output format in its log delivery settings, then run this again after 4 full days."),
+    "some_status": ("Only {share} of requests could be matched with the access logs.", "The rest count as not failed. Check that both kinds of log cover the same days."),
+    "only_access_logs": ("There are no firewall logs, only access logs.", "Copying the AWS WAF logs too adds connection fingerprints, which catch attacks that copy a normal browser name."),
+    "alb_only": ("These are load balancer logs. If CloudFront or another proxy sits in front, every visitor looks like that proxy.", "In that case use the CloudFront logs instead."),
+    "no_ja4": ("These logs have no connection fingerprints (JA4).", "You do not need to do anything. The report still works, but an attack that copies a normal browser name is shown without a rule. AWS only writes them in the firewall logs, for secure (HTTPS) connections to CloudFront and load balancers."),
+    "ids_differ": ("The firewall logs and access logs use different request ids, so they were matched by time, visitor and page.", "Nothing to do. Please mention this when you send back your scores."),
+    "proxy": ("Another proxy sits in front of this site, so visitor addresses come from the header it adds, and connection fingerprints are ignored.", "If CloudFront is that proxy, its own firewall logs give better results."),
+    "gaps": ("The logs have {hours} hours with no requests at all.", "If the site was up, some log files are missing. Copy them and run it again."),
+    "other_sites": ("The logs cover {n} sites. This report is about {site}, the busiest.", "For another one, run it again with `--site NAME`: {names}."),
+    "no_wholly_new": ("Nothing unusual was found.", "That is a normal result for a quiet week. Your scores are still useful."),
+    "blocked_already": ("Your firewall already stopped {n} requests. They are left out, because they are already dealt with.", "Nothing to do."),
+    "partial_days": ("Days that were not complete were left out.", "Nothing to do."),
+}

@@ -1,0 +1,27 @@
+# Shared made-up site for the tests (2026-12-25)
+import pathlib
+import sys
+from datetime import datetime, timedelta
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
+from awaf import store
+
+DAY = datetime(2026, 1, 8)
+CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36"
+BROWSER_TLS = "t13d1516h2_8daaf6152771_02713d6af862"
+TOOL_TLS = "t13d190900_9dc949149365_97f8aa674fc9"
+
+
+def tls_site(extra, history_days=7, tls=f"'{BROWSER_TLS}'"):
+    con = store.connect("1GB", 2)
+    con.execute("CREATE TABLE raw (ts TIMESTAMP, client VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, status INTEGER, ja4 VARCHAR)")
+    con.execute(f"""INSERT INTO raw SELECT TIMESTAMP '{DAY}' - INTERVAL {history_days} DAY + INTERVAL (i * 20) SECOND, '10.1.0.' || (i % 250),
+        '{CHROME.format(140)}', 'GET', CASE i % 3 WHEN 0 THEN '/' WHEN 1 THEN '/search' ELSE '/item/' || i END, 200, {tls} FROM range({(history_days + 1) * 4320}) t(i)""")
+    if extra:
+        con.executemany("INSERT INTO raw VALUES (?, ?, ?, ?, ?, ?, ?)", extra)
+    con.execute(f"CREATE TABLE events AS {store.finish('SELECT * FROM raw', ja4='ja4')}")
+    return con
+
+
+def tls_scan(ua, tls, n=120, clients=60, path=lambda i: f"/old{chr(97 + i % 26)}{chr(97 + i // 26)}.php", at=DAY + timedelta(hours=5), status=404):
+    return [(at + timedelta(seconds=i), f"99.9.0.{i % clients}", ua, "GET", path(i), status, tls) for i in range(n)]

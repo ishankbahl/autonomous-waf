@@ -1,0 +1,294 @@
+# Builds the local report page, the rule files and the counts-only scores (2026-12-25)
+import base64
+import csv
+import hashlib
+import json
+import pathlib
+import re
+from datetime import timedelta
+from html import escape
+from importlib import resources
+
+from . import __version__, aws_rules, compare, detect, review
+
+KINDS = {
+    "client": "one visitor", "ua": "one browser name", "tmpl": "one kind of page", "ua_tmpl": "one browser name on one kind of page",
+    "method_tmpl": "one kind of page with one method", "ja4": "one connection fingerprint", "ja4_tmpl": "one connection fingerprint on one kind of page",
+}
+RISKY_START = ("=", "+", "-", "@", "\t", "\r")
+CSV_ROWS = 2000
+
+
+def rough(n):
+    n = int(n)
+    return n if n < 100 else int(float(f"{n:.1e}"))
+
+
+def percent(share):
+    if share == 0:
+        return "0%"
+    return "less than 0.001%" if share < 0.00001 else f"{share * 100:.3g}%"
+
+
+def count(n, one, many=None):
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
+def reasons(flag):
+    f, out = flag.facts, []
+    if flag.n > 2 * f["peak"]:
+        before = f"The busiest 10 minutes like this in the days before had {round(f['peak']):,}." if f["peak"] >= 1 else "There was nothing like it in the days before."
+        out.append(f"{flag.n:,} requests in 10 minutes. {before}")
+    if f["unseen"] >= 0.2:
+        out.append(f"{f['unseen']:.0%} went to pages nobody asked for in the days before.")
+    if f["errors"] >= 0.2:
+        worked = flag.n - round(f["errors"] * flag.n)
+        out.append(f"{f['errors']:.0%} failed (status 400 or higher)." + (f" {worked:,} did not fail, so look at {'that one' if worked == 1 else 'those'} first." if worked else ""))
+    if f["newagent"]:
+        out.append("The browser name or connection fingerprint was new to this site.")
+    return out or ["The mix of volume, pages and failures was unusual for this site."]
+
+
+def stood_out(flag):
+    page = flag.keys.get("tmpl")
+    star = " (* stands for a number or a long id)" if page and "*" in page else ""
+    return KINDS[flag.kind] + (f", <code>{escape(review.clean(page))}</code>{star}" if page else "")
+
+
+# AWS names a site by account number and id, which nobody recognizes.
+def site_name(site):
+    name = re.sub(r"^\d{12}[:-]", "", site)
+    if re.fullmatch(r"E[A-Z0-9]{9,}", name):
+        return f"CloudFront distribution {name}"
+    balancer = re.fullmatch(r"app/([^/]+)/\w+", name)
+    return f"load balancer {balancer[1]}" if balancer else name
+
+
+def spoken(rule):
+    parts = []
+    if rule.ja4 is not None:
+        parts.append(("the connection fingerprint is", [rule.ja4]))
+    if rule.ua is not None:
+        parts.append(("the browser name is missing", []) if rule.ua == "-" else ("the browser name is exactly", [rule.ua]))
+    if rule.method is not None:
+        parts.append(("the method is", [rule.method]))
+    if rule.paths:
+        parts.append(("the page is" if len(rule.paths) == 1 else "the page is one of", list(rule.paths)))
+    if rule.prefix is not None:
+        parts.append(("the page starts with", [rule.prefix]))
+    return parts
+
+
+class Report:
+    def __init__(self, logs, folder, demo=False, ai=None):
+        self.logs, self.folder, self.demo, self.ai = logs, pathlib.Path(folder), demo, ai
+        self.items = []
+        self.can_compare = logs.facts["status_share"] > 0
+        # An old page next to new rules would mix two runs, also when this run is cut off.
+        (self.folder / "report.html").unlink(missing_ok=True)
+        for sub in ("rules", "requests"):
+            (self.folder / sub).mkdir(parents=True, exist_ok=True)
+            for old in (self.folder / sub).glob("awaf-*"):
+                old.unlink()
+        if self.can_compare:
+            compare.block(logs.con)
+
+    def add(self, con, alert):
+        f, n = alert.flag, len(self.items) + 1
+        name = f"awaf-{f.window:%Y%m%d}-{n}"
+        item = {"n": n, "name": name, "alert": alert, "summary": review.summary(con, alert), "stopped": None, "aws": None, "tls_seen": None, "review": None}
+        if self.can_compare:
+            item["stopped"] = compare.stopped(con, f)
+        if alert.rule:
+            item["aws"] = json.dumps(aws_rules.as_aws(alert.rule, name, n), indent=2)
+            (self.folder / "rules" / f"{name}.json").write_text(item["aws"], encoding="utf-8", newline="\n")
+            if alert.rule.ja4:
+                item["tls_seen"] = con.execute("SELECT count(*) FROM events WHERE ja4 = ? AND ts >= ? AND ts < ?", [alert.rule.ja4, f.window - timedelta(days=detect.BASE_DAYS), f.window]).fetchone()[0]
+        self.save_requests(con, f, name)
+        if self.ai:
+            label, answers = self.ai(con, alert)
+            item["review"] = {"label": label, "reasons": [str(x["reason"]) for x in answers.values() if x]}
+        self.items.append(item)
+
+    def save_requests(self, con, flag, name):
+        cond, vals = detect.where(flag.keys)
+        rows = con.execute(f"SELECT strftime(ts, '%Y-%m-%d %H:%M:%S'), client, method, path, status, ua, ja4 FROM cur WHERE w = ? AND {cond} ORDER BY ts LIMIT {CSV_ROWS}", [flag.window] + vals).fetchall()
+        with open(self.folder / "requests" / f"{name}.csv", "w", encoding="utf-8-sig", newline="") as out:
+            w = csv.writer(out)
+            w.writerow(["time_utc", "visitor", "method", "page", "status", "browser_name", "connection_fingerprint"])
+            # Visitors choose these texts, and a spreadsheet would run one that starts like a formula.
+            w.writerows([["" if v is None else "'" + v if isinstance(v, str) and v.startswith(RISKY_START) else v for v in r] for r in rows])
+
+    def scores(self):
+        x = self.logs.facts
+        out = {
+            "made_by": f"autonomous-waf {__version__}", "demo": self.demo, "days_checked": self.logs.days, "days_of_history": min(7, x["days_of_logs"] - 1),
+            "requests_about": rough(x["requests"]), "firewall_logs": x["firewall_logs"], "share_with_status": round(x["status_share"], 2),
+            "share_with_fingerprint": round(x["fingerprint_share"], 2), "behind_proxy": x["behind_proxy"], "joined_by_id": x["joined_by_id"],
+            "notes": [n["name"] for n in self.logs.notes], "limit_only_visitors": self.limit_only[0] if self.can_compare else None, "alerts": [],
+        }
+        for i in self.items:
+            a, f = i["alert"], i["alert"].flag
+            out["alerts"].append({
+                "number": i["n"], "day": (f.window - self.logs.first_day).days + 1, "about": KINDS[f.kind], "score": round(f.score, 2),
+                "requests_about": rough(f.n), "came_back": len(a.again), "visitors_about": rough(f.facts["clients"]), "share_failed": round(f.facts["errors"], 2),
+                "share_limit_stops": None if i["stopped"] is None else round(i["stopped"] / f.n, 2),
+                "rule_uses": sorted(k for k, v in a.rule.as_dict().items() if v) if a.rule else None,
+                "rule_hits_normal": a.replay.normal_hits if a.rule else None, "normal_requests_about": rough(a.replay.normal_requests) if a.rule else None,
+                "ai_says": i["review"]["label"] if i["review"] else None, "mark": None,
+            })
+        out["would_use"] = None
+        return out
+
+    def write(self):
+        if self.can_compare:
+            start = self.logs.first_day
+            self.limit_only = compare.only_limit(self.logs.con, [f for i in self.items for f in (i["alert"].flag, *i["alert"].again)], start, start + timedelta(days=self.logs.days))
+        page = self.folder / "report.html"
+        page.write_text(self.html(), encoding="utf-8", newline="\n")
+        return page
+
+    def html(self):
+        files = resources.files(__package__) / "page"
+        style, script = ((files / n).read_text(encoding="utf-8").replace("\r\n", "\n") for n in ("report.css", "report.js"))
+        digest = lambda text: "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
+        base = json.dumps(self.scores()).replace("<", "\\u003c")
+        key = hashlib.sha256((base + str(self.logs.first_day)).encode()).hexdigest()[:16]
+        body = "\n".join([self.top(), self.noted(), *(self.card(i) for i in self.items), self.steps(), self.limit(), self.finish()])
+        return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {digest(style)}; script-src {digest(script)}; base-uri 'none'; form-action 'none'">
+<title>Unusual traffic report</title><style>{style}</style></head>
+<body data-key="{key}"><main>
+{body}
+</main><script type="application/json" id="base">{base}</script><script>{script}</script></body></html>
+"""
+
+    def top(self):
+        days, total, ruled = self.logs.days, len(self.items), sum(1 for i in self.items if i["aws"])
+        first, last = self.logs.first_day, self.logs.first_day + timedelta(days=days - 1)
+        when = f"{first:%d %b %Y}" if days == 1 else f"{first:%d %b} to {last:%d %b %Y}"
+        site = "a university library (demo)" if self.demo else site_name(self.logs.site)
+        learned = min(detect.BASE_DAYS, self.logs.facts["days_of_logs"] - days)
+        learn = f"<p>The {count(learned, 'day')} before that {'was' if learned == 1 else 'were'} only used to learn what is normal here, so {'its' if learned == 1 else 'their'} bursts are not listed.</p>"
+        back = sum(len(i["alert"].again) for i in self.items)
+        again = f"<p>{count(back, 'later burst')} {'is' if back == 1 else 'are'} not listed, because a rule below already counts {'it' if back == 1 else 'them'} or the same thing was reported less than a day before.</p>" if back else ""
+        said = "Nothing unusual was found." if not total else f"{count(total, 'unusual burst')} of traffic. " + ("None has a rule to try." if not ruled else f"{ruled} of them {'has' if ruled == 1 else 'have'} a rule to try." if ruled < total else "It has a rule to try." if total == 1 else "Each has a rule to try.")
+        demo = '<p class="note">This is the demo. The traffic is a cut-down, changed copy of a real library\'s public web logs. The connection fingerprints and some of the attacks were added by us.</p>' if self.demo else ""
+        ask = "" if not total else '<p>For each one, say if it was a real attack. Then press <a href="#send">Save scores</a> at the end.</p>'
+        # Scores this close are a tie, so the bigger burst goes first.
+        top = sorted(self.items, key=lambda i: (-round(i["alert"].flag.score), -i["alert"].flag.n))[:3] if total > 5 else []
+        links = [f'<a href="#a{i["n"]}">{i["n"]}</a>' for i in sorted(top, key=lambda i: i["n"])]
+        first_ones = f"<p>They are in date order. Short on time? Start with {', '.join(links[:-1])} and {links[-1]}, the biggest of those that stood out most.</p>" if top else ""
+        tls = "<p>A connection fingerprint shows which program made the secure connection. A script that pretends to be Chrome still has its own fingerprint.</p>" if any(i["alert"].rule and i["alert"].rule.ja4 for i in self.items) else ""
+        return f"""<header><h1>{said}</h1>
+<p class="sub">{escape(site)}, {when} (UTC). The logs have {self.logs.facts['requests']:,} requests over {count(self.logs.facts['days_of_logs'], 'day')}.</p>{demo}{learn}{again}
+<p>This tool cannot change anything in AWS. The rules below only count requests, they do not block them.</p>{tls}{ask}{first_ones}</header>"""
+
+    def noted(self):
+        if not self.logs.notes:
+            return ""
+        rows = "".join(f"<li><b>{escape(n['what'])}</b> {escape(n['next'])}</li>" for n in self.logs.notes)
+        return f'<section><h2>Good to know about these logs</h2><ul>{rows}</ul></section>'
+
+    def table(self, title, rows, total):
+        cells = "".join(f"<tr><td>{escape(r['text']) if r['text'] != '-' else '<i>missing</i>'}</td><td>{r['requests']:,}</td></tr>" for r in rows)
+        rest = total - sum(r["requests"] for r in rows)
+        cells += f"<tr><td><i>all others</i></td><td>{rest:,}</td></tr>" if rest else ""
+        return f"<table><thead><tr><th>{title}</th><th>Requests</th></tr></thead><tbody>{cells}</tbody></table>"
+
+    def card(self, i):
+        a, f, s = i["alert"], i["alert"].flag, i["summary"]
+        why = "".join(f"<li>{escape(r)}</li>" for r in reasons(f))
+        t = s["visitor_text"]
+        seen = self.table("Page", t["pages"], f.n) + self.table("Browser name", t["browser_names"], f.n) + self.table("Method", t["methods"], f.n)
+        if self.can_compare:
+            seen += self.table("Status", s["status_codes"], f.n)
+        saved = f"The first {CSV_ROWS:,} of the {f.n:,} requests" if f.n > CSV_ROWS else "The requests themselves"
+        marks = "".join(f'<label><input type="radio" name="mark-{i["n"]}" value="{v}"> {w}</label>' for v, w in (("real", "Real attack"), ("not_real", "Not an attack"), ("not_sure", "Not sure")))
+        return f"""<article id="a{i['n']}"><h2>{i['n']}. {f.window:%A %d %B, %H:%M} UTC</h2>
+<p class="sub">{count(f.n, 'request')} from {count(f.facts['clients'], 'visitor')} in 10 minutes. What stood out: {stood_out(f)}.</p>
+<ul>{why}</ul>{self.came_back(a)}{self.said(i)}
+<details><summary>What was asked for</summary><div class="tables">{seen}</div>
+<p>{saved}, with visitor addresses, are in <code>requests/{i['name']}.csv</code> next to this page. Keep that file to yourself.</p></details>
+{self.rule(i)}
+<fieldset><legend>Was this a real attack?</legend>{marks}</fieldset></article>"""
+
+    def came_back(self, a):
+        if not a.again:
+            return ""
+        n, last = len(a.again), max(f.window for f in a.again)
+        why = "The rule below would have counted" if a.rule else "The same thing came back in"
+        return f"<p>{why} {count(n, 'later burst')} too, {'on' if n == 1 else 'the last on'} {last:%d %B at %H:%M}. {'It is' if n == 1 else 'They are'} not listed.</p>"
+
+    def said(self, i):
+        out = ""
+        if i["stopped"] is not None:
+            share = i["stopped"] / i["alert"].flag.n
+            out = "<p>A simple failed-request limit would have stopped " + ("none of it." if not i["stopped"] else f"{share:.0%} of it." if share >= 0.01 else "less than 1% of it.")
+            out += f" It keeps blocking a visitor for {compare.HOURS} hours, so it also stops requests that did not fail." if share > i["alert"].flag.facts["errors"] + 0.01 else ""
+            out += "</p>"
+        if i["review"]:
+            reasons_ = "".join(f"<li>{escape(r)}</li>" for r in i["review"]["reasons"])
+            out += f"<p>The AI reviewers say: <b>{escape(i['review']['label'])}</b>.</p><ul>{reasons_}</ul>"
+        return out
+
+    def rule(self, i):
+        a = i["alert"]
+        if not i["aws"] and a.older:
+            old = next(x["n"] for x in self.items if x["alert"] is a.older)
+            return f'<p><b>No new rule needed.</b> The rule from <a href="#a{old}">burst {old}</a> counts this too. It is listed again because that was more than {detect.BASE_DAYS} days before.</p>'
+        if not i["aws"]:
+            one = a.flag.facts["clients"] == 1
+            then = f"If this was an attack, you can block that one address in AWS WAF with an IP set. The address is in <code>requests/{i['name']}.csv</code>." if one else "If this was an attack, a rate limit in AWS WAF is the usual next step."
+            return f"<p><b>No rule.</b> Every rule we tried would also have hit normal visitors, or missed most of this traffic. {then}</p>"
+        parts = "".join(f"<li>{words}{': ' if values else ''}{', '.join(f'<code>{escape(v)}</code>' for v in values)}</li>" for words, values in spoken(a.rule))
+        star = "<p class=\"sub\">* stands for a number or a long id.</p>" if any("*" in v for w, vs in spoken(a.rule) if "page" in w for v in vs) else ""
+        r = a.replay
+        warn = ""
+        if i["tls_seen"] == 0:
+            warn = '<p class="note">This connection fingerprint was never seen here in the days before. It is probably the attacker\'s program, but a brand new browser version or app would look the same.</p>'
+        if a.rule.ua == "-":
+            warn += '<p class="note">AWS does not say how it treats a missing browser name. Check that the count goes up before you rely on this rule.</p>'
+        return f"""<h3>A rule that counts this traffic</h3><p>{'It counts a request when all of these are true' if parts.count('<li>') > 1 else 'It counts a request when'}:</p><ul>{parts}</ul>{star}
+<p>Tried on the {a.history_days:.0f} days before, it would have hit <b>{r.normal_hits:,}</b> of {r.normal_requests:,} normal requests ({percent(r.share)}), and {r.covers:.0%} of this burst.</p>{warn}
+<details><summary>Rule for AWS WAF</summary><p>It only counts. <a href="#try">How to try it</a> is below. It is also saved as <code>rules/{i['name']}.json</code>.</p>
+<button type="button" class="copy">Copy</button><pre>{escape(i['aws'])}</pre></details>"""
+
+    def steps(self):
+        if not any(i["aws"] for i in self.items):
+            return ""
+        return """<section id="try"><h2>How to try a rule</h2><ol>
+<li>Copy the rule from its burst above.</li>
+<li>In the AWS console, open AWS WAF and choose your web ACL. The newer console calls it a protection pack. Web ACLs for CloudFront are listed as global, in US East (N. Virginia).</li>
+<li>Go to its rules, add a custom rule, choose the JSON editor and paste the rule.</li>
+<li>Each rule in a web ACL needs its own <code>Priority</code> number, and AWS checks the lowest first. Pick a free number, if you can lower than your other rules, so that this one sees every request.</li>
+<li>Keep the action on Count and save. Nothing is blocked.</li>
+<li>Later, open the web ACL's sampled requests and choose the rule by name. It shows some of the requests from the last 3 hours that the rule counted. The full count is in CloudWatch, as <code>CountedRequests</code> under the rule's name.</li>
+<li>Look at the pages and browsers in there on a few different days. If you see pages that your real visitors use, or a service you know, delete the rule.</li>
+<li>If you would be happy to lose everything it counted, you can change its action to Block in AWS. If something then goes wrong, set it back to Count. Not sure? Leave it on Count.</li>
+</ol></section>"""
+
+    def limit(self):
+        head = "<section><h2>Compared with a simple limit</h2>"
+        if not self.can_compare:
+            return head + "<p>These logs do not say which requests failed, so there is nothing to compare with.</p></section>"
+        caught = sum(1 for i in self.items if i["stopped"])
+        total, rows = self.limit_only
+        text = f"<p>The usual simple defence blocks a visitor for {compare.HOURS} hours after more than {compare.LIMIT} failed requests in {compare.MINUTES} minutes. "
+        text += f"It would have stopped at least part of {caught} of the {count(len(self.items), 'burst')} above.</p>" if self.items else "</p>"
+        text += f"<p>It would also have blocked {count(total, 'visitor')} that this tool did not flag at all.</p>" if total else "<p>It would not have blocked anyone that this tool did not flag.</p>"
+        if rows:
+            cells = "".join(f"<tr><td>{r['at']:%d %b %H:%M}</td><td>{r['requests']:,}</td><td>{r['failed']:,}</td><td>{escape(review.clean(r['browser']))}</td><td>{escape(review.clean(r['page']))}</td></tr>" for r in rows)
+            which = "That visitor" if total == 1 else "Those visitors" if total == len(rows) else f"The {len(rows)} busiest of them"
+            text += f"<table class=\"wide\"><caption>{which}, without addresses. If one was an attack, this tool missed it.</caption><thead><tr><th>From (UTC)</th><th>Requests</th><th>Failed</th><th>Browser name</th><th>Page asked for most</th></tr></thead><tbody>{cells}</tbody></table>"
+        return head + text + "</section>"
+
+    def finish(self):
+        use = "".join(f'<label><input type="radio" name="use" value="{v}"> {w}</label>' for v, w in (("yes", "Yes"), ("maybe", "Maybe"), ("no", "No")))
+        return f"""<section id="send"><h2>Send back your scores</h2>
+<fieldset><legend>Would you keep using this?</legend>{use}</fieldset>
+<p id="left" aria-live="polite"></p>
+<button type="button" id="save">Save scores</button>
+<p>This saves <code>scores.json</code> in your downloads. It has counts and your answers, and no addresses, pages, browser names or site name. It goes nowhere until you send it yourself.</p>
+<details><summary>See everything in the file</summary><pre id="preview"></pre></details></section>"""

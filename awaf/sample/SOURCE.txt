@@ -1,0 +1,10 @@
+sample.parquet is a changed copy of part of this public dataset:
+
+  Web robot detection - Server logs
+  Athanasios Lagopoulos and Grigorios Tsoumakas, Aristotle University of Thessaloniki
+  https://doi.org/10.5281/zenodo.3477932
+  Licence: Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)
+
+What we changed: we kept 9 days (5 to 13 March 2018) and about one visitor in nine, dropped query text,
+replaced every visitor address with a random one, added made-up connection fingerprints, and added four
+made-up bursts of traffic. The authors have not checked or approved this copy.
