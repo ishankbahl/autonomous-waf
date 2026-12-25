@@ -11,7 +11,7 @@ import webbrowser
 from awaf import __version__
 from awaf.messages import Stop
 
-AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst. For each one, the most common browser names and page paths, and counts, go to Anthropic. Visitor addresses, email addresses and long codes in a page path are blanked out first."
+AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst. For each one, a summary goes to Anthropic: the most common page paths, browser names, methods and status codes, the time, and counts. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
 
 
 # Names from AWS or a log file could hold codes that change what the terminal shows.
@@ -110,6 +110,8 @@ def database(folder):
 
 def confirm(plan, folder, yes):
     from awaf import aws_setup
+    for n in aws_setup.known_gaps(plan):
+        say(f"\n{n['what']} {n['next']}")
     while True:
         say()
         say(aws_setup.describe(plan, folder))

@@ -111,9 +111,48 @@ def test_the_demo_works_with_no_network(tmp_path, no_network):
 
 
 # Traces: AWAF-HOSTILE-TEXT
-def test_emails_and_long_codes_do_not_go_to_the_reviewers():
-    blank = lambda text: review.clean(review.private(text))
-    assert blank("/reset/jo.smith%40corp.com") == "/reset/[email]"
-    assert blank("/u/jo@corp.com/x") == "/u/[email]/x"
-    assert blank("/reset/a8F3kd92Lsk20dkeLs93kdM2") == "/reset/[code]"
-    assert blank("/Record/123456/readme-for-everyone-who-visits.txt") == "/Record/123456/readme-for-everyone-who-visits.txt"
+@pytest.mark.parametrize("path,sent", [
+    ("/reset/jo.smith%40corp.com", "/reset/[email]"),
+    ("/reset/jo.smith%2540corp.com", "/reset/[email]"),
+    ("/u/jo@corp.com/x", "/u/[email]/x"),
+    ("/reset/a8F3kd92Lsk20dkeLs93kdM2", "/reset/[code]"),
+    ("/reset/a8Kd92LmQx71ZpT04bVc", "/reset/[code]"),
+    ("/reset/a8Kd92LmQx71", "/reset/[code]"),
+    ("/reset/QwErTyUiOpAsDfGhJkLzXcVbNmQwEr", "/reset/[code]"),
+    ("/reset/thisresetcodeisonlylowercaseletters", "/reset/[code]"),
+    ("/o/550e8400-e29b-41d4-a716-446655440000", "/o/[code]"),
+    ("/reset/PDBRZSCSAHT5WK3M", "/reset/[code]"),
+    ("/reset/6WFEDBYZMKD3SOBHWQEMHF6XWSTUUSKR", "/reset/[code]"),
+    ("/reset/bhsjkfshkz5ihpjrrkbm", "/reset/[code]"),
+    ("/reset/vvy-FvvOoufs_i0T", "/reset/[code]"),
+    ("/js/main.8a7b3c2d1e4f5a6b.js", "/js/main.[code].js"),
+    ("/p/+15551234567", "/p/[number]"),
+    ("/p/555-123-4567", "/p/[number]"),
+    ("/p/%2B1%20555%20123%204567", "/p/[number]"),
+    ("/u/2001:db8::1", "/u/[address]"),
+    ("/u/2001%3Adb8%3A%3A1", "/u/[address]"),
+    ("/u/fe80::1ff:fe23:4567:890a", "/u/[address]"),
+    ("/h/ip-203-0-113-7.example", "/h/ip-[address].example"),
+    ("/h/203%2E0%2E113%2E7", "/h/[address]"),
+])
+def test_private_looking_text_does_not_go_to_the_reviewers(path, sent):
+    assert review.safe(path) == sent
+
+
+# Traces: AWAF-HOSTILE-TEXT
+@pytest.mark.parametrize("text", [
+    "/Record/123456/readme-for-everyone-who-visits.txt",
+    "/blog/how-to-choose-the-best-running-shoes-for-2024-marathon",
+    "/product-reviews-2024-01-15",
+    "/archive/2018-08-23-10",
+    "/wp-content/plugins/contact-form-7/includes/js/index.js",
+    "/wls-wsat/AsyncResponseServiceHttps",
+    "/_async/AsyncResponseServiceSoap12",
+    "/archive/2024-01-15-10-30",
+    "/cgi-bin/.%2e/.%2e/bin/sh",
+    "/api/v1/users::export",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4.1 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0",
+])
+def test_ordinary_text_reaches_the_reviewers_unchanged(text):
+    assert review.safe(text) == text

@@ -80,6 +80,16 @@ def test_a_session_it_was_started_from_is_not_passed_on(program, monkeypatch):
     assert not [n for n in names if n.startswith(("CLAUDECODE", "ANTHROPIC"))]
 
 
+@pytest.mark.parametrize("through_aws", [False, True])
+def test_aws_keys_are_passed_on_only_if_claude_code_runs_through_aws(program, monkeypatch, through_aws):
+    home = program()
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "stand-in")
+    if through_aws:
+        monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    ask()
+    assert ("AWS_SECRET_ACCESS_KEY" in json.loads((home / "asked-attack.json").read_text())["env"]) == through_aws
+
+
 @pytest.mark.parametrize("change, why", [
     ({"tools": ["Bash"]}, "tools"),
     ({"answers": GOOD | {"attack": GOOD["attack"] | {"rule": "allow all"}}}, "fixed fields"),

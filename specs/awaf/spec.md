@@ -43,6 +43,7 @@ Only with `--claude-code`. It starts the Claude Code program already on the comp
 - It runs with no tools, plugins, hooks or project files. If it reports that a tool is on, its answer is dropped.
 - Text from visitors goes in as the message, never on the command line.
 - The tool never reads or passes on a password or token, and never prints the account's email. It asks Claude Code which kind of sign-in is in use, and says if the questions may be billed instead of counting towards a Claude plan.
+- AWS keys set in the terminal are not passed on, unless Claude Code is set to run through AWS.
 - If Claude Code is missing, too old or not signed in, the run stops before anything is copied.
 - It stops asking when a plan limit is 90% used. The report shows the other bursts as not reviewed, and the last lines printed say how many and why.
 
@@ -51,7 +52,7 @@ Only with `--claude-code`. It starts the Claude Code program already on the comp
 
 **Acceptance criteria:**
 - A rule can only use user agent, method, path and connection fingerprint (JA4).
-- The text sent to a reviewer has stand-ins (`client-1`) in place of addresses.
+- The text sent to a reviewer has `[address]` in place of addresses.
 
 ### AWAF-REPLAY: No rule without a replay
 **Verification:** test
@@ -67,7 +68,9 @@ Only with `--claude-code`. It starts the Claude Code program already on the comp
 
 **Acceptance criteria:**
 - User agents and paths go to reviewers JSON-quoted, cut to 160 characters, with control characters escaped.
-- Email addresses and long codes (24 or more letters and digits) are blanked out of the text that goes to reviewers.
+- Addresses, emails, phone numbers (9 or more digits) and random codes (12 or more letters and digits) are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
+- Ordinary page names, dates and browser versions reach the reviewers unchanged.
+- The tool says, before it asks the reviewers, that this does not catch everything.
 
 Whether reviewers can be talked out of an alert is measured in `bench/`, not unit tested.
 
@@ -165,6 +168,7 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 **Acceptance criteria:**
 - `awaf demo` makes a full report with no AWS account, and never replaces a real report.
 - `awaf start` finds the firewall, site and logs, says what it will copy and how big it is, and asks before copying.
+- Before it asks, it says what will be missing from the results and why, such as no access logs.
 - A second run copies only what is missing.
 - The working database is deleted at the end, also when the run fails.
 

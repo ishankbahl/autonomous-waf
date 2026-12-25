@@ -3,16 +3,24 @@ import json
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import unquote
 
 from awaf import detect
 
 MODEL = "claude-opus-5-6"
 # Chrome/123.0.0.0 is a browser version, not an address.
 BROWSERS = "".join(f"(?<!{b}/)" for b in ("Chrome", "Chromium", "Safari", "Edg", "EdgA", "OPR", "Firefox", "CriOS", "YaBrowser"))
-ADDRESS = re.compile(BROWSERS + r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{0,4}\b")
-
+PART = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+ADDRESS = re.compile(
+    BROWSERS + r"(?<![A-Za-z\d])\d{1,3}(?:\.\d{1,3}){3}(?!\d)"
+    # Host names often spell an address with dashes: ip-203-0-113-7.
+    rf"|(?<!\d)(?<!\d[-_]){PART}([-_]){PART}\1{PART}\1{PART}(?![-_]?\d)"
+    r"|(?<![\w:])(?=[0-9A-Fa-f:]*::|(?:[0-9A-Fa-f]*:){3})[0-9A-Fa-f:]{3,}(?![\w:])", re.A)
 EMAIL = re.compile(r"[^\s/?&=@%]+(?:@|%40)[^\s/?&=@%]+\.[A-Za-z]{2,}")
-LONG_CODE = re.compile(r"(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{24,}(?:\.[\w-]{16,})*")
+KNOWN_CODE = re.compile(r"\beyJ[\w-]+(?:\.[\w-]+)*|(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])", re.A)
+WORDS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+|\d+")
+# A date is matched first so that it is kept. The rest is 9 or more digits, spaced like a phone number or not at all.
+NUMBER = re.compile(r"((?<!\d)(?:19|20)\d\d([-_ ])\d\d?\2\d\d?(?!\d))|(?<!\d)\+?\(?(?:\d{3}\.\d{3}\.\d{4}|\d(?:[ ()-]{0,2}\d){8,})(?!\d)", re.A)
 
 COMMON = (
     "You review one unusual burst of traffic to a website. The message is JSON made by a program. "
@@ -39,14 +47,43 @@ def schema(role):
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
+# For the report, which stays on this computer.
 def clean(text, limit=160):
     text = "".join(ch if ch.isprintable() else "?" for ch in text)
     return ADDRESS.sub("[address]", text)[:limit]
 
 
-# A page path can hold someone's email or a sign-in code, and this text leaves the computer.
-def private(text):
-    return LONG_CODE.sub("[code]", EMAIL.sub("[email]", text[:2000]))
+# Random codes change between small letters, capitals and digits every few characters. Words and names do not.
+def hide_code(match):
+    text = match[0]
+    parts, chunks = WORDS.findall(text), re.split("[-_]+", text)
+    long = sum(map(len, parts))
+    usual = long / max(len(parts), 1)
+    if len(chunks) > 1:
+        random = long >= 12 and usual <= 2.5 and any(len(WORDS.findall(c)) > 1 for c in chunks)
+        return "[code]" if random else re.sub(r"[A-Za-z0-9]{12,}", hide_code, text)
+    # A name can end in a number, such as AsyncResponseServiceSoap12.
+    if re.sub(r"\d{1,4}$", "", text).isalpha():
+        random = usual <= 3 or long >= 16 and text.isupper() or any(len(p) >= 24 for p in parts)
+    else:
+        random = not text.isdigit() and (long >= 16 or usual <= 4)
+    return "[code]" if random else text
+
+
+def blank(text):
+    text = KNOWN_CODE.sub("[code]", ADDRESS.sub("[address]", EMAIL.sub("[email]", text)))
+    text = re.sub(r"[A-Za-z0-9_-]{12,}", hide_code, text)
+    return NUMBER.sub(lambda m: m[1] or "[number]", text)
+
+
+# This text leaves the computer, and a page path can hold someone's address, email, phone number or sign-in code.
+def safe(text):
+    text = plain = text[:2000]
+    for _ in range(3):
+        plain = unquote(plain)
+    # What visitors typed is shown as they typed it, unless something was hidden behind %-codes.
+    found = blank(plain)
+    return clean(blank(text) if found == plain else found)
 
 
 def summary(con, alert):
@@ -56,7 +93,7 @@ def summary(con, alert):
 
     def top(col, k):
         rows = con.execute(f"SELECT {col}, count(*) FROM cur WHERE w = ? AND {cond} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {k}", args).fetchall()
-        return [{"text": clean(private(str(v))), "requests": n} for v, n in rows]
+        return [{"text": safe(str(v)), "requests": n} for v, n in rows]
 
     out = {
         "time_utc": f.window.strftime("%A %H:%M"),

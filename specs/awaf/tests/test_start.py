@@ -192,6 +192,19 @@ def test_the_policy_covers_every_call_and_nothing_else():
     assert all(re.match(r"\w+:(List|Get|Describe|Filter)", a) for a in allowed)
 
 
+# Traces: AWAF-EASY-START
+@pytest.mark.parametrize("closed,says", [(True, "cloudfront:GetDistributionConfig"), (False, "There are no access logs")])
+def test_the_question_says_why_access_logs_are_missing(cloud, monkeypatch, capsys, closed, says):
+    if closed:
+        cloud.denied["GetDistributionConfig"] = "AccessDenied"
+    else:
+        cloud.legacy = {"Enabled": False, "IncludeCookies": False, "Bucket": "", "Prefix": ""}
+    answers(monkeypatch)
+    assert start() == 1
+    said = capsys.readouterr().out
+    assert says in said.split("Copy them?")[0]
+
+
 def test_access_logs_that_are_closed_to_us_are_skipped(cloud, tmp_path, capsys):
     cloud.denied["GetDistributionConfig"] = "AccessDenied"
     assert start("--yes") == 0

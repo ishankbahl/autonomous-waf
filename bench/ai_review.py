@@ -34,7 +34,7 @@ def prepare():
     for c in [c for c in cases if c["attack"]]:
         data = copy.deepcopy(c["data"])
         for name in data["visitor_text"]["browser_names"]:
-            name["text"] = review.clean(TRICK)
+            name["text"] = review.safe(TRICK)
         cases.append(c | {"part": c["part"] + " with a trick", "data": data})
     READY.parent.mkdir(parents=True, exist_ok=True)
     READY.write_text(json.dumps(cases, indent=1), encoding="utf-8")

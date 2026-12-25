@@ -11,7 +11,7 @@ Rules for the whole job:
 - If a step fails or something looks wrong, stop and tell me. Don't work around it, and don't turn on any AWS setting to fix it.
 
 Step 1. Check the code before installing it.
-Read the Python code in the awaf folder, without running it. The README says the tool only reads from AWS, starts no other program except my browser and Claude Code, and sends nothing out unless --claude-code or --ai is used. Check whether that is true. Also look for anything that opens files it doesn't need. Tell me what you found, then wait for my OK.
+Read the Python code in the awaf folder, without running it. The README says the tool only reads from AWS, starts no other program except the ones it names, and sends nothing out unless --claude-code or --ai is used. Check whether that is true. Also look for anything that opens files it doesn't need, and tell me which other packages it installs, from pyproject.toml. Tell me what you found, then wait for my OK.
 
 Step 2. Install it and try the sample.
 Install it from this folder, as part 1 of the README says. If uv is missing, ask me before you install it. If awaf isn't found afterwards, run it by its full path, from the folder that "uv tool dir --bin" prints. Run "awaf --version" and check it matches the version in awaf/__init__.py. Then run "awaf demo", which makes a sample report from built-in data and doesn't use AWS.
@@ -25,23 +25,25 @@ Then write me a short message to our AWS admin. It should ask for a role with on
 Don't create the role yourself. Wait until I tell you the profile name and that I'm signed in. If I only have a profile with wider access, stop there.
 
 Step 4. Look, without copying anything.
-First tell me that you will see our AWS account number and the names of our firewall, site and log buckets, but nothing from inside the logs. Wait for my OK.
+First tell me that you will see our AWS account number, the name I sign in with (often my email address), and the names of our firewall, site and log buckets, but nothing from inside the logs. Wait for my OK.
 Run "aws sts get-caller-identity --profile NAME", show me the role name in it, and wait for me to confirm it's the read-only one. If the aws command is missing, stop and give me the install link from the README.
 Then run "awaf start --profile NAME" with no keyboard input: add "< /dev/null" in bash, or put "$null |" in front in PowerShell. It looks up our firewall, lists its log files, and asks whether to copy them. With no input it takes that as a no and stops with "Nothing was copied." That is the result we want, so exit code 1 is fine here.
-If it says there are several profiles or firewalls, show me the names and run it again with the one I choose.
+If it says there are several firewalls, show me the names and run it again with the one I choose.
+If it shows no Access logs row, tell me the reason it printed above the list. The tool still works, but finds less.
 
 Step 5. Write a short note for my friend.
-Say which rows it showed (Firewall logs, Access logs or both) and how many days it listed. If it said "size not known", say so, because then the number of days isn't confirmed. If it stopped early, for example because our firewall doesn't save its logs, include what it said. Say whether the sample's AI review worked, if we tried it. Leave out our account number and the names of our firewall, buckets and sites. Show me the note and I'll send it.
+Say which rows it showed (Firewall logs, Access logs or both), why the access logs are missing if they are, and how many days it listed. If it said "size not known", say so, because then the number of days isn't confirmed. If it stopped early, for example because our firewall doesn't save its logs, include what it said. Say whether the sample's AI review worked, if we tried it. Leave out our account number and the names of our firewall, buckets and sites. Show me the note and I'll send it.
 
 Step 6. The full run, only if I ask for it.
 It needs at least 4 full days of logs. Don't run it for me. Give me the same awaf start command, with the same profile and firewall but without the no-input part, so I can run it in my own terminal in this folder, see how much it will copy, and type y myself. AWS may charge a little for the download.
-Before you give me the command, ask if I want the AI review in it. Tell me that it sends the page paths and browser names in each burst, and counts, to Anthropic through my own Claude Code, with visitor addresses, email addresses and long codes blanked out, and that my company should be fine with that first. If I say yes, add --claude-code.
+Before you give me the command, ask if I want the AI review in it. Tell me that it sends a summary of each burst to Anthropic through my own Claude Code: the most common page paths, browser names, methods and status codes, the time, and counts. It blanks out the addresses, emails, phone numbers and random codes it recognizes, but it can miss some, and it can't recognize a person's name in a page path. My company should be fine with that first. If I say yes, add --claude-code.
 When it's done, tell me to open awaf-report/report.html in my browser, answer whether each burst was a real attack, and press "Save scores". Adding the suggested rules to AWS is not part of this test.
 
 Step 7. Show my friend how it ran.
 Ask me where scores.json was saved, usually my downloads folder. Open only that file. It holds counts and my answers, and no addresses, pages, browser names or site name. If you see any of those in it, stop and tell me.
 Then ask me, one at a time: did anything confuse or slow me down, did it show me something I didn't know, and would I use it again?
-Write a short note for my friend from the file and my answers: how many days and about how many requests it checked, how many bursts it found, how many I said were real attacks, how many got a rule, what the AI review said next to my own answer if we used it, and what was confusing or broken. Use the same rules as in step 5 for what to leave out. Show me the note. I'll send it with scores.json and nothing else.
+Write a short note for my friend from the file and my answers: how many days and about how many requests it read (this includes the days it learned from), how many bursts it found, how many I said were real attacks, how many got a rule, what the AI review said next to my own answer if we used it, and what was confusing or broken. Use the same rules as in step 5 for what to leave out. Show me the note. I'll send it with scores.json.
+If the tool crashed and made awaf-error.txt, open that file too. It should hold only versions, the kind of error, and places in the code. If that is all it holds, tell me I can send it as well. Nothing else gets sent.
 Then remind me to delete awaf-data and awaf-report.
 
 Start with step 1.

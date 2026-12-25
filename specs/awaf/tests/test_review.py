@@ -25,8 +25,8 @@ def test_summary_has_no_visitor_address():
 
 
 def test_a_browser_version_is_not_taken_for_an_address():
-    assert review.clean("Chrome/123.0.0.0 Safari/537.36") == "Chrome/123.0.0.0 Safari/537.36"
-    assert review.clean("Tool/1 http://203.0.113.9/ 198.51.100.7") == "Tool/1 http://[address]/ [address]"
+    assert review.safe("Chrome/123.0.0.0 Safari/537.36") == "Chrome/123.0.0.0 Safari/537.36"
+    assert review.safe("Tool/1 http://203.0.113.9/ 198.51.100.7") == "Tool/1 http://[address]/ [address]"
 
 
 # Traces: AWAF-HOSTILE-TEXT

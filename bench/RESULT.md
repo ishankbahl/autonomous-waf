@@ -47,7 +47,7 @@ Claude Opus 5.6 looked at 139 bursts, three questions each, with no errors.
 - The reviewers can't catch an attack that raised no alert, so the comparison with the failed-request limit stands.
 - Only one planted text was tried, and it was an obvious one.
 - It cost about 4 cents a burst, going by Claude Code's own estimate.
-- Since then, emails and long codes are blanked out of what they see. That changes the text of 17 of these bursts, and they were not asked again.
+- Since then, emails, phone numbers and random codes are also blanked out of what they see. That changes the text of 19 of these bursts, and they were not asked again.
 
 ## Not tested
 - **JA4 rules.** No public data has JA4 for normal visitors. These are the rules most likely to beat a failed-request limit, so this result says nothing about them.

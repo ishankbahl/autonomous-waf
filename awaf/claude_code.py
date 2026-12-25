@@ -11,13 +11,19 @@ from awaf.messages import Stop
 # No tools, plugins or hooks: visitors typed part of the text, so whatever reads it must not be able to act.
 LOCKED = ("-p", "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--output-format", "stream-json", "--verbose")
 NEARLY_FULL = 0.9
-KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH")
+THROUGH_AWS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS")
+KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", *THROUGH_AWS)
+AWS_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
 
 
 def surroundings():
     # Started from inside Claude Code, these describe that session and confuse a second one.
     inside = "CLAUDECODE" in os.environ
-    return {k: v for k, v in os.environ.items() if not inside or k in KEPT or not k.startswith(("CLAUDE", "ANTHROPIC"))}
+    passed = {k: v for k, v in os.environ.items() if not inside or k in KEPT or not k.startswith(("CLAUDE", "ANTHROPIC"))}
+    # The keys that read the logs are no business of Claude Code, unless it needs them for its own sign-in.
+    if not any(k in passed for k in THROUGH_AWS):
+        passed = {k: v for k, v in passed.items() if k not in AWS_KEYS}
+    return passed
 
 
 def run(*args, data=""):

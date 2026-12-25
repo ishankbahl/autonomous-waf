@@ -350,6 +350,12 @@ def size(n):
     return f"{n / 1024**3:,.1f} GB" if n >= 1024**3 / 10 else f"{max(n / 1024**2, 0.1):,.1f} MB"
 
 
+# Told before the copy, because turning on missing logs takes days to help.
+def known_gaps(plan):
+    explained = {"access_logs_closed", "access_parquet"} & {n["name"] for n in plan.notes}
+    return plan.notes + ([] if len(plan.sources) > 1 or explained else [note("no_access_logs")])
+
+
 def describe(plan, folder):
     rows = [(s.label, f"{len(s.files):,} files" if s.files else "size not known", size(sum(f.size for f in s.files)) if s.files else "", s.place) for s in plan.sources]
     wide = [max(len(r[i]) for r in rows) for i in range(3)]

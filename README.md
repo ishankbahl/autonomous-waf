@@ -62,7 +62,7 @@ The copied logs are in `awaf-data`, and `awaf-report/requests` lists the request
 - **It adds nothing to your site.** It reads saved logs, so it is not in the path of your traffic and cannot slow it down or block anyone.
 - **Your logs stay on your computer.** `awaf-data` and `awaf-report` both hold visitor addresses and page paths, so delete them when you are done. `scores.json` is the only file made for sharing.
 - **Log text is treated as hostile**, because visitors choose what goes in it. The database that reads your logs can only open files in the log folder, and cannot go online.
-- **It starts no other program**, except your browser to show the report, and Claude Code if you ask for its AI review.
+- **It starts no other program**, except your browser to show the report, and Claude Code if you ask for its AI review. If your AWS profile uses `credential_process`, Amazon's own library runs that command to sign you in.
 - **What has not been done:** it is new, no outside security firm has reviewed it, and it has not yet run on a real AWS account. The code is plain Python in the `awaf` folder, so your team can read it first.
 
 ## Common questions
@@ -150,9 +150,9 @@ awaf is free. AWS charges a little for listing and reading files, and for copyin
 
 Yes, but it is off unless you ask. Three reviewers read a short summary of each burst and say if it looks like an attack. Their answer goes in the report. It never changes a rule or hides a burst.
 
-The summary goes to Anthropic. It holds page paths, browser names and counts. Visitor addresses, email addresses and long codes in a page path are blanked out first. Check that your company is fine with that.
+The summary goes to Anthropic. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that.
 
-- **With your Claude plan:** `awaf start --claude-code`. You need [Claude Code](https://code.claude.com/docs/en/setup) on this computer, signed in. It is started with its tools off. Your password and sign-in token are never read, only which kind of sign-in it is. The questions count towards your plan, and the asking stops when a limit is 90% used. On a Free, Pro or Max plan, Anthropic can train on what you send if [that setting](https://code.claude.com/docs/en/data-usage) is on in your account.
+- **With your Claude plan:** `awaf start --claude-code`. You need [Claude Code](https://code.claude.com/docs/en/setup) on this computer, signed in. It is started with its tools off. Your password and sign-in token are never read, only which kind of sign-in it is. AWS keys set in the terminal are not passed to it, unless you use Claude Code through AWS. The questions count towards your plan, and the asking stops when a limit is 90% used. On a Free, Pro or Max plan, Anthropic can train on what you send if [that setting](https://code.claude.com/docs/en/data-usage) is on in your account.
 - **With the Claude API:** `awaf start --ai`. You pay for it, about 4 cents a burst in our test. Install with `uv tool install . --with anthropic`, then sign in: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`
 
 To see what it does first, run `awaf demo --claude-code`, which only uses the sample.
