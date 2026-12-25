@@ -21,7 +21,7 @@ def load(folder, part, memory="6GB", threads=8):
     con = store.connect(memory, threads)
     con.execute(f"CREATE TABLE mixed AS SELECT * FROM '{folder}/mixed.parquet' WHERE (label IS NULL AND ts < TIMESTAMP '{b}') OR label IN ({','.join(map(str, ids))})")
     # The tool only ever sees this view, which has no labels.
-    con.execute("CREATE VIEW events AS SELECT * EXCLUDE (label), NULL::VARCHAR AS ja4 FROM mixed")
+    con.execute("CREATE VIEW events AS SELECT * EXCLUDE (label), NULL::VARCHAR AS ja4, NULL::BIGINT AS asn FROM mixed")
     con.execute("CREATE TABLE labels AS SELECT rid, label FROM mixed WHERE label IS NOT NULL")
     return con, datetime.fromisoformat(a), datetime.fromisoformat(b), [c for c in meta["campaigns"] if c["part"] == part]
 

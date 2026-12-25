@@ -28,7 +28,13 @@ def write(folder, rows, firewall=True, shape="tsv", **kw):
 
 
 def names(logs):
-    return {n["name"] for n in logs.notes}
+    return {n["name"] for n in logs.notes} - {"no_networks"}
+
+
+def test_a_note_says_how_to_make_aws_log_the_networks(tmp_path):
+    # Traces: AWAF-NETWORK
+    write(tmp_path, visits(), shape="tsv")
+    assert "no_networks" in {n["name"] for n in aws_logs.load(tmp_path).notes}
 
 
 @pytest.mark.parametrize("shape,source,site", [("tsv", "CF", "123456789012:EDFDVBD6EXAMPLE"), ("json", "CF", "123456789012:EDFDVBD6EXAMPLE"), ("alb", "ALB", "123456789012-app/shop/50dc6c495c0c9188")])

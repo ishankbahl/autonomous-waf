@@ -125,7 +125,7 @@ def main(library, finch_file, artex_file, out, history=7):
     con.execute(f"INSERT INTO a SELECT * FROM read_csv('{tmp.as_posix()}', header=false, auto_detect=false, columns={{'ts':'TIMESTAMP','client':'VARCHAR','ua':'VARCHAR','method':'VARCHAR','path':'VARCHAR','status':'INTEGER','label':'INTEGER'}}, quote='\"', escape='\"', delim=',')")
     con.execute(f"""COPY (SELECT row_number() OVER (ORDER BY ts) AS rid, * FROM (
         SELECT *, NULL::INTEGER AS label FROM '{library}'
-        UNION ALL {store.finish('SELECT * FROM a', ', label')}
+        UNION ALL BY NAME {store.finish('SELECT * FROM a', ', label')}
         ) ORDER BY ts) TO '{pathlib.Path(out).as_posix()}/mixed.parquet' (FORMAT parquet)""")
     json.dump({"first": first.isoformat(), "start": start.isoformat(), "cut": cut.isoformat(), "last": last.isoformat(), "campaigns": meta}, open(pathlib.Path(out) / "campaigns.json", "w"), indent=1)
     from collections import Counter

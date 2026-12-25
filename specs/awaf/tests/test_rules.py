@@ -105,3 +105,21 @@ def test_new_browser_version_can_be_blocked_on_a_page_nobody_else_uses():
     alerts = run.run(site(scan("Mozilla/5.0 Chrome/141", 60, 60, lambda i: "/.git/config")), DAY, 1)
     assert alerts[0].rule is not None
     assert alerts[0].rule.paths == ("/.git/config",)
+
+
+# Traces: AWAF-NETWORK
+@pytest.mark.parametrize("logged_days, expected", [(7, 64500), (1, None), (0, None)])
+def test_a_rule_uses_the_network_only_when_the_past_week_has_it(logged_days, expected):
+    attack = [(DAY + timedelta(hours=5, seconds=i // 5), f"99.9.{i % 40}", f"Agent/{i}", "GET", "/search", 200) for i in range(2500)]
+    con = site(attack)
+    con.execute("UPDATE events SET asn = CASE WHEN starts_with(client, '99.9.') THEN 64500 ELSE 64496 + hash(client) % 3 END WHERE ts >= ?", [DAY - timedelta(days=logged_days)])
+    alerts = run.run(con, DAY, 1)
+    assert {a.rule.asn if a.rule else None for a in alerts} == {expected}
+
+
+# Traces: AWAF-NETWORK, AWAF-REPLAY
+def test_a_network_that_ordinary_visitors_use_is_not_blocked_alone():
+    attack = [(DAY + timedelta(hours=5, seconds=i // 5), f"99.9.{i % 40}", f"Agent/{i}", "GET", "/search", 200) for i in range(2500)]
+    con = site(attack)
+    con.execute("UPDATE events SET asn = 64500")
+    assert all(a.rule is None or a.rule.asn is None for a in run.run(con, DAY, 1))

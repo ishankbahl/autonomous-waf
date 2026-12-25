@@ -1,8 +1,8 @@
 # awaf
 
-awaf reads your AWS WAF logs, learns what normal traffic looks like on your site, and shows you the bursts that are not normal. Where it finds a safe one, it writes a firewall rule for the burst and tests it on your own past traffic, so you can see how many normal requests it would have hit.
+awaf reads your AWS WAF logs, learns what normal traffic looks like on your site, and shows you the bursts that are not normal. Where it finds a safe one, it writes a firewall rule for the burst and tests it on your own past traffic, so you can see how many normal requests it would have hit. It can also keep watching, and send you a message when an attack starts.
 
-It only reads. It never changes anything in AWS, and the rules it writes only count requests, they do not block. It runs on your computer, and your logs are not sent anywhere. The one exception is the AI option, which is off unless you turn it on. See [Is it safe to run?](#is-it-safe-to-run)
+It only reads. It never changes anything in AWS, and the rules it writes only count requests, they do not block. It runs on your computer. Nothing is sent anywhere unless you say yes to the AI check or set up messages. See [Is it safe to run?](#is-it-safe-to-run)
 
 Using Claude Code? Clone this project, open Claude Code in its folder and paste in [prompt.txt](prompt.txt). It takes you through a first check that copies no logs, then helps you write down how it went.
 
@@ -41,7 +41,7 @@ Sign in to AWS the way you normally do for the `aws` command. If you have never 
 awaf start
 ```
 
-It finds your firewall and its logs, tells you how much it would copy, and asks before copying anything. Then it opens the report. If something is missing, it says what and how to fix it.
+It finds your firewall and its logs, tells you how much it would copy, and asks before copying anything. It also asks once if Claude should check the bursts. Say yes if your company allows it: [the AI check](#the-ai-check) is what tells real attacks from busy days. Then it opens the report. If something is missing, it says what and how to fix it.
 
 Already have the log files, or cannot sign in from this computer? Put them in one folder and run `awaf start FOLDER`. If the folder name has a space in it, put quotes around it.
 
@@ -55,15 +55,73 @@ The report is `awaf-report/report.html`. For each burst, say if it was a real at
 
 The copied logs are in `awaf-data`, and `awaf-report/requests` lists the requests in each burst. Both hold visitor addresses, so do not share them, and delete both folders when you are done.
 
+## 5. Keep it watching
+
+```
+awaf alerts
+awaf watch
+```
+
+`awaf alerts` asks where messages should go: Slack, PagerDuty, email through your own mail server, or any https address. It can send a test message.
+
+`awaf watch` asks before it copies the past week of logs, then checks every 5 minutes until you press Ctrl+C. It keeps the report in `awaf-live/report.html` up to date and sends you:
+
+- **A message for each attack:** what happened, how serious it is, the rule to try, and how many normal requests that rule would have hit last week. With the AI check on, you only get a message when it confirms an attack. Without it, every burst is sent, marked "not confirmed".
+- **One message a day:** that it is still watching, how much it read, and the bursts the AI check did not confirm. If this message does not come, `awaf watch` is not running. PagerDuty does not get this one, because it would page someone every day.
+- **A message when something is wrong,** such as no new logs, an AWS sign-in that ran out, or a full disk, and one more when it is fixed. Where it can, it goes on watching with what still works.
+
+You get at most 6 attack messages an hour. The rest are counted in one line and listed in the report. An attack that goes on is one message. If it comes back more than 5 times as big, you get another.
+
+Good to know:
+
+- **It only watches while it is running.** Close the window or let the computer sleep, and it stops. Run `awaf watch` again from the same folder and it goes on from where it was. It catches up on up to a day of missed logs, and tells you if it missed more.
+- **For watching day and night,** run it on a small server that is always on, with the read-only role from `awaf permissions`. An AWS sign-in on a laptop runs out after some hours. For the AI check on a server, use the Claude API with a key. Claude plans are meant for one person's normal use.
+- **It is not instant.** AWS saves firewall logs in files, about every 5 minutes. Expect a message about 10 to 30 minutes after a burst starts. That is worked out from how AWS saves logs, not measured on a real account. CloudFront's access logs usually come within an hour, but can take a day, so a burst that only shows up as failed requests can take that long too.
+- **It keeps a week of logs,** with your visitors' addresses, in `awaf-data`. `awaf watch --forget` deletes them. If that file is ever damaged, awaf says so. Delete it the same way and start again.
+- **Busy sites:** we tested with made-up logs on a 16-core PC. At 8 million requests a day a normal check took about 2 seconds. Once a day awaf works out again what is normal, which took 1.5 minutes, or 3.5 with other heavy work running. The kept logs took about 300 MB of disk for each million requests a day, and stopped growing once old days were dropped. Real logs can need more.
+
+<details><summary>Running it without questions, on a server</summary>
+
+`awaf watch --yes` copies the logs without asking. Add `--ai` for the AI check. `awaf watch --once` checks one time and stops, for use with a scheduler. It ends with exit code 1 if something was wrong, and 0 if not.
+
+Set the places for messages in the environment, so no password is typed or saved:
+
+- Slack: `AWAF_SLACK_URL`
+- PagerDuty: `AWAF_PAGERDUTY_KEY`. For an EU account, also set `AWAF_PAGERDUTY_HOST` to `events.eu.pagerduty.com`.
+- Any https address: `AWAF_WEBHOOK_URL`
+- Email: `AWAF_SMTP_HOST`, `AWAF_SMTP_PORT`, `AWAF_SMTP_USER`, `AWAF_SMTP_PASSWORD`, `AWAF_SMTP_FROM`, `AWAF_SMTP_TO`
+
+`awaf alerts --test` sends a test message to each of them.
+
+</details>
+
+## The AI check
+
+Three AI reviewers each read a short summary of a burst and answer one question about it. Two small models that come with awaf then turn their answers into one decision: attack or not. For an attack, the AI also writes the short explanation you see. It never writes or changes a rule. Ordinary code does that.
+
+Bursts that are not confirmed stay in the report, after the confirmed ones. If the AI fails, takes too long, or has checked 50 bursts that day, `awaf watch` still sends the message, marked "not confirmed", so a broken AI check cannot hide an attack.
+
+In our test, on bursts it had not learned from, it confirmed all 41 attacks and wrongly confirmed 1 of 4 false alarms. That is a small test on one public log. Read [how far to trust it](bench/MODELS.md).
+
+**What it sends:** the summary goes to Anthropic. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that.
+
+**How to turn it on:** say yes when `awaf start` or `awaf watch` asks, or add one of these:
+
+- **With your Claude plan:** `awaf start --claude-code`. You need [Claude Code](https://code.claude.com/docs/en/setup) on this computer, signed in. It is started with its tools off. Your password and sign-in token are never read, only which kind of sign-in it is. AWS keys set in the terminal are not passed to it, unless you use Claude Code through AWS. The questions count towards your plan, and the asking stops when a limit is 90% used. On a Free, Pro or Max plan, Anthropic can train on what you send if [that setting](https://code.claude.com/docs/en/data-usage) is on in your account.
+- **With the Claude API:** `awaf start --ai`. You pay for it. The three reviewers cost about 4 cents a burst in our test, and the explanation adds one more question for each confirmed attack. Install with `uv tool install . --with anthropic`, then sign in: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`
+
+To see what it does first, run `awaf demo --claude-code`, which only uses the sample. To turn it off without being asked, add `--no-ai`.
+
 ## Is it safe to run?
 
 - **It cannot change your AWS account if you give it read-only access.** The tool refuses every AWS call that is not on its short list of reads. You do not have to trust that: run `awaf permissions`, have your AWS admin make a role with only that policy, and run `awaf start --profile NAME` with it. AWS then blocks any change itself.
 - **It can run with no AWS access at all.** Copy the log files yourself and run `awaf start FOLDER`. That works with the network off.
 - **It adds nothing to your site.** It reads saved logs, so it is not in the path of your traffic and cannot slow it down or block anyone.
-- **Your logs stay on your computer.** `awaf-data` and `awaf-report` both hold visitor addresses and page paths, so delete them when you are done. `scores.json` is the only file made for sharing.
+- **Your logs stay on your computer.** `awaf-data`, `awaf-report` and `awaf-live` hold visitor addresses and page paths, so delete them when you are done. `scores.json` is the only file made for sharing.
+- **Messages go only to the places you set up.** They hold the same kind of summary the AI check gets, with visitor addresses, emails, phone numbers and random codes blanked out where awaf can recognize them. Anyone who can read that Slack channel or mailbox can read them. The secret addresses and passwords are saved in a file in your home folder that only you can read, and are never printed.
 - **Log text is treated as hostile**, because visitors choose what goes in it. The database that reads your logs can only open files in the log folder, and cannot go online.
-- **It starts no other program**, except your browser to show the report, and Claude Code if you ask for its AI review. If your AWS profile uses `credential_process`, Amazon's own library runs that command to sign you in.
-- **What has not been done:** it is new, no outside security firm has reviewed it, and it has not yet run on a real AWS account. The code is plain Python in the `awaf` folder, so your team can read it first.
+- **It starts no other program**, except your browser to show the report, and Claude Code if you ask for its AI check. If your AWS profile uses `credential_process`, Amazon's own library runs that command to sign you in.
+- **What has not been done:** it is new, no outside security firm has reviewed it, and it has not yet run on a real AWS account or sent a message to a real Slack, PagerDuty or mail server. Those were tested with stand-ins on our own computer. The code is plain Python in the `awaf` folder, so your team can read it first.
 
 ## Common questions
 
@@ -142,20 +200,26 @@ Only permission to read. `awaf permissions` prints this policy, ready to send to
 
 <details><summary>What does it cost?</summary>
 
-awaf is free. AWS charges a little for listing and reading files, and for copying data out of AWS once you pass the [100 GB that are free each month](https://aws.amazon.com/ec2/pricing/on-demand/). `awaf start` shows the size before it copies.
+awaf is free. AWS charges a little for listing and reading files, and for copying data out of AWS once you pass the [100 GB that are free each month](https://aws.amazon.com/ec2/pricing/on-demand/). `awaf start` shows the size before it copies. `awaf watch` looks in the log folders every 5 minutes and copies only new files. The AI check is extra, see [above](#the-ai-check).
 
 </details>
 
-<details><summary>Can AI check the bursts too?</summary>
+<details><summary>Can a rule use the visitor's network?</summary>
 
-Yes, but it is off unless you ask. Three reviewers read a short summary of each burst and say if it looks like an attack. Their answer goes in the report. It never changes a rule or hides a burst.
+Yes, if your logs have it. AWS only writes down the network number (ASN) once a rule on your firewall uses one. The report comes with a ready-made rule for that, `rules/awaf-log-networks.json`. It only counts, and matches almost nothing. Without it, everything works the same, but no rule can use the network. If your site is behind another proxy, the network would be the proxy's, so awaf does not use it.
 
-The summary goes to Anthropic. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that.
+</details>
 
-- **With your Claude plan:** `awaf start --claude-code`. You need [Claude Code](https://code.claude.com/docs/en/setup) on this computer, signed in. It is started with its tools off. Your password and sign-in token are never read, only which kind of sign-in it is. AWS keys set in the terminal are not passed to it, unless you use Claude Code through AWS. The questions count towards your plan, and the asking stops when a limit is 90% used. On a Free, Pro or Max plan, Anthropic can train on what you send if [that setting](https://code.claude.com/docs/en/data-usage) is on in your account.
-- **With the Claude API:** `awaf start --ai`. You pay for it, about 4 cents a burst in our test. Install with `uv tool install . --with anthropic`, then sign in: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`
+<details><summary>How is this different from Cloudflare's Autonomous WAF?</summary>
 
-To see what it does first, run `awaf demo --claude-code`, which only uses the sample.
+It follows the same steps as [Cloudflare describes](https://blog.cloudflare.com/autonomous-waf/): compare 10 minutes of traffic with the site's own past week, let a small model, several AI reviewers and a second small model decide, build the rule with ordinary code, test it on the past 7 days, and leave the last step to a person. These parts differ:
+
+- **Slower.** Cloudflare sees its own traffic directly. AWS hands over logs in files, so there is a wait before awaf can look at them.
+- **No bot or attack score.** Cloudflare gives every request one. AWS does not, unless you pay for those rule groups.
+- **The first small model does not throw bursts away.** It ranks them and feeds the second model. As a filter it only caught more attacks when we also lowered the first alarm level, and then false alarms went up from 1.14 to 1.50 a day. At the normal level it filtered nothing ([numbers](bench/MODELS.md)).
+- **Count, not challenge.** Cloudflare's advice is often to challenge visitors. On AWS that blocks every app and API that is not a browser, so our rules only count until you decide.
+- **The AI check asks first.** It sends a summary to Anthropic and can cost you money, so it is not on by default.
+- **Much less training.** Cloudflare learns from many sites. Our models learned from one public log.
 
 </details>
 
@@ -167,7 +231,7 @@ It looks for bursts: a lot more of something than usual within 10 minutes. It do
 
 <details><summary>How do I remove it?</summary>
 
-`uv tool uninstall autonomous-waf`, then delete the `awaf-data`, `awaf-report` and `awaf-demo` folders.
+`uv tool uninstall autonomous-waf`, then delete the `awaf-data`, `awaf-report`, `awaf-live` and `awaf-demo` folders, and the `.awaf` folder in your home folder if you set up messages.
 
 </details>
 

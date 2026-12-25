@@ -11,6 +11,7 @@ from awaf import aws_rules, compare, report, run
 from awaf.aws_logs import Logs
 from awaf.messages import note
 from awaf.report import Report
+from awaf.review import Verdict
 
 NASTY = '</script><img src=x onerror=alert(1)>"\'&<b>'
 SECRET_PAGE, SECRET_NAME = "/hidden-page-771.php", "SecretTool/9 " + NASTY
@@ -46,7 +47,7 @@ def test_scores_hold_no_address_page_browser_name_or_site(made):
 
 def test_scores_only_have_known_fields(made):
     s = scores_in(made[2])
-    assert set(s) == {"made_by", "demo", "days_checked", "days_of_history", "requests_about", "firewall_logs", "share_with_status", "share_with_fingerprint", "behind_proxy", "joined_by_id", "notes", "limit_only_visitors", "alerts", "would_use"}
+    assert set(s) == {"made_by", "demo", "live", "days_checked", "days_of_history", "requests_about", "firewall_logs", "share_with_status", "share_with_fingerprint", "behind_proxy", "joined_by_id", "notes", "limit_only_visitors", "alerts", "would_use"}
     assert set(s["alerts"][0]) == {"number", "day", "about", "score", "requests_about", "came_back", "visitors_about", "share_failed", "share_limit_stops", "rule_uses", "rule_hits_normal", "normal_requests_about", "ai_says", "mark"}
     assert (s["requests_about"], s["alerts"][0]["requests_about"], s["alerts"][0]["mark"]) == (35000, 120, None)
 
@@ -149,6 +150,23 @@ def test_failed_request_limit():
 
 
 def test_ai_answers_are_shown_but_change_no_rule(tmp_path):
-    says = lambda con, a: ("likely normal", {"attack": {"reason": "<i>calm</i>"}, "business": None})
+    says = lambda con, a: Verdict("likely normal", "low", 0.1, {"attack": {"reason": "<i>calm</i>"}, "business": None})
     r, page = build(tmp_path, tls_scan("x/1", TOOL_TLS), ai=says)
     assert "likely normal" in page and "&lt;i&gt;calm" in page and r.items[0]["aws"]
+
+
+# Traces: AWAF-CONFIRM
+def test_bursts_the_ai_does_not_confirm_come_last_and_are_still_shown(tmp_path):
+    said = {"a/1": Verdict("likely normal", "low", 0.1), "b/1": Verdict("likely attack", "critical", 0.9, words="Looks for <b>weak</b> pages."), "c/1": Verdict("not reviewed")}
+    rows = [r for n, ua in enumerate(said) for r in tls_scan(ua, None, path=lambda i, ua=ua: f"/{ua[0]}/x{i}", at=DAY + timedelta(hours=2 + 3 * n))]
+    r, page = build(tmp_path, rows, ai=lambda con, a: said[a.flag.keys["ua"]])
+    assert [i["review"]["label"] for i in r.items] == ["likely normal", "likely attack", "not reviewed"]
+    where = [page.index(f'<article id="a{n}"') for n in (2, 3, 1)]
+    assert where == sorted(where) and where[1] < page.index('id="held"') < where[2]
+    assert "confirmed 1 of 3 as an attack" in page and "1 could not be checked" in page
+    assert "severity critical" in page and "Looks for &lt;b&gt;weak&lt;/b&gt; pages." in page
+
+
+# Traces: AWAF-CONFIRM
+def test_without_the_ai_the_page_says_nothing_is_confirmed(made):
+    assert "Not confirmed." in made[2] and 'id="held"' not in made[2]

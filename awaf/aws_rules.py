@@ -64,6 +64,8 @@ def statement(rule):
         parts.append(either([page(p) for p in rule.paths]))
     if rule.prefix is not None:
         parts.append(page(rule.prefix, prefix=True))
+    if rule.asn is not None:
+        parts.append({"AsnMatchStatement": {"AsnList": [rule.asn]}})
     return either(parts, "AndStatement")
 
 
@@ -75,5 +77,13 @@ def fits(rule):
         return False
 
 
+def count_only(name, what, priority=0):
+    return {"Name": name, "Priority": priority, "Statement": what, "Action": {"Count": {}}, "VisibilityConfig": {"SampledRequestsEnabled": True, "CloudWatchMetricsEnabled": True, "MetricName": name}}
+
+
 def as_aws(rule, name, priority=0):
-    return {"Name": name, "Priority": priority, "Statement": statement(rule), "Action": {"Count": {}}, "VisibilityConfig": {"SampledRequestsEnabled": True, "CloudWatchMetricsEnabled": True, "MetricName": name}}
+    return count_only(name, statement(rule), priority)
+
+
+# AWS only logs the visitor's network once a rule looks at it. Network 0 means "unknown", so this counts almost nothing.
+LOG_NETWORKS = count_only("awaf-log-networks", {"AsnMatchStatement": {"AsnList": [0]}})

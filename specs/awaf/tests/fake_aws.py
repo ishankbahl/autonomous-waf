@@ -29,7 +29,7 @@ class FakeAws:
     def __init__(self):
         self.acls, self.logging, self.buckets, self.groups = {}, {}, {}, {}
         self.legacy, self.deliveries, self.balancer = {"Enabled": False, "IncludeCookies": False, "Bucket": "", "Prefix": ""}, [], []
-        self.denied, self.why, self.calls, self.lock = {}, "no", [], threading.Lock()
+        self.denied, self.closed, self.why, self.calls, self.lock = {}, set(), "no", [], threading.Lock()
 
     def firewall(self, to, region="us-east-1", scope="global", name=ACL, **logging):
         arn = acl_arn(region, scope, name)
@@ -51,6 +51,8 @@ class FakeAws:
         service, region, sent = model.service_model.service_name, request_signer.region_name, context["sent"]
         with self.lock:
             self.calls.append((service, model.name, region))
+        if (model.name, sent.get("Bucket")) in self.closed:
+            return AWSResponse("", 403, {}, b""), {"Error": {"Code": "AccessDenied", "Message": self.why}, "ResponseMetadata": {}}
         if model.name in self.denied:
             return AWSResponse("", 403, {}, b""), {"Error": {"Code": self.denied[model.name], "Message": self.why}, "ResponseMetadata": {}}
         try:

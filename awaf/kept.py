@@ -1,0 +1,201 @@
+"""The week of visits `awaf watch` keeps on disk, and how new log files are added to it (2026-12-26)."""
+import json
+import pathlib
+from datetime import datetime, timedelta
+
+import duckdb
+
+from . import aws_logs, store
+from .messages import Stop
+
+TEN = timedelta(minutes=10)
+RAW_DAYS, EVENT_DAYS, ITEM_DAYS = 2, 9, 8
+BLOCK = "time_bucket(INTERVAL 10 MINUTE, ts)"
+TABLES = """
+CREATE TABLE settings (key VARCHAR PRIMARY KEY, value VARCHAR);
+CREATE TABLE loaded (name VARCHAR PRIMARY KEY, day DATE);
+CREATE TABLE dirty (w TIMESTAMP PRIMARY KEY);
+CREATE TABLE alerts (n INTEGER PRIMARY KEY, w TIMESTAMP, value VARCHAR);
+CREATE TABLE outbox (id INTEGER PRIMARY KEY, place VARCHAR, kind VARCHAR, body VARCHAR, tries INTEGER, not_before TIMESTAMP, added TIMESTAMP);
+"""
+
+
+def midnight(t):
+    return t.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+class Kept:
+    def __init__(self, con):
+        self.con = con
+
+    def get(self, name, default=None):
+        row = self.con.execute("SELECT value FROM settings WHERE key = ?", [name]).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def time(self, name):
+        value = self.get(name)
+        return datetime.fromisoformat(value) if value else None
+
+    def set(self, **values):
+        for name, value in values.items():
+            text = json.dumps(value.isoformat() if isinstance(value, datetime) else value)
+            self.con.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", [name, text])
+
+    def later(self, name, table):
+        newest, old = self.con.execute(f"SELECT max(ts) FROM {table}").fetchone()[0], self.time(name)
+        if newest and (not old or newest > old):
+            self.set(**{name: newest})
+
+    def together(self, work, *args):
+        self.con.execute("BEGIN")
+        try:
+            result = work(*args)
+            self.con.execute("COMMIT")
+            return result
+        except BaseException:
+            self.con.execute("ROLLBACK")
+            raise
+
+    def loaded(self):
+        return {name for name, in self.con.execute("SELECT name FROM loaded").fetchall()}
+
+    def dirty(self, until):
+        return [w for w, in self.con.execute("SELECT w FROM dirty WHERE w <= ? ORDER BY w", [until - TEN]).fetchall()]
+
+    def add(self, folder, day):
+        folder = pathlib.Path(folder)
+        names = [p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file() and not p.name.endswith(".part")]
+        found, bad = aws_logs.sort_files(folder), []
+        try:
+            self.read(found)
+        except duckdb.Error:
+            bad = [p for p in sum(found.values(), []) if aws_logs.damaged(p)]
+            if not bad:
+                raise
+            self.read({k: good for k, paths in found.items() if (good := [p for p in paths if p not in bad])})
+        known = set(sum(found.values(), []))
+        bad += [str(folder / n) for n in names if str(folder / n) not in known and aws_logs.damaged(folder / n)]
+        self.together(self.put, names, day)
+        self.con.execute("DROP TABLE new_waf; DROP TABLE new_access; DROP TABLE new_visits")
+        return bad
+
+    def read(self, found):
+        aws_logs.read_waf(self.con, found.get("waf", []), found.get("waf_joined", []), "new_waf", "TEMP TABLE")
+        aws_logs.read_access(self.con, {k: v for k, v in found.items() if not k.startswith("waf")}, "new_access", "TEMP TABLE")
+
+    def put(self, names, day):
+        con, site, raw_from = self.con, self.get("site"), self.time("raw_from")
+        self.later("newest_firewall", "new_waf")
+        con.execute(f"CREATE OR REPLACE TEMP TABLE new_visits AS SELECT * FROM ({aws_logs.visits_sql('new_waf', self.get('proxy'))}) WHERE ts >= ?", [site, raw_from])
+        if self.get("repeats"):
+            # CloudWatch periods are read twice, the second time for lines that came late.
+            con.execute("""CREATE OR REPLACE TEMP TABLE new_visits AS SELECT * FROM new_visits EXCEPT ALL
+                SELECT * FROM visits WHERE ts BETWEEN (SELECT min(ts) FROM new_visits) AND (SELECT max(ts) FROM new_visits)""")
+        con.execute("INSERT INTO visits SELECT * FROM new_visits")
+        self.set(read=self.get("read", 0) + con.execute("SELECT count(*) FROM new_visits").fetchone()[0])
+        by_id, at = self.get("by_id"), "SELECT ts FROM new_visits"
+        if self.get("has_access"):
+            con.execute("DELETE FROM new_access WHERE ts < ? OR (? AND NOT ends_with(?, site))", [raw_from - timedelta(minutes=1), self.get("access_by_site"), site])
+            self.later("newest_access", "new_access")
+            con.execute("INSERT INTO access SELECT * FROM new_access")
+            if by_id:
+                at += " UNION ALL SELECT ts FROM visits WHERE id IN (SELECT id FROM new_access UNION ALL SELECT id FROM new_visits)"
+            else:
+                at += " UNION ALL SELECT ts + INTERVAL 1 SECOND FROM new_access UNION ALL SELECT ts - INTERVAL 60 SECOND FROM new_access"
+        self.rebuild(f"SELECT DISTINCT {BLOCK} AS w FROM ({at}) WHERE ts >= TIMESTAMP '{raw_from}'")
+        con.executemany("INSERT OR IGNORE INTO loaded VALUES (?, ?)", [(n, day) for n in names]) if names else None
+
+    def rebuild(self, blocks):
+        con, by_id = self.con, self.get("by_id")
+        con.execute(f"CREATE OR REPLACE TEMP TABLE changed AS {blocks}")
+        first, last = con.execute("SELECT min(w), max(w) FROM changed").fetchone()
+        if first is None:
+            return
+        inside = f"ts >= TIMESTAMP '{first}' AND ts < TIMESTAMP '{last + TEN}' AND {BLOCK} IN (SELECT w FROM changed)"
+        con.execute(f"CREATE OR REPLACE TEMP TABLE some_visits AS SELECT * FROM visits WHERE {inside}")
+        if not self.get("has_access"):
+            con.execute("CREATE OR REPLACE TEMP TABLE joined AS SELECT *, NULL::INTEGER AS status FROM some_visits")
+        else:
+            if by_id:
+                con.execute(f"INSERT INTO some_visits SELECT * FROM visits WHERE id IN (SELECT id FROM some_visits) AND NOT ({inside})")
+                near, args = "id IN (SELECT id FROM some_visits)", []
+            else:
+                near, args = "ts BETWEEN ? AND ?", [first - timedelta(seconds=1), last + TEN + timedelta(seconds=60)]
+            con.execute(f"CREATE OR REPLACE TEMP TABLE some_access AS SELECT * FROM access WHERE {near}", args)
+            aws_logs.add_status(con, "some_visits", "some_access", by_id)
+        con.execute(f"DELETE FROM events WHERE {inside}")
+        con.execute(f"INSERT INTO events {aws_logs.events_sql(inside)} ORDER BY ts")
+        con.execute("INSERT OR IGNORE INTO dirty SELECT w FROM changed WHERE w >= ?", [self.time("start")])
+        self.set(changed_since=min(first, self.time("changed_since") or first))
+        con.execute("DROP TABLE joined; DROP TABLE changed; DROP TABLE some_visits; DROP TABLE IF EXISTS some_access")
+
+    def post(self, place, m, now):
+        """Queue one message for one place. It stays queued until it was sent."""
+        self.con.execute("INSERT INTO outbox SELECT coalesce(max(id), 0) + 1, ?, ?, ?, 0, ?, ? FROM outbox", [place, m["kind"], json.dumps(m), now, now])
+
+    def due(self, now):
+        rows = self.con.execute("SELECT id, place, body, tries, added FROM outbox WHERE not_before <= ? ORDER BY id", [now]).fetchall()
+        return [(n, place, json.loads(body), tries, added) for n, place, body, tries, added in rows]
+
+    def sent(self, n):
+        self.con.execute("DELETE FROM outbox WHERE id = ?", [n])
+
+    def again(self, n, when):
+        self.con.execute("UPDATE outbox SET tries = tries + 1, not_before = ? WHERE id = ?", [when, n])
+
+    def forget_old(self, now):
+        def work():
+            raw_from = max(midnight(now) - timedelta(days=RAW_DAYS), self.time("raw_from"))
+            self.con.execute("DELETE FROM visits WHERE ts < ?", [raw_from])
+            self.con.execute("DELETE FROM access WHERE ts < ?", [raw_from - timedelta(minutes=1)])
+            self.con.execute("DELETE FROM events WHERE ts < ?", [midnight(now) - timedelta(days=EVENT_DAYS)])
+            self.con.execute("DELETE FROM loaded WHERE day < ?", [(now - timedelta(days=EVENT_DAYS)).date()])
+            self.con.execute("DELETE FROM alerts WHERE w < ?", [now - timedelta(days=ITEM_DAYS)])
+            self.set(raw_from=raw_from)
+        self.together(work)
+        self.con.execute("CHECKPOINT")
+
+
+def begin(logs, until, start, names, repeats=False, **settings):
+    kept = Kept(logs.con)
+    kept.con.execute(TABLES)
+
+    def work():
+        facts = logs.facts
+        has_access = kept.con.execute("SELECT count(*) > 0 FROM access").fetchone()[0]
+        kept.set(site=logs.site, proxy=facts["behind_proxy"], by_id=facts["joined_by_id"], has_access=has_access, access_by_site=logs.access_by_site,
+                 repeats=repeats, facts=facts, notes=logs.notes, start=start, raw_from=until - timedelta(days=RAW_DAYS), **settings)
+        kept.later("newest_firewall", "visits")
+        kept.later("newest_access", "access")
+        if names:
+            kept.con.executemany("INSERT OR IGNORE INTO loaded VALUES (?, ?)", [(n, until.date()) for n in names])
+        kept.rebuild(f"SELECT DISTINCT {BLOCK} AS w FROM visits WHERE ts >= TIMESTAMP '{until}'")
+        kept.set(ready=True)
+    kept.together(work)
+    return kept
+
+
+# DuckDB uses the same kind of error for a file that is in use and for a damaged one. Only the words differ.
+IN_USE = ("used by another process", "could not set lock", "conflicting lock")
+NO_SPACE = ("space left", "enough space")
+
+
+def reopen(path, folder, memory="4GB", threads=4):
+    con, where = None, pathlib.Path(path).parent
+    try:
+        con = store.connect(memory, threads, path, only=folder)
+        kept = Kept(con)
+        if kept.get("ready"):
+            return kept
+    except duckdb.CatalogException:
+        pass
+    except duckdb.Error as e:
+        if con:
+            con.close()
+        if isinstance(e, duckdb.OutOfMemoryException):
+            raise
+        said = str(e).lower()
+        name = "file_in_use" if any(w in said for w in IN_USE) else "kept_no_space" if any(w in said for w in NO_SPACE) else "kept_damaged"
+        raise Stop(name, folder=where) from None
+    con.close()
+    return None

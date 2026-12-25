@@ -7,5 +7,6 @@ results/raw/
 .claude/plans/
 awaf-data/
 awaf-report/
+awaf-live/
 awaf-demo/
 awaf-error.txt

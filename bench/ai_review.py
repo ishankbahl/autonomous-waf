@@ -76,6 +76,17 @@ def count_tokens(used):
     Messages.create = create
 
 
+RANK = {"none": 0, "weak": 1, "fair": 2, "strong": 3}
+
+
+# The plain vote used before the second model decided. Kept to compare the two.
+def label(answers):
+    if any(a is None for a in answers.values()):
+        return "not reviewed"
+    gap = RANK[answers["attack"]["case_strength"]] - RANK[answers["business"]["case_strength"]]
+    return "likely attack" if gap > 0 else "likely normal" if gap < 0 else "unclear"
+
+
 def ask(many=None, only=None, how=None):
     done = json.loads(ANSWERS.read_text(encoding="utf-8")) if ANSWERS.exists() else {}
     cases = dict(list(enumerate(json.loads(READY.read_text(encoding="utf-8"))))[:many])
@@ -101,7 +112,7 @@ def ask(many=None, only=None, how=None):
     table = Counter()
     for i, c in cases.items():
         answers = {role: done[f"{i} {role}"] for role in review.ROLES}
-        table[(c["part"], "attack" if c["attack"] else "false alarm", review.label({r: None if "error" in a else a for r, a in answers.items()}))] += 1
+        table[(c["part"], "attack" if c["attack"] else "false alarm", label({r: None if "error" in a else a for r, a in answers.items()}))] += 1
     for (part, truth, said), n in sorted(table.items()):
         print(f"{part:22} {truth:12} AI says {said:14} {n}")
     failed = Counter(done[f"{i} {role}"].get("why") for i in cases for role in review.ROLES if "error" in done[f"{i} {role}"])

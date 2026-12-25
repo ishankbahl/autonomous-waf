@@ -38,3 +38,5 @@ Generated attacks don't count towards the pass mark, because I wrote them. The r
 
 ## After stage 1
 `frozen.txt` lists the code that was scored. The code has changed since: it now reads AWS logs, uses connection fingerprints and joins alerts for one attack. `same_as_stage1.py` checks that traffic with no fingerprints still gives exactly the same alerts, scores and rules. Fingerprint rules have not been scored on real attacks yet, because the public logs have no fingerprints.
+
+In 0.2.0 two small models were trained on the tuning days and scored once on the held-out days. The result, and how far to trust it, is in `MODELS.md`.

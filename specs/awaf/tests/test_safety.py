@@ -71,6 +71,17 @@ def test_hostile_visitor_text_and_broken_files_still_give_a_report(tmp_path, cap
     assert {p.name for p in tmp_path.iterdir()} == {"logs", "data", "report"}
 
 
+# Traces: AWAF-CONFIRM
+@pytest.mark.parametrize("error", [EOFError, OSError, RuntimeError])
+def test_no_way_to_answer_means_no_ai(tmp_path, monkeypatch, capsys, error):
+    def read(question):
+        raise error
+    monkeypatch.setattr("builtins.input", read)
+    write(tmp_path / "logs", visits())
+    assert report_on(tmp_path / "logs", tmp_path) == 0
+    assert cli.AI_OFF in capsys.readouterr().out
+
+
 # Traces: AWAF-HOSTILE-FILES, AWAF-MESSAGES
 def test_a_half_copied_file_is_named(tmp_path):
     write(tmp_path, visits(), firewall=False)

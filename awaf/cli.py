@@ -1,22 +1,36 @@
-# The `awaf` command: demo, start and permissions (2026-12-25)
+# The `awaf` command: demo, start, watch, alerts and permissions (2026-12-25)
 import argparse
 import contextlib
 import json
 import pathlib
 import re
+import shutil
 import sys
 import traceback
 import webbrowser
+from datetime import UTC, timedelta
 
 from awaf import __version__
 from awaf.messages import Stop
 
-AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst. For each one, a summary goes to Anthropic: the most common page paths, browser names, methods and status codes, the time, and counts. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
+AI_SENDS = "For each burst, a summary goes to Anthropic: the most common page paths, browser names, methods and status codes, the time, and counts. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
+AI_NOTICE = f"The AI reviewers are on, which adds some seconds for each burst. {AI_SENDS}"
+AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS}"
+AI_WAYS = [("claude_code", "Yes, through the Claude Code on this computer (recommended)"), ("ai", "Yes, through the Claude API, which bills you"), ("no_ai", "No, send nothing to anyone")]
+AI_OFF = "The AI check is off, so nobody confirms the bursts. Add --claude-code or --ai to turn it on."
 
 
 # Names from AWS or a log file could hold codes that change what the terminal shows.
 def say(text=""):
     print("".join(ch if ch.isprintable() or ch == "\n" else "?" for ch in str(text)), flush=True)
+
+
+# Under nohup, or with the input closed, nobody can answer, and Python raises other errors than at a plain end of input.
+def typed(question):
+    try:
+        return input(question).strip()
+    except (OSError, RuntimeError):
+        raise EOFError from None
 
 
 def asker(yes):
@@ -28,7 +42,7 @@ def asker(yes):
             say(f"  {n}. {option}")
         while True:
             try:
-                answer = input(f"Type a number (1 to {len(options)}): ").strip()
+                answer = typed(f"Type a number (1 to {len(options)}): ")
             except EOFError:
                 raise otherwise from None
             if answer.isdigit() and 1 <= int(answer) <= len(options):
@@ -52,11 +66,12 @@ def progress(what):
     return show
 
 
-def ai_reviewer(args):
+def ai_reviewer(args, told=False):
     from awaf import review
+    notice = "The AI reviewers are on, which adds some seconds for each burst." if told else AI_NOTICE
     if args.claude_code:
         from awaf import claude_code
-        say(f"{AI_NOTICE} They are asked through the Claude Code on this computer. {claude_code.signed_in()}")
+        say(f"{notice} They are asked through the Claude Code on this computer. {claude_code.signed_in()}")
         return review.Reviewers(claude_code.Asker())
     if not args.ai:
         return None
@@ -65,11 +80,35 @@ def ai_reviewer(args):
     except ImportError:
         raise Stop("no_ai") from None
     try:
-        anthropic.Anthropic().models.list(limit=1)
+        review.claude().models.list(limit=1)
     except (anthropic.AnthropicError, TypeError):
         raise Stop("no_ai_sign_in") from None
-    say(AI_NOTICE)
+    say(notice)
     return review.Reviewers(review.ask_api)
+
+
+# Asks once whether the AI should check the bursts, unless the command already says so.
+def choose_ai(args):
+    if args.claude_code or args.ai:
+        return ai_reviewer(args)
+    if args.no_ai or args.yes:
+        say(AI_OFF)
+        return None
+    while True:
+        try:
+            way = AI_WAYS[asker(False)(AI_QUESTION, [text for _, text in AI_WAYS], EOFError())][0]
+        except EOFError:
+            way = "no_ai"
+        if way == "no_ai":
+            say(AI_OFF)
+            return None
+        try:
+            ai = ai_reviewer(argparse.Namespace(claude_code=way == "claude_code", ai=way == "ai"), told=True)
+        except Stop as stop:
+            say(f"\n{stop}\n")
+            continue
+        setattr(args, way, True)
+        return ai
 
 
 def finish(logs, args, demo=False, ai=None):
@@ -81,6 +120,8 @@ def finish(logs, args, demo=False, ai=None):
     ruled = sum(bool(i["alert"].rule) for i in page.items)
     say()
     say(f"Done. {len(page.items)} unusual {'burst' if len(page.items) == 1 else 'bursts'} of traffic, {ruled} with a rule to try.")
+    if ai and page.items:
+        say(f"The AI reviewers confirmed {sum(i['review']['label'] == 'likely attack' for i in page.items)} of them as attacks.")
     for why, n in (ai.failed if ai else {}).items():
         say(f"The AI reviewers did not finish {n} of them: {why}.")
     say(f"Report: {path}")
@@ -118,7 +159,7 @@ def confirm(plan, folder, yes):
         if yes:
             return
         try:
-            answer = input("Copy them? Type y, n, or a smaller number of days: ").strip().lower()
+            answer = typed("Copy them? Type y, n, or a smaller number of days: ").lower()
         except EOFError:
             answer = "n"
         if answer in ("y", "yes"):
@@ -133,15 +174,16 @@ def confirm(plan, folder, yes):
 
 def start(args):
     from awaf import aws_logs
-    where, ai = pathlib.Path(args.data), ai_reviewer(args)
+    where = pathlib.Path(args.data)
     if args.folder:
         # Windows passes "C:\My logs\" with the closing quote mark still on the end.
         folder, notes = pathlib.Path(args.folder.rstrip('"')), []
         if not folder.is_dir():
             raise Stop("file_not_folder" if folder.is_file() else "no_folder", folder=folder)
-        where = where / "folder"
+        where, ai = where / "folder", choose_ai(args)
     else:
         from awaf import aws_setup
+        ai = choose_ai(args)
         ask = asker(args.yes)
         say("Looking at your AWS account. This only reads.")
         aws, account = aws_setup.sign_in(args.profile, ask)
@@ -149,7 +191,7 @@ def start(args):
         firewall = aws_setup.pick_firewall(found, args.firewall, ask)
         say(f"Found the web ACL {firewall} in account {account}. Looking for its logs...")
         plan = aws_setup.make_plan(aws, account, firewall, args.days, args.site)
-        where = where / re.sub(r"[^\w-]", "_", firewall.name)
+        where = where / folder_name(firewall.name)
         folder, notes = where / "logs", plan.notes
         confirm(plan, folder.resolve(), args.yes)
         aws_setup.copy(aws, plan, folder, progress("Copying"))
@@ -168,9 +210,178 @@ def start(args):
         say(f"The copied logs are in {folder.resolve()}. They hold visitor addresses, so delete that folder when you are done.")
 
 
+def folder_name(text):
+    return re.sub(r"[^\w-]", "_", text)
+
+
+def open_watched(path):
+    from awaf import kept
+    try:
+        return kept.reopen(path, path.parent / "new")
+    except Stop as stop:
+        if stop.name != "file_in_use":
+            raise
+        raise Stop("watch_running", name=path.parent.name) from None
+
+
+def watched(args):
+    top = pathlib.Path(args.data)
+    found = [top / folder_name(args.firewall) / "watch.duckdb"] if args.firewall else sorted(top.glob("*/watch.duckdb"))
+    found = [p.resolve() for p in found if p.is_file()]
+    if len(found) > 1:
+        raise Stop("many_watched", names=", ".join(p.parent.name for p in found))
+    return found[0] if found else None
+
+
+def delete_watched(path):
+    path.unlink(missing_ok=True)
+    path.with_name(path.name + ".wal").unlink(missing_ok=True)
+    shutil.rmtree(path.parent / "new", ignore_errors=True)
+
+
+def chosen_ai(args):
+    return next((way for way, _ in AI_WAYS if getattr(args, way)), None)
+
+
+def set_up(args):
+    from awaf import aws_logs, aws_setup, kept
+    from awaf import watch as live
+    ai, ask, began = choose_ai(args), asker(args.yes), live.utc_now()
+    say("Looking at your AWS account. This only reads.")
+    aws, account = aws_setup.sign_in(args.profile, ask)
+    firewall = aws_setup.pick_firewall(aws_setup.firewalls(aws, account), args.firewall, ask)
+    path = (pathlib.Path(args.data) / folder_name(firewall.name) / "watch.duckdb").resolve()
+    if path.is_file():
+        if k := open_watched(path):
+            have = k.get("firewall")
+            k.con.close()
+            if have != firewall.arn:
+                raise Stop("other_site", have=have, site=firewall.arn)
+            return path, ai
+        delete_watched(path)
+    say(f"Found the web ACL {firewall} in account {account}. Looking for its logs...")
+    until = kept.midnight(began)
+    plan = aws_setup.make_plan(aws, account, firewall, live.FETCH_DAYS, args.site, today=until.date())
+    folder = path.parent / "logs"
+    say(f"\nTo know what is normal, awaf watch needs the past week of logs. It keeps that week, with your visitors' addresses, in\n  {path}\nuntil you run `awaf watch --forget`.")
+    confirm(plan, folder, args.yes)
+    aws_setup.copy(aws, plan, folder, progress("Copying"))
+    say("Reading the logs. A busy site can take several minutes.")
+    logs = None
+    try:
+        logs = aws_logs.load(folder, str(path), args.site, notes=plan.notes, until=until)
+        repeats = any(source.group for source in plan.sources)
+        names = {f.name for f in plan.files}
+        if repeats:
+            names |= {name for _, name in aws_setup.ten_minutes([until.date() - timedelta(days=1)], began.replace(tzinfo=UTC))}
+        profile = aws.session.profile_name
+        kept.begin(logs, until=until, start=began.replace(minute=began.minute // 10 * 10, second=0, microsecond=0),
+                   names=sorted(names), repeats=repeats, firewall=firewall.arn, account=account,
+                   profile=None if profile == "default" else profile, asked=args.site, ai=chosen_ai(args) or "no_ai",
+                   next_daily=began + timedelta(days=1), longest_gap=live.longest_gap(logs.con), tidied=until.date().isoformat())
+    except BaseException:
+        if logs:
+            logs.con.close()
+        delete_watched(path)
+        raise
+    logs.con.close()
+    aws_setup.delete_copied(folder, plan)
+    say("Deleted the copied log files again.")
+    return path, ai
+
+
+def watch(args):
+    from awaf import aws_logs, places
+    from awaf import watch as live
+    if args.forget:
+        return forget(args)
+    there = places.chosen()
+    path = watched(args)
+    k = open_watched(path) if path else None
+    if k:
+        try:
+            ai = ai_reviewer(args)
+        except Stop as stop:
+            # Attacks still have to be looked for, so this is said and tried again at the next burst.
+            ai = None
+            say(f"{stop}\n\nWatching goes on. Until this is fixed, bursts are sent without the AI check.\n")
+        except BaseException:
+            k.con.close()
+            raise
+    else:
+        if path:
+            delete_watched(path)
+        path, ai = set_up(args)
+        k = open_watched(path)
+    try:
+        site = k.get("site")
+        if args.site and args.site not in (site, aws_logs.short_site(site), k.get("asked")):
+            raise Stop("other_site", have=site, site=args.site)
+        way = chosen_ai(args) or k.get("ai")
+        out = pathlib.Path(args.out or k.get("out") or "awaf-live").resolve()
+        k.set(ai=way, out=str(out), profile=args.profile or k.get("profile"))
+        login = live.Login(k.get("profile"), k.get("account"), k.get("firewall"))
+    finally:
+        k.con.close()
+    if way != "no_ai" and not ai:
+        ai = live.Later(lambda: ai_reviewer(argparse.Namespace(claude_code=way == "claude_code", ai=way == "ai", no_ai=False), told=True))
+    say(f"\nWatching {aws_logs.short_site(site)}. The report is {out / 'report.html'}")
+    if there:
+        say("Messages go to: " + ", ".join(places.NAMES[place] for place in there))
+    else:
+        say("No place to send messages is set up yet, so bursts only show here and in the report. To set one up, run `awaf alerts` in another window.")
+    if way == "no_ai":
+        say(AI_OFF)
+    watcher = live.Watcher(lambda: open_watched(path), login, path.parent, out, places.chosen, ai, say=say, on_error=save_error)
+    try:
+        if args.once:
+            return 0 if watcher.once() else 1
+        say("It checks every 5 minutes, for as long as this window is open and the computer is awake. Press Ctrl+C to stop.")
+        watcher.loop()
+    except KeyboardInterrupt:
+        say("\nStopped. To go on from here, run `awaf watch` again.")
+        return 0
+    finally:
+        watcher.kept.con.close()
+
+
+def forget(args):
+    path = watched(args)
+    if not path:
+        say("Nothing is being watched from this folder, so there is nothing to delete.")
+        return
+    out = None
+    try:
+        if k := open_watched(path):
+            out = k.get("out")
+            k.con.close()
+    except Stop as stop:
+        if stop.name not in ("kept_damaged", "kept_no_space"):
+            raise
+    delete_watched(path)
+    say(f"Deleted the kept logs in {path.parent}.")
+    if out and pathlib.Path(out).is_dir():
+        say(f"The report in {out} also has visitor addresses in it. Delete that folder too when you no longer need it.")
+    say("The places for messages are kept. To change them, run `awaf alerts`.")
+
+
+def alerts(args):
+    from awaf import alerts as words
+    from awaf import places
+    from awaf import watch as live
+    message = words.test(live.utc_now())
+    if args.test:
+        there = places.chosen()
+        if not there:
+            raise Stop("no_places")
+        return 0 if places.try_out(there, message, say) else 1
+    with contextlib.suppress(EOFError):
+        places.menu(asker(False), say, message)
+
+
 def permissions(args):
     from awaf import aws_setup
-    print("Give this AWS policy to the person or role that runs `awaf start`. It can only read.\n"
+    print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n"
           "Put the name of the bucket with your access logs where it says YOUR-ACCESS-LOG-BUCKET.\n"
           "If a bucket uses its own KMS key, kms:Decrypt on that key is needed too.\n", file=sys.stderr, flush=True)
     say(json.dumps(aws_setup.policy(), indent=2))
@@ -183,13 +394,19 @@ def days(text):
 
 
 # The demo has its own folder, so it never replaces a real report.
-def output(folder):
-    out = argparse.ArgumentParser(add_help=False)
-    out.add_argument("--out", default=folder, metavar="FOLDER", help=f"where to put the report (default: {folder})")
-    out.add_argument("--no-open", action="store_true", help="do not open the report in the browser")
-    ask = out.add_mutually_exclusive_group()
+def ai_options():
+    options = argparse.ArgumentParser(add_help=False)
+    ask = options.add_mutually_exclusive_group()
     ask.add_argument("--claude-code", action="store_true", help="ask three AI reviewers about each burst, through the Claude Code on this computer")
     ask.add_argument("--ai", action="store_true", help="the same, through the Claude API, which bills you")
+    ask.add_argument("--no-ai", action="store_true", help="do not ask any AI")
+    return options
+
+
+def output(folder):
+    out = argparse.ArgumentParser(add_help=False, parents=[ai_options()])
+    out.add_argument("--out", default=folder, metavar="FOLDER", help=f"where to put the report (default: {folder})")
+    out.add_argument("--no-open", action="store_true", help="do not open the report in the browser")
     return out
 
 
@@ -208,7 +425,22 @@ def parser():
     go.add_argument("--data", default="awaf-data", metavar="FOLDER", help="where to keep the copied logs (default: awaf-data)")
     go.add_argument("--yes", action="store_true", help="copy without asking, and take the first choice everywhere")
     go.set_defaults(run=start, own=go)
-    allow = commands.add_parser("permissions", help="print the read-only AWS policy that `awaf start` needs")
+    live = commands.add_parser("watch", parents=[ai_options()], help="keep checking the newest logs and tell you when an attack starts")
+    live.add_argument("--profile", metavar="NAME", help="the AWS profile to sign in with")
+    live.add_argument("--firewall", metavar="NAME", help="the web ACL to watch")
+    live.add_argument("--site", metavar="NAME", help="the site to watch, when the web ACL protects several")
+    live.add_argument("--data", default="awaf-data", metavar="FOLDER", help="where to keep the past week of logs (default: awaf-data)")
+    live.add_argument("--out", metavar="FOLDER", help="where to put the report (default: awaf-live)")
+    live.add_argument("--yes", action="store_true", help="copy the past week of logs without asking first")
+    live.add_argument("--once", action="store_true", help="check once and stop, for running it from a scheduler")
+    live.add_argument("--forget", action="store_true", help="delete the kept week of logs")
+    live.set_defaults(run=watch)
+
+    tell = commands.add_parser("alerts", help="choose where `awaf watch` sends its messages")
+    tell.add_argument("--test", action="store_true", help="send a test message to every place that is set up")
+    tell.set_defaults(run=alerts)
+
+    allow = commands.add_parser("permissions", help="print the read-only AWS policy that `awaf start` and `awaf watch` need")
     allow.set_defaults(run=permissions, own=allow)
     return top
 
@@ -217,7 +449,10 @@ def parser():
 def save_error(error):
     path = pathlib.Path("awaf-error.txt")
     places = [f"{pathlib.Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_tb(error.__traceback__)]
-    path.write_text("\n".join([f"awaf {__version__}, Python {sys.version.split()[0]}, {sys.platform}", type(error).__name__, *places]) + "\n", encoding="utf-8")
+    try:
+        path.write_text("\n".join([f"awaf {__version__}, Python {sys.version.split()[0]}, {sys.platform}", type(error).__name__, *places]) + "\n", encoding="utf-8")
+    except OSError:
+        return None
     return path.resolve()
 
 
@@ -237,14 +472,15 @@ def main(argv=None):
     try:
         if extra:
             raise Stop("extra_words", extra=" ".join(extra), whole=" ".join([args.folder, *extra]))
-        args.run(args)
-        return 0
+        return args.run(args) or 0
     except Stop as stop:
         say(f"\n{stop}")
     except KeyboardInterrupt:
         say("\nStopped.")
     except Exception as error:
-        say(f"\nSomething went wrong that this tool did not expect ({type(error).__name__}).\nNext: send {save_error(error)} to whoever gave you this tool. It has no log contents in it.")
+        file = save_error(error)
+        then = f"send {file} to whoever gave you this tool. It has no log contents in it." if file else "check that the disk has free space and that you can write in this folder, then try again."
+        say(f"\nSomething went wrong that this tool did not expect ({type(error).__name__}).\nNext: {then}")
     return 1
 
 

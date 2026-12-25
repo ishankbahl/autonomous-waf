@@ -10,6 +10,8 @@ MIN_COVER = 0.8
 MAX_PATHS = 10
 # Blocking on the fingerprint alone needs proof of harm, because one program can serve both good and bad visitors.
 MIN_BROKEN = 0.5
+# AWS logs the visitor's network only once a rule asks for it, and a week without it would make any network look new.
+MIN_ASN_SHARE = 0.9
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,7 @@ class Rule:
     paths: tuple = ()
     prefix: str | None = None
     ja4: str | None = None
+    asn: int | None = None
 
     def sql(self, family=False):
         parts, vals = [], []
@@ -32,13 +35,15 @@ class Rule:
             parts.append("starts_with(tmpl, ?)"); vals.append(self.prefix)
         if self.ja4 is not None:
             parts.append("coalesce(ja4 = ?, FALSE)"); vals.append(self.ja4)
+        if self.asn is not None:
+            parts.append("coalesce(asn = ?, FALSE)"); vals.append(self.asn)
         return "(" + " AND ".join(parts) + ")", vals
 
     def size(self):
-        return sum(x is not None for x in (self.ua, self.method, self.prefix, self.ja4)) + bool(self.paths)
+        return sum(x is not None for x in (self.ua, self.method, self.prefix, self.ja4, self.asn)) + bool(self.paths)
 
     def as_dict(self):
-        return {k: v for k, v in (("user_agent", self.ua), ("method", self.method), ("paths", list(self.paths)), ("path_starts_with", self.prefix), ("tls_fingerprint", self.ja4)) if v not in (None, [])}
+        return {k: v for k, v in (("user_agent", self.ua), ("method", self.method), ("paths", list(self.paths)), ("path_starts_with", self.prefix), ("tls_fingerprint", self.ja4), ("network", self.asn)) if v not in (None, [])}
 
 
 @dataclass
@@ -81,11 +86,14 @@ def candidates(con, window, keys):
     ja4, n, broken, newer = con.execute(f"SELECT ja4, count(*), (SELECT avg((unseen OR status >= 400)::INT) FROM suspects), (SELECT {newer_sql('mode(ua)')} FROM suspects) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
     if ja4 is not None and n >= MIN_COVER * total and not newer:
         parts.append({"ja4": ja4})
+    asn, n = con.execute("SELECT asn, count(*) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
+    if asn and n >= MIN_COVER * total and con.execute("SELECT coalesce(avg((asn IS NOT NULL)::INT), 0) FROM hist").fetchone()[0] >= MIN_ASN_SHARE:
+        parts.append({"asn": asn})
     out = []
     for k in range(1, len(parts) + 1):
         for combo in combinations(parts, k):
             merged = {a: b for d in combo for a, b in d.items()}
-            if not ("paths" in merged and "prefix" in merged) and set(merged) != {"method"} and (broken >= MIN_BROKEN or not set(merged) <= {"ja4", "method"}):
+            if not ("paths" in merged and "prefix" in merged) and set(merged) != {"method"} and (broken >= MIN_BROKEN or not set(merged) <= {"ja4", "asn", "method"}):
                 out.append(Rule(**merged))
     return out
 

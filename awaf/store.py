@@ -1,7 +1,7 @@
 # Turns raw request logs into one events table (2026-12-25)
 import duckdb
 
-COLUMNS = "ts TIMESTAMP, client VARCHAR, net VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, tmpl VARCHAR, status INTEGER, good_bot BOOLEAN, ja4 VARCHAR"
+COLUMNS = "ts TIMESTAMP, client VARCHAR, net VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, tmpl VARCHAR, status INTEGER, good_bot BOOLEAN, ja4 VARCHAR, asn BIGINT"
 
 # A crawler name alone is easy to fake, so each name must also come from its owner's network.
 GOOD_BOTS = [
@@ -67,8 +67,8 @@ def create_events(con, name="events"):
     con.execute(f"CREATE TABLE {name} ({COLUMNS})")
 
 
-def finish(select_sql, extra="", ja4="NULL::VARCHAR", good_bot=None):
+def finish(select_sql, extra="", ja4="NULL::VARCHAR", good_bot=None, asn="NULL::BIGINT"):
     return f"""
-        SELECT ts, client, net, ua, method, path, {template_sql('path')} AS tmpl, status, {good_bot or good_bot_sql()} AS good_bot, {ja4} AS ja4{extra}
+        SELECT ts, client, net, ua, method, path, {template_sql('path')} AS tmpl, status, {good_bot or good_bot_sql()} AS good_bot, {ja4} AS ja4, {asn} AS asn{extra}
         FROM (SELECT * REPLACE (coalesce(nullif(ua, ''), '-') AS ua, coalesce(nullif(method, ''), '-') AS method, coalesce(nullif(path, ''), '-') AS path), {net_sql('client')} AS net FROM ({select_sql}))
     """

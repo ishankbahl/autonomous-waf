@@ -43,7 +43,7 @@ Claude Opus 5.6 looked at 139 bursts, three questions each, with no errors.
 | Real scanners already in the library's log | 13 | 13 | 0 | 0 |
 | Real false alarms | 8 | 1 | 0 | 7 |
 
-- Hiding the "likely normal" bursts would bring the held-out days from 16 false alarms to 13, about 0.93 a day, with no attack lost. The tool only labels them. It never hides them.
+- Hiding the "likely normal" bursts would bring the held-out days from 16 false alarms to 13, about 0.93 a day, with no attack lost. When this was measured, the tool only labeled them. Since 0.2.0 the AI check decides which bursts are confirmed, and the others stay in the report after the confirmed ones.
 - The reviewers can't catch an attack that raised no alert, so the comparison with the failed-request limit stands.
 - Only one planted text was tried, and it was an obvious one.
 - It cost about 4 cents a burst, going by Claude Code's own estimate.

@@ -4,18 +4,18 @@ Help me run a safe first check on my company's AWS account, then help me show my
 
 Rules for the whole job:
 - Never create, change or delete anything in AWS. The only commands you may run that contact AWS are the two in step 4. Add nothing to them except --firewall with a name I chose.
-- Never add --yes or --ai to an awaf command. Add --claude-code only where a step below says so, and only after I say yes to it.
-- Never open our log files, or the awaf-data and awaf-report folders. They hold our visitors' addresses, and anything you read leaves this computer.
-- Never open AWS credential files, and never ask me for a key or password. I sign in myself.
+- Never add --yes or --ai to an awaf command, and never run awaf watch or awaf alerts yourself. Add --claude-code only where a step below says so, and only after I say yes to it.
+- Never open our log files, or the awaf-data, awaf-report and awaf-live folders. They hold our visitors' addresses, and anything you read leaves this computer.
+- Never open AWS credential files or the .awaf folder in my home folder, and never ask me for a key, password or Slack address. I sign in myself.
 - Never send or post anything, and don't commit or push in this folder. I'll do the sending. The project page is public, so nothing about our company goes there.
 - If a step fails or something looks wrong, stop and tell me. Don't work around it, and don't turn on any AWS setting to fix it.
 
 Step 1. Check the code before installing it.
-Read the Python code in the awaf folder, without running it. The README says the tool only reads from AWS, starts no other program except the ones it names, and sends nothing out unless --claude-code or --ai is used. Check whether that is true. Also look for anything that opens files it doesn't need, and tell me which other packages it installs, from pyproject.toml. Tell me what you found, then wait for my OK.
+Read the Python code in the awaf folder, without running it. The README says the tool only reads from AWS, starts no other program except the ones it names, and sends nothing out unless I turn on the AI check or set up a place for messages. Check whether that is true. Also look for anything that opens files it doesn't need, and tell me which other packages it installs, from pyproject.toml. Tell me what you found, then wait for my OK.
 
 Step 2. Install it and try the sample.
 Install it from this folder, as part 1 of the README says. If uv is missing, ask me before you install it. If awaf isn't found afterwards, run it by its full path, from the folder that "uv tool dir --bin" prints. Run "awaf --version" and check it matches the version in awaf/__init__.py. Then run "awaf demo", which makes a sample report from built-in data and doesn't use AWS.
-Then ask me if I want to see the AI review on the sample. It asks my own Claude Code 12 short questions, which count towards my Claude plan. They are about the built-in sample, not about us. If I say yes, run "awaf demo --claude-code" and tell me what it printed about how Claude Code is signed in. If it says Claude Code isn't ready, tell me what it said and go on without the AI review.
+Then ask me if I want to see the AI check on the sample. It asks my own Claude Code 12 short questions, which count towards my Claude plan. They are about the built-in sample, not about us. If I say yes, run "awaf demo --claude-code" and tell me what it printed about how Claude Code is signed in. If it says Claude Code isn't ready, tell me what it said and go on without the AI check.
 
 Step 3. Get read-only access.
 Run "awaf permissions". It prints an AWS policy that can only read. Ask me which bucket holds our CloudFront or load balancer access logs. Put its name where the policy says YOUR-ACCESS-LOG-BUCKET, or take those two entries out if we have none or I don't know. Check that the result is still valid JSON.
@@ -27,23 +27,27 @@ Don't create the role yourself. Wait until I tell you the profile name and that 
 Step 4. Look, without copying anything.
 First tell me that you will see our AWS account number, the name I sign in with (often my email address), and the names of our firewall, site and log buckets, but nothing from inside the logs. Wait for my OK.
 Run "aws sts get-caller-identity --profile NAME", show me the role name in it, and wait for me to confirm it's the read-only one. If the aws command is missing, stop and give me the install link from the README.
-Then run "awaf start --profile NAME" with no keyboard input: add "< /dev/null" in bash, or put "$null |" in front in PowerShell. It looks up our firewall, lists its log files, and asks whether to copy them. With no input it takes that as a no and stops with "Nothing was copied." That is the result we want, so exit code 1 is fine here.
+Then run "awaf start --profile NAME --no-ai" with no keyboard input: add "< /dev/null" in bash, or put "$null |" in front in PowerShell. It looks up our firewall, lists its log files, and asks whether to copy them. With no input it takes that as a no and stops with "Nothing was copied." That is the result we want, so exit code 1 is fine here.
 If it says there are several firewalls, show me the names and run it again with the one I choose.
 If it shows no Access logs row, tell me the reason it printed above the list. The tool still works, but finds less.
 
 Step 5. Write a short note for my friend.
-Say which rows it showed (Firewall logs, Access logs or both), why the access logs are missing if they are, and how many days it listed. If it said "size not known", say so, because then the number of days isn't confirmed. If it stopped early, for example because our firewall doesn't save its logs, include what it said. Say whether the sample's AI review worked, if we tried it. Leave out our account number and the names of our firewall, buckets and sites. Show me the note and I'll send it.
+Say which rows it showed (Firewall logs, Access logs or both), why the access logs are missing if they are, and how many days it listed. If it said "size not known", say so, because then the number of days isn't confirmed. If it stopped early, for example because our firewall doesn't save its logs, include what it said. Say whether the sample's AI check worked, if we tried it. Leave out our account number and the names of our firewall, buckets and sites. Show me the note and I'll send it.
 
 Step 6. The full run, only if I ask for it.
-It needs at least 4 full days of logs. Don't run it for me. Give me the same awaf start command, with the same profile and firewall but without the no-input part, so I can run it in my own terminal in this folder, see how much it will copy, and type y myself. AWS may charge a little for the download.
-Before you give me the command, ask if I want the AI review in it. Tell me that it sends a summary of each burst to Anthropic through my own Claude Code: the most common page paths, browser names, methods and status codes, the time, and counts. It blanks out the addresses, emails, phone numbers and random codes it recognizes, but it can miss some, and it can't recognize a person's name in a page path. My company should be fine with that first. If I say yes, add --claude-code.
+It needs at least 4 full days of logs. Don't run it for me. Give me the same awaf start command, with the same profile and firewall but without --no-ai and the no-input part, so I can run it in my own terminal in this folder, see how much it will copy, and type y myself. AWS may charge a little for the download.
+Before you give me the command, ask if I want the AI check in it. Tell me that it sends a summary of each burst to Anthropic through my own Claude Code: the most common page paths, browser names, methods and status codes, the time, and counts. It blanks out the addresses, emails, phone numbers and random codes it recognizes, but it can miss some, and it can't recognize a person's name in a page path. My company should be fine with that first. If I say yes, add --claude-code. If I say no, add --no-ai.
 When it's done, tell me to open awaf-report/report.html in my browser, answer whether each burst was a real attack, and press "Save scores". Adding the suggested rules to AWS is not part of this test.
 
 Step 7. Show my friend how it ran.
 Ask me where scores.json was saved, usually my downloads folder. Open only that file. It holds counts and my answers, and no addresses, pages, browser names or site name. If you see any of those in it, stop and tell me.
 Then ask me, one at a time: did anything confuse or slow me down, did it show me something I didn't know, and would I use it again?
-Write a short note for my friend from the file and my answers: how many days and about how many requests it read (this includes the days it learned from), how many bursts it found, how many I said were real attacks, how many got a rule, what the AI review said next to my own answer if we used it, and what was confusing or broken. Use the same rules as in step 5 for what to leave out. Show me the note. I'll send it with scores.json.
+Write a short note for my friend from the file and my answers: how many days and about how many requests it read (this includes the days it learned from), how many bursts it found, how many I said were real attacks, how many got a rule, what the AI check said next to my own answer if we used it, and what was confusing or broken. Use the same rules as in step 5 for what to leave out. Show me the note. I'll send it with scores.json.
 If the tool crashed and made awaf-error.txt, open that file too. It should hold only versions, the kind of error, and places in the code. If that is all it holds, tell me I can send it as well. Nothing else gets sent.
 Then remind me to delete awaf-data and awaf-report.
+
+Step 8. Keep it watching, only if I ask for it.
+Read part 5 of the README and explain it to me in a few sentences: it copies the past week of logs, checks every 5 minutes while it runs, and keeps our visitors' addresses on this computer until I run "awaf watch --forget". Tell me that messages would go to a Slack channel, PagerDuty, a mailbox or an https address that I choose, and that my company should be fine with that place.
+Don't run it for me. Give me "awaf alerts" and "awaf watch", the second with the same profile and firewall and with --claude-code or --no-ai as I chose in step 6. I run both in my own terminal in this folder, so you never see the Slack address or password I type.
 
 Start with step 1.

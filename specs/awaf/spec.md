@@ -1,7 +1,7 @@
 # AWAF: alert and rule drafting for cloud firewalls
 
 Home repo: autonomous-waf. Applies to: autonomous-waf unless noted.
-`awaf start` reads one site's AWS WAF and access logs, on the user's own computer, and writes a report there.
+`awaf start` reads one site's AWS WAF and access logs, on the user's own computer, and writes a report there. `awaf watch` does the same all the time, and sends messages.
 It never changes anything in AWS.
 
 ### AWAF-BASELINE: Compare with the same site's past week
@@ -36,23 +36,102 @@ Rules are built by ordinary code. Every value comes from the logs. Reviewers ret
 ### AWAF-CLAUDE-CODE: AI review through the person's own Claude Code
 **Verification:** test
 
-Only with `--claude-code`. It starts the Claude Code program already on the computer, unchanged, with whatever sign-in its owner set up.
+Only with `--claude-code`, or when the person picks it at the question. It starts the Claude Code program already on the computer, unchanged, with whatever sign-in its owner set up.
 
 **Acceptance criteria:**
-- Without the option, Claude Code is never started.
+- Unless the person chose it, Claude Code is never started.
 - It runs with no tools, plugins, hooks or project files. If it reports that a tool is on, its answer is dropped.
 - Text from visitors goes in as the message, never on the command line.
+- The addresses and passwords for messages are not passed on to it.
 - The tool never reads or passes on a password or token, and never prints the account's email. It asks Claude Code which kind of sign-in is in use, and says if the questions may be billed instead of counting towards a Claude plan.
 - AWS keys set in the terminal are not passed on, unless Claude Code is set to run through AWS.
 - If Claude Code is missing, too old or not signed in, the run stops before anything is copied.
-- It stops asking when a plan limit is 90% used. The report shows the other bursts as not reviewed, and the last lines printed say how many and why.
+- It stops asking when a plan limit is 90% used. The report shows the other bursts as not reviewed, and the last lines printed say how many and why. In live watching it asks again after an hour.
+- An answer that takes longer than 3 minutes is given up, and the program is ended with everything it started.
 
-### AWAF-NO-IP: No visitor addresses in rules or prompts
+### AWAF-RANK: A small model ranks the bursts
 **Verification:** test
 
 **Acceptance criteria:**
-- A rule can only use user agent, method, path and connection fingerprint (JA4).
-- The text sent to a reviewer has `[address]` in place of addresses.
+- Bursts are listed by a score from a small trained model, and that score goes into the final decision.
+- It never drops a burst. It failed its preset mark as a filter (`bench/MODELS.md`).
+
+### AWAF-CONFIRM: The AI decides what is an attack
+**Verification:** test
+
+With the AI check on, three reviewers answer, and a second small model turns their answers and the ranking score into one decision.
+
+**Acceptance criteria:**
+- Only a confirmed attack is sent as an alert. The others are listed after the confirmed ones in the report, and in the daily message.
+- One missing answer still gives a decision. With two missing, the burst is "not reviewed".
+- If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
+- With the AI check off, every burst is sent, marked "not confirmed".
+- The AI's explanation is written only for confirmed attacks, and never changes a rule.
+- `awaf start` and `awaf watch` ask once whether to use the AI. No answer means no.
+
+### AWAF-NETWORK: The visitor's network in rules
+**Verification:** test
+
+**Acceptance criteria:**
+- When AWS logs the network number (ASN), a rule can use it. When it doesn't, nothing changes.
+- It is not used when the site is behind another proxy.
+- The report comes with a ready-made Count rule that makes AWS log it.
+
+### AWAF-WATCH: Live watching finds the same bursts
+**Verification:** test
+
+**Acceptance criteria:**
+- Logs fed in over time give the same bursts and rules as one run over all of them.
+- A check reads only the log files it has not read yet.
+- If 10 minutes of traffic cannot be checked, the 10 minutes after them still are.
+- If the access logs cannot be read, the firewall logs are still checked.
+
+### AWAF-LATE-LOGS: Late access logs still count
+**Verification:** test
+
+**Acceptance criteria:**
+- When access logs arrive up to a day late, the 10 minutes they belong to are scored again.
+- A burst that was already sent is not sent again.
+
+### AWAF-RESTART: Stopping loses nothing
+**Verification:** test
+
+**Acceptance criteria:**
+- After a restart, `awaf watch` goes on from where it was, and does not repeat a message it has saved as sent.
+- `awaf watch --forget` deletes the kept logs.
+
+### AWAF-ALERT: Messages to the places the person set up
+**Verification:** test
+
+**Acceptance criteria:**
+- Slack, PagerDuty, email and any https address get the same facts: what happened, how serious it is, the rule, and how many normal requests it would have hit last week.
+- Text from visitors shows as plain text, with no working links, mentions or formatting.
+- At most 6 attack messages go out in an hour. The rest are counted in one line.
+- A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
+- PagerDuty gets no daily message.
+
+### AWAF-ALERT-SECRETS: Addresses and passwords stay private
+**Verification:** test
+
+**Acceptance criteria:**
+- They are typed hidden or read from the environment, saved in a file only that person can read, and never printed, logged, or put in the report or an error note.
+- Messages go over an encrypted connection only, and redirects are not followed.
+
+### AWAF-SILENCE: It says when it can't watch
+**Verification:** test
+
+**Acceptance criteria:**
+- Missing logs, a failed AWS sign-in, a full disk, a damaged log file, a report that could not be saved and a message that could not be sent are each reported once, and once more when fixed.
+- A full disk, a closed terminal window or an open report file never stops the messages.
+- `awaf watch --once` ends with exit code 1 if something was wrong.
+- One message a day says it is still watching.
+
+### AWAF-NO-IP: No visitor addresses in rules, prompts or messages
+**Verification:** test
+
+**Acceptance criteria:**
+- A rule can only use user agent, method, path, connection fingerprint (JA4) and network number (ASN).
+- The text sent to a reviewer or in a message has `[address]` in place of addresses.
 
 ### AWAF-REPLAY: No rule without a replay
 **Verification:** test
@@ -88,6 +167,7 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 
 **Acceptance criteria:**
 - `awaf demo` and `awaf start FOLDER` work with the network cut off.
+- `awaf watch` sends messages only to the places the person set up.
 
 ### AWAF-APPROVE: A person puts the rule in
 **Verification:** manual
@@ -96,7 +176,7 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 - The report shows each rule as text to copy. No code path sends a rule to AWS or anywhere else.
 - Every rule is written with the Count action, so it stops nobody until a person changes it.
 
-**Verification (manual):** search the code for network calls. Only the log reader (AWAF-READONLY) and the optional AI reviewers may make any.
+**Verification (manual):** search the code for network calls. Only the log reader (AWAF-READONLY), the optional AI reviewers and the message places (AWAF-ALERT) may make any.
 
 ### AWAF-READONLY: AWS is only read
 **Verification:** test
@@ -128,6 +208,9 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 **Acceptance criteria:**
 - A scan over many new pages is one alert, not one for each page.
 - Joining alerts never replaces a rule with no rule.
+- In live watching, an attack that goes on over many checks, or over a restart, is still one alert.
+- In live watching, a later burst more than 5 times as big as the one already sent is a new alert. A report over past days lists it with the first one.
+- A burst that was not sent stands for later ones like it for a day at most, and only while they are not more than twice as big.
 
 ### AWAF-AWS-JSON: Rules AWS accepts
 **Verification:** test
@@ -147,6 +230,7 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 - Traffic that comes back within 7 days is not listed twice. Its alert says how often it came back.
 - If it comes back later and gets no rule of its own, its alert points to the earlier rule that still counts it.
 - A list that is cut short says so, and so does a saved request file.
+- The live report keeps the past week.
 - A run that is cut off leaves no page from an older run next to its files.
 
 ### AWAF-SCORES: A file that is safe to share
@@ -170,11 +254,11 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 - `awaf start` finds the firewall, site and logs, says what it will copy and how big it is, and asks before copying.
 - Before it asks, it says what will be missing from the results and why, such as no access logs.
 - A second run copies only what is missing.
-- The working database is deleted at the end, also when the run fails.
+- `awaf start` deletes its working database at the end, also when the run fails. `awaf watch` keeps its own until `--forget`.
 
 ### AWAF-MESSAGES: Every stop says what to do next
 **Verification:** test
 
 **Acceptance criteria:**
-- Each missing piece (no sign-in, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes) gives a plain sentence and a next step, with no error trace.
+- Each missing piece (no sign-in, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes, a second `awaf watch` on the same folder, a damaged log file) gives a plain sentence and a next step, with no error trace.
 - An unexpected error saves a note with the error type and code places only, and no log contents.

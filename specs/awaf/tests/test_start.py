@@ -5,13 +5,14 @@ import json
 import re
 import sys
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from botocore import exceptions as problems
 from conftest import BROWSER_TLS, CHROME, TOOL_TLS
 from fake_aws import ACCESS_BUCKET, BALANCER, DIST, FIREWALL_BUCKET, FakeAws, acl_arn
 
-from awaf import aws_setup, cli, messages
+from awaf import aws_setup, claude_code, cli, messages, review
 from bench import aws_files
 
 TODAY = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -80,7 +81,7 @@ def scores(tmp_path):
 
 
 def alerts(tmp_path):
-    return len(list((tmp_path / "awaf-report/rules").glob("awaf-*.json")))
+    return len(list((tmp_path / "awaf-report/rules").glob("awaf-2*.json")))
 
 
 def only_read(fake):
@@ -88,7 +89,7 @@ def only_read(fake):
 
 
 def test_cloudfront_site_goes_from_nothing_to_a_report(cloud, monkeypatch, tmp_path, capsys):
-    answers(monkeypatch, "y")
+    answers(monkeypatch, "3", "y")
     assert start() == 0
     said = capsys.readouterr().out
     assert "This copies 9 days" in said and "Nothing in AWS is changed" in said
@@ -136,7 +137,7 @@ def test_firewall_logs_in_cloudwatch(cloud, files, tmp_path, capsys):
     only_read(cloud)
 
 
-@pytest.mark.parametrize("typed", [["n"], []], ids=["no", "no keyboard"])
+@pytest.mark.parametrize("typed", [["3", "n"], []], ids=["no", "no keyboard"])
 def test_saying_no_copies_nothing(cloud, monkeypatch, tmp_path, capsys, typed):
     answers(monkeypatch, *typed)
     assert start() == 1
@@ -147,10 +148,39 @@ def test_saying_no_copies_nothing(cloud, monkeypatch, tmp_path, capsys, typed):
 
 def test_fewer_days_can_be_typed(cloud, monkeypatch, tmp_path, capsys):
     answers(monkeypatch, "99", "5", "y")
-    assert start() == 0
+    assert start("--no-ai") == 0
     said = capsys.readouterr().out
     assert "Pick a number from 4 to 8." in said and "This copies 5 days" in said
     assert len({p.name[:10] for p in (tmp_path / "awaf-data/shop-acl/logs/waf").iterdir()}) == 5
+
+
+# Traces: AWAF-CLAUDE-CODE
+def test_the_ai_question_is_asked_again_when_the_chosen_way_is_not_ready(cloud, monkeypatch, tmp_path, capsys):
+    asked = []
+
+    def not_there():
+        raise messages.Stop("no_claude_code")
+    monkeypatch.setattr(claude_code, "signed_in", not_there)
+    monkeypatch.setattr(review, "review", lambda con, a, ask=None, failed=None: asked.append(a) or review.Verdict("likely attack", "high", 0.9))
+    signed_in = SimpleNamespace(Anthropic=lambda **_: SimpleNamespace(models=SimpleNamespace(list=lambda limit: [])), AnthropicError=OSError)
+    monkeypatch.setitem(sys.modules, "anthropic", signed_in)
+    answers(monkeypatch, "1", "2", "y")
+    assert start() == 0
+    said = capsys.readouterr().out
+    assert said.count(cli.AI_QUESTION) == 2 and messages.STOPS["no_claude_code"][0].split("{")[0] in said
+    assert len(asked) == 1 and "confirmed 1 of them" in said
+
+
+# Traces: AWAF-OFFLINE
+@pytest.mark.parametrize("args,typed", [(["--yes"], []), (["--no-ai"], ["y"]), ([], ["3", "y"])], ids=["yes", "no ai", "typed"])
+def test_no_ai_is_asked_unless_the_person_chose_it(cloud, monkeypatch, capsys, args, typed):
+    def never(*args, **kwargs):
+        raise AssertionError("the AI was asked")
+    monkeypatch.setattr(claude_code, "signed_in", never)
+    monkeypatch.setattr(review, "ask_api", never)
+    answers(monkeypatch, *typed)
+    assert start(*args) == 0
+    assert cli.AI_OFF in capsys.readouterr().out
 
 
 def test_a_second_run_copies_only_what_is_missing(cloud, tmp_path):

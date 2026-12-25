@@ -1,0 +1,496 @@
+"""`awaf watch`: checks the newest logs every 5 minutes and tells the person when an attack starts (2026-12-26)."""
+import json
+import pathlib
+import shutil
+import time
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
+
+from . import alerts, aws_logs, aws_rules, aws_setup, detect, places, report, review, rules, run
+from .kept import ITEM_DAYS, TEN, midnight
+from .messages import Stop
+
+EVERY, HOUR, LATE = timedelta(minutes=5), timedelta(hours=1), timedelta(days=1)
+OFF, GIVE_UP = timedelta(minutes=30), timedelta(days=1)
+ACCESS_SILENT = timedelta(hours=25)
+FETCH_DAYS = 8
+BURSTS_AN_HOUR, AI_A_DAY = 6, 50
+AI_A_CHECK = 240
+RETRY = "It tries again every 5 minutes."
+PERMISSIONS = "Run `awaf permissions` to see what it needs to read. " + RETRY
+SIGN_IN = "Sign in to AWS again on the computer that runs `awaf watch`. It carries on by itself."
+NEEDS_SIGN_IN = ("no_sign_in", "sign_in_expired", "no_profile", "no_profiles", "wrong_account")
+
+
+@dataclass
+class Problem:
+    name: str
+    what: str
+    then: str = RETRY
+
+
+# A full disk or a closed window must not stop the messages.
+def quietly(do):
+    def done(*args, **kw):
+        try:
+            return do(*args, **kw)
+        except (OSError, ValueError):
+            return None
+    return done
+
+
+def utc_now():
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+# Nobody is there to answer a question while it is watching.
+def never(question, options, otherwise):
+    raise otherwise
+
+
+class Login:
+    def __init__(self, profile, account, firewall):
+        self.profile, self.account, self.firewall = profile, account, firewall
+        self.found, self.day = None, None
+
+    def __call__(self, now):
+        if not self.found or self.day != now.date():
+            aws, account = aws_setup.sign_in(self.profile, never)
+            if account != self.account:
+                raise Stop("wrong_account", now=account, account=self.account)
+            self.found = aws, account, aws_setup.pick_firewall(aws_setup.firewalls(aws, account), self.firewall, never)
+            self.day = now.date()
+        return self.found
+
+    def drop(self):
+        self.found = None
+
+
+class Later:
+    """Starts the AI when the first burst needs it, so a failed AI sign-in never stops the watching."""
+
+    def __init__(self, make):
+        self.make, self.ask = make, None
+
+    def __call__(self, con, alert):
+        try:
+            self.ask = self.ask or self.make()
+        except Stop as stop:
+            return review.Verdict(review.NOT_REVIEWED, why=stop.what)
+        return self.ask(con, alert)
+
+
+def pack_flag(flag):
+    return asdict(flag) | {"window": flag.window.isoformat()}
+
+
+def unpack_flag(x):
+    return detect.Flag(**(x | {"window": datetime.fromisoformat(x["window"])}))
+
+
+SAME = ("n", "name", "summary", "stopped", "aws", "tls_seen", "review", "older")
+
+
+def pack(item):
+    a = item["alert"]
+    return json.dumps({k: item[k] for k in SAME} | {
+        "flag": pack_flag(a.flag), "again": [pack_flag(f) for f in a.again], "rule": asdict(a.rule) if a.rule else None,
+        "replay": asdict(a.replay) if a.replay else None, "history_days": a.history_days, "held": a.held}, default=float)
+
+
+def unpack(text):
+    x = json.loads(text)
+    flag = unpack_flag(x["flag"])
+    rule = rules.Rule(**(x["rule"] | {"paths": tuple(x["rule"]["paths"])})) if x["rule"] else None
+    replay = rules.Replay(**x["replay"]) if x["replay"] else None
+    alert = run.Alert(flag.window + TEN, flag, rule, replay, x["history_days"], [unpack_flag(f) for f in x["again"]], None, x["held"])
+    return {k: x[k] for k in SAME} | {"alert": alert}
+
+
+# The longest quiet time of the past week, in minutes, so a small site is not called silent every night.
+def longest_gap(con):
+    return con.execute("""SELECT coalesce(max(epoch(t - before)) / 60, 0) FROM (SELECT t, lag(t) OVER (ORDER BY t) AS before
+        FROM (SELECT DISTINCT time_bucket(INTERVAL 5 MINUTE, ts) AS t FROM events))""").fetchone()[0]
+
+
+class Watcher:
+    def __init__(self, open_kept, login, folder, out, find_places, ai=None, now=utc_now, clock=time.monotonic, sleep=time.sleep, say=print, on_error=lambda e: None):
+        self.open_kept, self.login, self.new, self.out = open_kept, login, pathlib.Path(folder) / "new", pathlib.Path(out).resolve()
+        self.find_places, self.ai, self.now, self.clock, self.sleep, self.say, self.on_error = find_places, ai, now, clock, sleep, quietly(say), quietly(on_error)
+        self.places, self.kept, self.shouted = find_places(), open_kept(), None
+        self.load()
+
+    def load(self):
+        k, self.seen = self.kept, {}
+        start = k.time("start")
+        self.site = review.clean(report.site_name(k.get("site")))
+        logs = aws_logs.Logs(k.con, k.get("site"), midnight(start), 1, k.get("notes", []), k.get("facts"))
+        self.page = report.Report(logs, self.out, ai=self.careful if self.ai else None, live=start)
+        self.saved = dict(k.con.execute("SELECT n, value FROM alerts ORDER BY n").fetchall())
+        self.page.items = [unpack(text) for text in self.saved.values()]
+        self.alerts = [i["alert"] for i in self.page.items]
+        by_number = {i["n"]: i["alert"] for i in self.page.items}
+        for item in self.page.items:
+            item["alert"].older = by_number.get(item["older"])
+            if item["aws"] and not (file := self.out / "rules" / f"{item['name']}.json").exists():
+                self.page.save_rule(item["name"], item["aws"])
+        self.number, self.base_day = k.get("number", 0), None
+
+    def loop(self):
+        while True:
+            began = self.clock()
+            self.once()
+            self.sleep(max(0, EVERY.total_seconds() - (self.clock() - began)))
+
+    def once(self):
+        """One check. True when nothing got in its way."""
+        now = self.now().replace(microsecond=0)
+        try:
+            self.check(now)
+        except Exception as error:
+            self.recover(error, now)
+        return not any(self.seen.values())
+
+    def check(self, now):
+        self.at, self.seen, self.ai_time, self.closed = now, {"unexpected": None}, 0, None
+        self.settings()
+        if not self.kept.get("hello"):
+            self.kept.together(self.hello, now)
+        self.time_off(now)
+        read = self.fetch(now)
+        found = self.score(now)
+        self.more(now)
+        self.silence(now)
+        self.tidy(now)
+        self.write(now)
+        self.daily(now)
+        self.deliver(now)
+        self.kept.together(self.settle, now)
+        self.deliver(now)
+        if not any(self.seen.values()):
+            self.say(f"{now:%d %b %H:%M} UTC: read {read:,} new requests. {report.count(found, 'new burst') if found else 'Nothing new'}.")
+
+    def settings(self):
+        try:
+            self.places, self.seen["settings"] = self.find_places(), None
+        except Stop as stop:
+            self.seen["settings"] = Problem(stop.name, stop.what, "Run `awaf alerts` to set the places up again. Until then the last good settings are used.")
+
+    def hello(self, now):
+        self.tell(alerts.started(self.site, self.out, now, self.kept.time("next_daily"), bool(self.ai)))
+        self.kept.set(hello=True)
+
+    def time_off(self, now):
+        last = self.kept.time("last_check")
+        if last and now - last > OFF:
+            self.bump("off", round((now - last).total_seconds() / 60))
+        self.kept.set(last_check=now)
+
+    def tell(self, m, but=None):
+        self.say("\n" + places.text(m) + "\n")
+        for place in self.places:
+            if place != but and places.wants(place, m["kind"]):
+                self.kept.post(place, m, self.at)
+
+    def bump(self, name, by=1):
+        stats = self.kept.get("stats", {})
+        self.kept.set(stats=stats | {name: stats.get(name, type(by)()) + by})
+
+    def fetch(self, now):
+        k, before = self.kept, self.kept.get("read", 0)
+        fetched, today = k.time("fetched") or now, now.date()
+        first = max(min(today, fetched.date()) - timedelta(days=1), today - timedelta(days=FETCH_DAYS))
+        days = [first + timedelta(days=n) for n in range((today - first).days + 1)]
+        shutil.rmtree(self.new, ignore_errors=True)
+        try:
+            aws, account, firewall = self.login(now)
+            no_firewall, self.closed = aws_setup.fetch_new(aws, account, firewall, aws_logs.short_site(k.get("site")), days, now.replace(tzinfo=UTC), self.new, k.loaded())
+        except Stop as stop:
+            self.cannot_read(stop)
+            return 0
+        self.seen |= {"disk": None, "aws": None}
+        if no_firewall:
+            self.cannot_read(no_firewall)
+        bad = k.add(self.new, today)
+        shutil.rmtree(self.new, ignore_errors=True)
+        if bad:
+            self.bump("damaged", len(bad))
+        k.set(fetched=now)
+        return k.get("read", 0) - before
+
+    def cannot_read(self, stop):
+        self.login.drop()
+        then = SIGN_IN if stop.name in NEEDS_SIGN_IN else PERMISSIONS if stop.name == "no_permission" else RETRY
+        self.seen["disk" if stop.name == "disk_full" else "aws"] = Problem(stop.name, stop.what, then)
+
+    def score(self, now):
+        k, before = self.kept, self.number
+        waiting, oldest, done = k.dirty(now - EVERY), now - LATE, k.time("scored_to")
+        too_old = [w for w in waiting if w < oldest]
+        if too_old:
+            k.together(self.skip, too_old, oldest, done, now)
+        for w in waiting:
+            if w >= oldest:
+                try:
+                    self.block(w, now)
+                except Exception as error:
+                    # One block that cannot be checked must not hide the attacks after it.
+                    problem = self.unexpected(error)
+                    self.reopen()
+                    self.seen["unexpected"] = problem
+        return self.number - before
+
+    def skip(self, blocks, oldest, done, now):
+        self.kept.con.execute("DELETE FROM dirty WHERE w < ?", [oldest])
+        missed = [w for w in blocks if not done or w >= done]
+        if missed:
+            self.tell(alerts.missed(missed[0], missed[-1] + TEN, self.site, now))
+
+    # Late logs also change what is normal, so the baseline is made again, but not more than once an hour.
+    def baseline(self, day, now):
+        changed = self.kept.time("changed_since")
+        if self.base_day != day or changed and changed < day and now - self.base_made >= HOUR:
+            self.base = detect.build_baseline(self.kept.con, day)
+            self.base_day, self.base_made = day, now
+            self.kept.set(changed_since=None)
+        return self.base
+
+    def block(self, w, now):
+        con, base = self.kept.con, self.baseline(midnight(w), now)
+        found = detect.merge(con, detect.score_range(con, w, w + TEN, base))
+        for a in self.alerts:
+            a.again = [f for f in a.again if f.window != w]
+        here, seen, fresh, told, held = [i for i in self.page.items if i["alert"].flag.window == w], set(), [], [], []
+        for flag in found:
+            item = next((i for i in here if (i["alert"].held or run.covers(i["alert"], flag, run.BIGGER)) and self.same(i["alert"].flag, flag)), None)
+            if not item:
+                fresh.append(flag)
+            elif item["n"] not in seen:
+                seen.add(item["n"])
+                told += self.again(item, flag, base)
+        for a in run.judge_all(con, fresh, self.alerts, base, aws_rules.fits, run.BIGGER):
+            self.number += 1
+            item = self.page.add(con, a, n=self.number)
+            (held if a.held else told).append(item)
+        self.kept.together(self.save, w, told, held, now)
+
+    # After late logs the same burst can be described a little differently.
+    def same(self, old, flag):
+        (mine, values), (cond, vals) = detect.where(old.keys), detect.where(flag.keys)
+        return self.kept.con.execute(f"SELECT coalesce(avg(({mine})::INT), 0) FROM cur WHERE w = ? AND {cond}", values + [flag.window] + vals).fetchone()[0] >= 0.5
+
+    def again(self, item, flag, base):
+        """A burst that is in the report already, scored again with newer logs. Returns it if people must hear of it now."""
+        con, a = self.kept.con, item["alert"]
+        others = [x.rule for x in self.alerts if x.rule and x is not a]
+        if a.held:
+            if flag.n <= 1.2 * a.flag.n and abs(flag.facts["errors"] - a.flag.facts["errors"]) < 0.1:
+                return []
+            a.flag, a.held, a.older = flag, False, None
+            a.rule, a.replay = rules.draft(con, flag, base["days"], others, aws_rules.fits)
+            self.page.drop([item])
+            item = self.page.add(con, a, n=item["n"])
+            self.page.items.sort(key=lambda i: i["n"])
+            return [] if a.held else [item]
+        if a.flag.keys == flag.keys and a.flag != flag:
+            self.page.refresh(con, item, flag)
+        if not a.rule and not a.older:
+            a.rule, a.replay = rules.draft(con, flag, base["days"], others, aws_rules.fits)
+            if a.rule:
+                self.page.put_rule(con, item)
+                self.bump("rules", [item["n"]])
+        return []
+
+    def save(self, w, told, held, now):
+        k = self.kept
+        k.con.execute("DELETE FROM dirty WHERE w = ?", [w])
+        k.set(scored_to=max(w + TEN, k.time("scored_to") or w), number=self.number)
+        self.save_items()
+        if held:
+            self.bump("held", [i["n"] for i in held])
+        if told:
+            self.announce(told, now)
+
+    def save_items(self):
+        for item in self.page.items:
+            text = pack(item)
+            if self.saved.get(item["n"]) != text:
+                self.kept.con.execute("INSERT OR REPLACE INTO alerts VALUES (?, ?, ?)", [item["n"], item["alert"].flag.window, text])
+                self.saved[item["n"]] = text
+
+    def announce(self, items, now):
+        k = self.kept
+        sent = [t for t in k.get("burst_times", []) if datetime.fromisoformat(t) > now - HOUR]
+        waiting = k.get("more") or {"since": now.isoformat(), "numbers": []}
+        for item in items:
+            if len(sent) < BURSTS_AN_HOUR:
+                sent.append(now.isoformat())
+                self.tell(alerts.burst(item, self.site, self.out, now))
+            else:
+                waiting["numbers"].append(item["n"])
+        k.set(burst_times=sent, more=waiting if waiting["numbers"] else None)
+        self.bump("sent", len(items))
+
+    def more(self, now):
+        k, last = self.kept, self.kept.time("more_told")
+        waiting = k.get("more")
+        if waiting and (not last or now - last >= HOUR):
+            items = [i for i in self.page.items if i["n"] in waiting["numbers"]]
+
+            def tell():
+                if items:
+                    self.tell(alerts.more(items, datetime.fromisoformat(waiting["since"]), self.site, self.out, now))
+                k.set(more=None, more_told=now)
+            k.together(tell)
+
+    def careful(self, con, alert):
+        """Asks the AI, unless that would cost too much or hold the message up."""
+        day, used = self.kept.get("ai_used", ["", 0])
+        used = used if day == f"{self.at:%Y-%m-%d}" else 0
+        if used >= AI_A_DAY:
+            return review.Verdict(review.NOT_REVIEWED, why=f"the limit of {AI_A_DAY} AI checks a day is used up")
+        if self.ai_time >= AI_A_CHECK:
+            return review.Verdict(review.NOT_REVIEWED, why="there were too many bursts at once to wait for the AI")
+        self.kept.set(ai_used=[f"{self.at:%Y-%m-%d}", used + 1])
+        began = self.clock()
+        said = self.ai(con, alert)
+        self.ai_time += self.clock() - began
+        failed = said.label == review.NOT_REVIEWED
+        self.seen["ai"] = Problem("ai", f"The AI could not check the newest burst ({alerts.unlinked(said.why or 'no reason given')}).", "Bursts are still sent, marked as not confirmed. It asks the AI again for the next one.") if failed else None
+        return said
+
+    def silence(self, now):
+        if "aws" not in self.seen or self.seen["aws"]:
+            return
+        k = self.kept
+        newest, access = k.time("newest_firewall"), k.time("newest_access")
+        limit = max(HOUR, timedelta(minutes=3 * k.get("longest_gap", 0)))
+        self.seen["logs"] = Problem("logs", f"No firewall logs have come in since {newest:%d %b %H:%M} UTC.", "Check that the site is up, and that logging is still on for this web ACL in AWS. " + RETRY) if newest and now - newest > limit else None
+        if k.get("has_access"):
+            late = newest and access and newest - access > ACCESS_SILENT
+            closed = Problem("closed", f"The access logs cannot be read, so failed requests cannot be seen. {self.closed}", PERMISSIONS) if self.closed else None
+            self.seen["access"] = closed or (Problem("access", f"No access logs have come in since {access:%d %b %H:%M} UTC, so failed requests cannot be seen.", "Check that access logs are still on in AWS. " + RETRY) if late else None)
+
+    def write(self, now):
+        logs = self.page.logs
+        logs.first_day = max(midnight(self.page.live), midnight(now) - timedelta(days=ITEM_DAYS - 1))
+        logs.days = (midnight(now) - logs.first_day).days + 1
+        self.page.write(now)
+        stuck = next(iter(self.page.unsaved), None)
+        self.seen["report"] = Problem("report", f"The report could not be saved: {stuck}", "Close the file if another program has it open, and check the folder and the free space. " + RETRY) if stuck else None
+
+    def daily(self, now):
+        k, due = self.kept, self.kept.time("next_daily")
+        if now < due:
+            return
+        stats, items = k.get("stats", {}), {i["n"]: i for i in self.page.items}
+        held = [alerts.brief(items[n]) for n in stats.get("held", []) if n in items and items[n]["alert"].held]
+        broken = [t["what"] for t in k.get("troubles", {}).values() if t["told"]]
+        lines = [f"Still broken: {what}" for what in broken]
+        if found := [str(n) for n in stats.get("rules", []) if n in items]:
+            lines.append(f"Newer logs made a rule possible for burst {', '.join(found)}. It is in the report.")
+        if stats.get("damaged"):
+            lines.append(f"Skipped {report.count(stats['damaged'], 'damaged log file')}.")
+        if stats.get("off"):
+            lines.append(f"The watcher was off for {alerts.length(stats['off'])} in total.")
+        while due <= now:
+            due += LATE
+
+        def tell():
+            self.tell(alerts.daily({"requests": k.get("read", 0) - stats.get("read", 0), "sent": stats.get("sent", 0), "held": held, "lines": lines, "open": broken}, self.site, self.out, now))
+            k.set(next_daily=due, stats={"read": k.get("read", 0)})
+        k.together(tell)
+
+    def deliver(self, now):
+        waiting = {}
+        for n, place, m, tries, added in self.kept.due(now):
+            if place not in self.places:
+                self.kept.sent(n)
+                continue
+            if place not in waiting:
+                try:
+                    places.send(place, self.places[place], m)
+                    self.kept.sent(n)
+                    self.seen.setdefault(f"send:{place}", None)
+                    continue
+                except places.Failed as failed:
+                    if failed.arrived:
+                        self.kept.sent(n)
+                        self.seen[f"send:{place}"] = Problem("partly", f"{places.NAMES[place]}: {failed}.", "Check the addresses with `awaf alerts`.")
+                        continue
+                    waiting[place] = timedelta(seconds=failed.wait) if failed.wait else min(EVERY * 2 ** min(tries, 5), HOUR)
+                    self.seen[f"send:{place}"] = Problem("send", f"{places.NAMES[place]} did not take a message: {failed}", "It keeps trying for a day. The bursts are in the report too.")
+            if now - added >= GIVE_UP:
+                self.kept.sent(n)
+            else:
+                self.kept.again(n, now + waiting[place])
+
+    # One bad check is often over by itself, so a problem is told the second time in a row.
+    def settle(self, now):
+        gone = {f"send:{p}" for p in places.NAMES if p not in self.places} | (set() if self.ai else {"ai"})
+        troubles = {kind: old for kind, old in self.kept.get("troubles", {}).items() if kind not in gone}
+        for kind, problem in self.seen.items():
+            old, but = troubles.get(kind) or {"name": None, "times": 0, "told": None, "what": None}, kind.partition(":")[2]
+            if not problem:
+                if old["told"]:
+                    self.tell(alerts.fixed(kind, old["what"], self.site, now))
+                troubles.pop(kind, None)
+                continue
+            times, told, what = old["times"] + 1 if old["name"] == problem.name else 1, old["told"], old["what"]
+            if times >= 2 and told != problem.name:
+                self.tell(alerts.trouble(kind, problem.what, problem.then, self.site, now), but=None if problem.name == "partly" else but)
+                told, what = problem.name, problem.what
+            elif times == 1:
+                self.say(f"{now:%d %b %H:%M} UTC: {problem.what} {problem.then}")
+            troubles[kind] = {"name": problem.name, "times": times, "told": told, "what": what}
+        self.kept.set(troubles=troubles)
+
+    def tidy(self, now):
+        k, today = self.kept, now.date().isoformat()
+        if k.get("tidied") == today:
+            return
+        old = [i for i in self.page.items if i["alert"].flag.window < now - timedelta(days=ITEM_DAYS)]
+        self.page.drop(old)
+        self.alerts = [i["alert"] for i in self.page.items]
+        for item in old:
+            self.saved.pop(item["n"], None)
+        k.forget_old(now)
+        if k.con.execute("SELECT count(asn) FROM events").fetchone()[0]:
+            self.page.logs.notes[:] = [n for n in self.page.logs.notes if n["name"] != "no_networks"]
+        k.set(tidied=today, longest_gap=longest_gap(k.con), notes=self.page.logs.notes)
+
+    def unexpected(self, error):
+        file = self.on_error(error)
+        return Problem(type(error).__name__, f"Something went wrong inside awaf ({type(error).__name__}).", (f"The details are in {file}. " if file else "") + RETRY)
+
+    def reopen(self):
+        seen = self.seen
+        self.kept.con.close()
+        self.kept = self.open_kept()
+        self.load()
+        self.seen = seen
+
+    def recover(self, error, now):
+        problem = self.unexpected(error)
+        try:
+            self.reopen()
+            self.at, self.seen = now, {"unexpected": problem}
+            self.kept.together(self.settle, now)
+            self.deliver(now)
+        except Exception as worse:
+            if isinstance(worse, Stop):
+                problem = Problem(worse.name, worse.what, worse.next)
+            self.seen = {"unexpected": problem}
+            self.shout(problem, now)
+
+    # The queue is in the database, so when that is broken the message goes out without it.
+    def shout(self, problem, now):
+        if self.shouted and now - self.shouted < HOUR:
+            return
+        self.shouted, m = now, alerts.trouble("unexpected", problem.what, problem.then, self.site, now)
+        self.say("\n" + places.text(m) + "\n")
+        for place, x in self.places.items():
+            try:
+                places.send(place, x, m)
+            except places.Failed as failed:
+                self.say(f"{places.NAMES[place]} did not take the message: {failed}")

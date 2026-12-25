@@ -232,7 +232,7 @@ def fixed(text):
     return text.replace("%", "%%")
 
 
-def firewall_logs(aws, account, fw, days):
+def firewall_logs(aws, account, fw, days, live=False):
     if fw.service == "firehose":
         raise Stop("firehose", acl=fw.name, stream=fw.goes_to.rsplit("/", 1)[-1])
     if fw.service == "logs":
@@ -241,7 +241,7 @@ def firewall_logs(aws, account, fw, days):
     bucket, prefix = split_bucket(fw.goes_to)
     root = f"{prefix}AWSLogs/{account}/WAFLogs/{'cloudfront' if fw.cloudfront else fw.region}/{fw.name}/"
     files = by_day(aws, fw.region, bucket, fixed(root) + "%Y/%m/%d/", days, "waf/{day}-{id}.log.gz")
-    if not files:
+    if not files and not live:
         raise Stop("no_logs_in_bucket", acl=fw.name, days=len(days), place=f"s3://{bucket}/{root}")
     return Source("Firewall logs", f"s3://{bucket}", fw.region, files)
 
@@ -331,7 +331,17 @@ def make_plan(aws, account, fw, days=None, site=None, today=None):
         notes.append(note("filtered"))
     if hidden := fw.logging.get("RedactedFields"):
         notes.append(note("redacted", fields=", ".join(h.get("SingleHeader", {}).get("Name") or next(iter(h)) for h in hidden)))
-    sources = [firewall_logs(aws, account, fw, wanted)]
+    sources = find_sources(aws, account, fw, wanted, site, notes)
+    plan = Plan(fw, sources, [d for d in wanted if sources[0].group or d >= min(f.day for f in sources[0].files)], notes)
+    plan.only_last(len(plan.days))
+    if not days and (plan.size > BIG or sources[0].group):
+        plan.only_last(FEWER_DAYS)
+    return plan
+
+
+# With `live`, finding no files is normal: nothing new has come in yet.
+def find_sources(aws, account, fw, wanted, site, notes, live=False):
+    sources = [firewall_logs(aws, account, fw, wanted, live)]
     try:
         found = list(cloudfront_logs(aws, account, fw, wanted, site, notes) if fw.cloudfront else load_balancer_logs(aws, account, fw, wanted, site))
         sources += sorted((s for s in found if s.files), key=lambda s: -sum(f.size for f in s.files))[:MOST_ACCESS_LOGS]
@@ -339,11 +349,7 @@ def make_plan(aws, account, fw, days=None, site=None, today=None):
         if e.name not in ("no_permission", "aws_error", "gone"):
             raise
         notes.append(note("access_logs_closed", why=e.what))
-    plan = Plan(fw, sources, [d for d in wanted if sources[0].group or d >= min(f.day for f in sources[0].files)], notes)
-    plan.only_last(len(plan.days))
-    if not days and (plan.size > BIG or sources[0].group):
-        plan.only_last(FEWER_DAYS)
-    return plan
+    return sources
 
 
 def size(n):
@@ -396,22 +402,31 @@ class Copying:
                     raise
         self.finished(f.size)
 
-    def hour(self, source, start):
-        path = self.folder / f"waf/{start:%Y-%m-%d-%H}.log.gz"
+    def period(self, source, start, name, minutes):
+        path = self.folder / name
         if self.stopped.is_set():
             return
         if not path.exists():
             def write(part):
                 begin = int(start.timestamp() * 1000)
                 with gzip.open(part, "wt", encoding="utf-8", newline="\n") as out:
-                    for e in self.aws.pages("logs", source.region, "FilterLogEvents", "events", "nextToken", "nextToken", logGroupName=source.group, startTime=begin, endTime=begin + 3_599_999, filterPattern=f'{{ $.webaclId = "{source.acl}" }}'):
+                    for e in self.aws.pages("logs", source.region, "FilterLogEvents", "events", "nextToken", "nextToken", logGroupName=source.group, startTime=begin, endTime=begin + minutes * 60_000 - 1, filterPattern=f'{{ $.webaclId = "{source.acl}" }}'):
                         out.write(e["message"].strip() + "\n")
             self.save(path, write)
         self.finished(path.stat().st_size)
 
 
+def copied(plan):
+    return {f.name for f in plan.files} | {f"waf/{d}-{h:02}.log.gz" for s in plan.sources if s.group for d in plan.days for h in range(24)}
+
+
+def delete_copied(folder, plan):
+    for name in copied(plan):
+        (pathlib.Path(folder) / name).unlink(missing_ok=True)
+
+
 def clear_old(folder, plan):
-    keep = {f.name for f in plan.files} | {f"waf/{d}-{h:02}.log.gz" for s in plan.sources if s.group for d in plan.days for h in range(24)}
+    keep = copied(plan)
     for kind in ("waf", "access"):
         for path in (folder / kind).glob("*") if (folder / kind).is_dir() else []:
             if f"{kind}/{path.name}" not in keep and re.search(r"\d{4}-\d\d-\d\d.*\.gz(\.part)?$", path.name):
@@ -426,7 +441,7 @@ def copy(aws, plan, folder, say=lambda *_: None):
     free = shutil.disk_usage(folder).free
     if missing + plan.size * (DISK_FACTOR - 1) > free:
         raise Stop("disk_full", need=size(missing + plan.size * (DISK_FACTOR - 1)), folder=folder, free=size(free))
-    hours = [(s, datetime(d.year, d.month, d.day, h, tzinfo=UTC)) for s in plan.sources if s.group for d in plan.days for h in range(24)]
+    hours = [(s, datetime(d.year, d.month, d.day, h, tzinfo=UTC), f"waf/{d}-{h:02}.log.gz", 60) for s in plan.sources if s.group for d in plan.days for h in range(24)]
     work = Copying(aws, folder, say, len(plan.files) + len(hours), plan.size)
     firewall = plan.sources[0]
     for f in firewall.files[:3]:
@@ -444,7 +459,7 @@ def copy(aws, plan, folder, say=lambda *_: None):
             work.total, work.total_size = work.total - len(s.files), work.total_size - sum(f.size for f in s.files)
     rest = [(work.file, s, f) for s in plan.sources for f in s.files[3 if s is firewall else 1:]]
     with ThreadPoolExecutor(4 if hours else THREADS) as pool:
-        jobs = [pool.submit(*job) for job in [*rest, *((work.hour, *h) for h in hours)]]
+        jobs = [pool.submit(*job) for job in [*rest, *((work.period, *h) for h in hours)]]
         try:
             for job in jobs:
                 job.result()
@@ -455,3 +470,52 @@ def copy(aws, plan, folder, say=lambda *_: None):
                 raise
             why = "you stopped it" if isinstance(e, KeyboardInterrupt) else e.what.rstrip(".") if isinstance(e, Stop) else "the connection or the disk failed"
             raise Stop("copy_failed", done=work.done, total=work.total, why=why) from e
+
+
+# CloudWatch has no files, so each ten minutes are asked for once they are over, and again an hour later for lines that came in late.
+def ten_minutes(days, now):
+    for d in days:
+        for n in range(144):
+            start = datetime(d.year, d.month, d.day, tzinfo=UTC) + timedelta(minutes=10 * n)
+            if start + timedelta(minutes=70) <= now:
+                yield start, f"waf/{start:%Y-%m-%d-%H%M}-late.log.gz"
+            elif start + timedelta(minutes=15) <= now:
+                yield start, f"waf/{start:%Y-%m-%d-%H%M}.log.gz"
+
+
+def refused(error):
+    return isinstance(error, Stop) and error.name in ("no_permission", "no_key")
+
+
+# Returns what could not be read: the firewall logs, the access logs. One closed bucket must not stop the rest.
+def fetch_new(aws, account, fw, site, days, now, folder, loaded):
+    folder, notes = pathlib.Path(folder), []
+    sources = find_sources(aws, account, fw, days, site, notes, live=True)
+    no_firewall, no_access = None, next((n["what"].partition("skipped. ")[2] for n in notes if n["name"] == "access_logs_closed"), None)
+    files = [(s, f) for s in sources for f in s.files if f.name not in loaded]
+    periods = [(s, start, name, 10) for s in sources if s.group for start, name in ten_minutes(days, now) if name not in loaded]
+    folder.mkdir(parents=True, exist_ok=True)
+    need, free = sum(f.size for _, f in files) * DISK_FACTOR, shutil.disk_usage(folder).free
+    if need > free:
+        raise Stop("disk_full", need=size(need), folder=folder, free=size(free))
+    work = Copying(aws, folder, lambda *_: None, 0, 0)
+    for s in sources:
+        # One question per closed place, not one per file.
+        try:
+            if newest := next((f for x, f in reversed(files) if x is s), None):
+                work.file(s, newest)
+        except Stop as e:
+            if not refused(e):
+                raise
+            files = [f for f in files if f[0] is not s]
+            no_firewall, no_access = (e, no_access) if s is sources[0] else (no_firewall, e.what)
+    with ThreadPoolExecutor(4 if periods else THREADS) as pool:
+        jobs = [(f[0], pool.submit(work.file, *f)) for f in files] + [(p[0], pool.submit(work.period, *p)) for p in periods]
+        for s, job in jobs:
+            try:
+                job.result()
+            except Stop as e:
+                if not refused(e):
+                    raise
+                no_firewall, no_access = (e, no_access) if s is sources[0] else (no_firewall, e.what)
+    return no_firewall, no_access

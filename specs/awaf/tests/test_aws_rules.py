@@ -20,6 +20,7 @@ RULES = [
     Rule(prefix="/admin/", method="GET", ua="x"),
     Rule(prefix="/*/", ua="x"),
     Rule(ja4=TOOL_TLS),
+    Rule(asn=64500, ja4=TOOL_TLS),
     Rule(ja4=TOOL_TLS, paths=("/a+b(c)/[d]",)),
 ]
 

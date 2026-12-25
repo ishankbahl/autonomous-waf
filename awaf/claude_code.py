@@ -2,8 +2,10 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 
 from awaf import review
 from awaf.messages import Stop
@@ -11,6 +13,8 @@ from awaf.messages import Stop
 # No tools, plugins or hooks: visitors typed part of the text, so whatever reads it must not be able to act.
 LOCKED = ("-p", "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--output-format", "stream-json", "--verbose")
 NEARLY_FULL = 0.9
+AN_HOUR = 3600
+LONGEST = 180
 THROUGH_AWS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS")
 KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", *THROUGH_AWS)
 AWS_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
@@ -20,10 +24,24 @@ def surroundings():
     # Started from inside Claude Code, these describe that session and confuse a second one.
     inside = "CLAUDECODE" in os.environ
     passed = {k: v for k, v in os.environ.items() if not inside or k in KEPT or not k.startswith(("CLAUDE", "ANTHROPIC"))}
+    # These hold the addresses and passwords for the messages.
+    passed = {k: v for k, v in passed.items() if not k.upper().startswith("AWAF_")}
     # The keys that read the logs are no business of Claude Code, unless it needs them for its own sign-in.
     if not any(k in passed for k in THROUGH_AWS):
         passed = {k: v for k, v in passed.items() if k not in AWS_KEYS}
     return passed
+
+
+# On Windows the program is often a small script around the real one, and stopping only the script leaves the real one running.
+def end(process):
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.kill()
 
 
 def run(*args, data=""):
@@ -32,7 +50,14 @@ def run(*args, data=""):
         raise Stop("no_claude_code")
     # An empty folder, so it cannot pick up a project's files or settings.
     with tempfile.TemporaryDirectory() as empty:
-        return subprocess.run([program, *args], input=data, env=surroundings(), cwd=empty, capture_output=True, text=True, encoding="utf-8", timeout=180)
+        with subprocess.Popen([program, *args], env=surroundings(), cwd=empty, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, encoding="utf-8", start_new_session=os.name != "nt") as process:
+            try:
+                out, err = process.communicate(data, timeout=LONGEST)
+            except BaseException:
+                end(process)
+                raise
+        return subprocess.CompletedProcess(process.args, process.returncode, out, err)
 
 
 # It only asks Claude Code how it is signed in. It never sees the sign-in itself.
@@ -52,13 +77,18 @@ def signed_in():
 
 class Asker:
     def __init__(self):
-        self.stop, self.used, self.models, self.cost = False, 0, set(), 0
+        self.stopped, self.used, self.models, self.cost = None, 0, set(), 0
+
+    # Limits reset, so it asks again after an hour.
+    @property
+    def stop(self):
+        return self.stopped is not None and time.monotonic() - self.stopped < AN_HOUR
 
     def __call__(self, role, data):
         if self.stop:
             raise review.NoAnswer("your Claude plan is close to its limit, so awaf stopped asking")
         try:
-            done = run(*LOCKED, "--model", review.MODEL, "--effort", "low", "--system-prompt", review.ROLES[role],
+            done = run(*LOCKED, "--model", review.MODEL, "--effort", "low", "--system-prompt", review.PROMPTS[role],
                        "--json-schema", json.dumps(review.schema(role)), data=json.dumps(data, ensure_ascii=True))
         except subprocess.TimeoutExpired:
             raise review.NoAnswer("Claude Code took too long to answer") from None
@@ -75,8 +105,10 @@ class Asker:
         kind = message.get("type")
         if kind == "rate_limit_event":
             limit = message["rate_limit_info"]
-            self.used = max([self.used, *(w.get("utilization") or 0 for w in (limit.get("unifiedWindows") or {}).values())])
-            self.stop |= self.used >= NEARLY_FULL or bool(limit.get("isUsingOverage")) or limit.get("status") == "rejected"
+            used = max([limit.get("utilization") or 0, *(w.get("utilization") or 0 for w in (limit.get("unifiedWindows") or {}).values())])
+            self.used = max(self.used, used)
+            if used >= NEARLY_FULL or limit.get("isUsingOverage") or limit.get("status") == "rejected":
+                self.stopped = time.monotonic()
         elif kind == "assistant":
             self.models.add(message["message"]["model"])
         elif kind == "result":

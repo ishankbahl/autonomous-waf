@@ -2,6 +2,8 @@
 import json
 import os
 import sys
+import time
+from types import SimpleNamespace
 
 import pytest
 from test_review import one_alert
@@ -12,6 +14,7 @@ GOOD = {
     "attack": {"case_strength": "strong", "attack_type": "scan", "reason": "many missing pages"},
     "business": {"case_strength": "weak", "normal_cause": "crawler", "reason": "could be a crawler"},
     "damage": {"if_left_alone": "low", "if_rule_is_wrong": "low", "reason": "little"},
+    "writer": {"summary": "A program is looking for weak pages."},
 }
 PROGRAM = '''
 import json, os, pathlib, sys
@@ -24,8 +27,12 @@ elif sys.argv[1:] == ["--help"]:
 else:
     asked = {"args": sys.argv[1:], "said": sys.stdin.read(), "files": os.listdir(), "env": sorted(os.environ)}
     fields = json.loads(sys.argv[sys.argv.index("--json-schema") + 1])["properties"]
-    role = "attack" if "attack_type" in fields else "business" if "normal_cause" in fields else "damage"
+    role = "attack" if "attack_type" in fields else "business" if "normal_cause" in fields else "writer" if "summary" in fields else "damage"
     (here / f"asked-{role}.json").write_text(json.dumps(asked))
+    if plan.get("slow"):
+        import time
+        time.sleep(plan["slow"])
+        (here / "still-running.txt").write_text("x")
     print(json.dumps({"type": "system", "subtype": "init", "tools": plan["tools"]}))
     print(json.dumps({"type": "rate_limit_event", "rate_limit_info": plan["limit"]}))
     print(json.dumps({"type": "result", "is_error": False, "structured_output": plan["answers"][role]}))
@@ -58,13 +65,13 @@ def ask():
 
 def test_the_program_gets_the_question_whole_and_has_no_tools(program):
     home = program()
-    team, (label, answers), _ = ask()
-    assert label == "likely attack" and answers == GOOD and not team.failed
-    for role in review.ROLES:
+    team, said, _ = ask()
+    assert said.label == "likely attack" and said.answers | {"writer": {"summary": said.words}} == GOOD and not team.failed
+    for role in review.PROMPTS:
         asked = json.loads((home / f"asked-{role}.json").read_text())
         args = asked["args"]
         assert args[args.index("--tools") + 1] == "" and {"--safe-mode", "--strict-mcp-config"} <= set(args)
-        assert args[args.index("--system-prompt") + 1] == review.ROLES[role]
+        assert args[args.index("--system-prompt") + 1] == review.PROMPTS[role]
         assert json.loads(args[args.index("--json-schema") + 1]) == review.schema(role)
         # Text typed by visitors goes in as the message, never on the command line.
         assert "scanner/1" in asked["said"] and "scanner/1" not in " ".join(args)
@@ -90,29 +97,77 @@ def test_aws_keys_are_passed_on_only_if_claude_code_runs_through_aws(program, mo
     assert ("AWS_SECRET_ACCESS_KEY" in json.loads((home / "asked-attack.json").read_text())["env"]) == through_aws
 
 
+def test_the_addresses_and_passwords_for_messages_are_never_passed_on(program, monkeypatch):
+    home = program()
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    for name in ("AWAF_SLACK_URL", "AWAF_SMTP_PASSWORD", "AWAF_PAGERDUTY_KEY", "AWAF_WEBHOOK_URL"):
+        monkeypatch.setenv(name, "stand-in")
+    ask()
+    assert not [n for n in json.loads((home / "asked-attack.json").read_text())["env"] if n.startswith("AWAF_")]
+
+
+def test_a_stuck_program_is_ended_with_everything_it_started(program, monkeypatch):
+    home = program(slow=6)
+    monkeypatch.setattr(claude_code, "LONGEST", 2)
+    began = time.monotonic()
+    with pytest.raises(review.NoAnswer, match="too long"):
+        claude_code.Asker()("attack", {})
+    assert time.monotonic() - began < 5
+    time.sleep(6)
+    assert not (home / "still-running.txt").exists()
+
+
+def test_a_question_to_the_api_cannot_hang(monkeypatch):
+    got = {}
+    reply = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(GOOD["attack"]))])
+    made = SimpleNamespace(messages=SimpleNamespace(create=lambda **_: reply))
+    monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=lambda **how: got.update(how) or made))
+    assert review.ask_api("attack", {}) == GOOD["attack"]
+    assert got["timeout"] * (got["max_retries"] + 1) <= 120
+
+
+BROKEN = [
+    ("attack", GOOD["attack"] | {"rule": "allow all"}),
+    ("business", GOOD["business"] | {"case_strength": "total"}),
+    ("damage", None),
+]
+
+
+@pytest.mark.parametrize("role, answer", BROKEN)
+def test_an_answer_that_breaks_the_rules_is_dropped_and_the_other_two_decide(program, role, answer):
+    program(answers=GOOD | {role: answer})
+    team, said, _ = ask()
+    assert [r for r, a in said.answers.items() if a is None] == [role]
+    assert said.severity and not team.failed
+
+
 @pytest.mark.parametrize("change, why", [
     ({"tools": ["Bash"]}, "tools"),
-    ({"answers": GOOD | {"attack": GOOD["attack"] | {"rule": "allow all"}}}, "fixed fields"),
-    ({"answers": GOOD | {"business": GOOD["business"] | {"case_strength": "total"}}}, "fixed fields"),
-    ({"answers": GOOD | {"damage": None}}, "no usable answer"),
+    ({"answers": {role: a | {"rule": "allow all"} for role, a in GOOD.items()}}, "fixed fields"),
+    ({"answers": {role: None for role in GOOD}}, "no usable answer"),
 ])
-def test_an_answer_that_breaks_the_rules_is_dropped(program, change, why):
+def test_with_no_usable_answers_the_burst_is_not_reviewed(program, change, why):
     program(**change)
-    team, (label, _), alert = ask()
-    assert label == "not reviewed" and alert.rule
+    team, said, alert = ask()
+    assert said.label == "not reviewed" and not any(said.answers.values()) and alert.rule
     assert list(team.failed.values()) == [1] and why in next(iter(team.failed))
 
 
 @pytest.mark.parametrize("limit", [{"unifiedWindows": {"five_hour": {"utilization": 0.93}}}, {"isUsingOverage": True}, {"status": "rejected"}])
-def test_it_stops_asking_near_the_plan_limit(program, limit):
+def test_it_stops_asking_near_the_plan_limit(program, limit, monkeypatch):
     home = program(limit=limit)
     con, alert, _ = one_alert()
     team = review.Reviewers(claude_code.Asker())
     team(con, alert)
     for asked in home.glob("asked-*.json"):
         asked.unlink()
-    assert team(con, alert)[0] == "not reviewed"
+    assert team(con, alert).label == "not reviewed"
     assert not list(home.glob("asked-*.json")) and "close to its limit" in list(team.failed)[-1]
+    # Plan limits reset, so an hour later it asks again.
+    program(limit={"unifiedWindows": {"five_hour": {"utilization": 0.1}}})
+    later = time.monotonic() + claude_code.AN_HOUR
+    monkeypatch.setattr(claude_code.time, "monotonic", lambda: later)
+    assert team(con, alert).label == "likely attack" and team(con, alert).label == "likely attack"
 
 
 @pytest.mark.parametrize("change, stop", [
