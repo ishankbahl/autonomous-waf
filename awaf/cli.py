@@ -130,6 +130,8 @@ def finish(logs, args, demo=False, ai=None):
     say(f"Done. {len(page.items)} unusual {'burst' if len(page.items) == 1 else 'bursts'} of traffic, {ruled} with a rule to try.")
     if ai and page.items:
         say(f"The AI reviewers confirmed {sum(i['review']['label'] == 'likely attack' for i in page.items)} of them as attacks.")
+    if not ai and page.items:
+        say("Not confirmed: no AI looked at them, so some may be normal traffic.")
     for why, n in (ai.failed if ai else {}).items():
         say(f"The AI reviewers did not finish {n} of them: {why}.")
     say(f"Report: {path}")
@@ -485,7 +487,7 @@ def parser():
     go.add_argument("--data", default="awaf-data", metavar="FOLDER", help="where to keep the copied logs (default: awaf-data)")
     go.add_argument("--yes", action="store_true", help="copy without asking, and take the first choice everywhere")
     go.set_defaults(run=start, own=go)
-    live = commands.add_parser("watch", parents=[ai_options()], help="keep checking the newest logs and tell you when an attack starts")
+    live = commands.add_parser("watch", parents=[ai_options()], help="keep checking the newest logs and tell you when something unusual starts")
     live.add_argument("--profile", metavar="NAME", help="the AWS profile to sign in with")
     live.add_argument("--firewall", metavar="NAME", help="the web ACL to watch")
     live.add_argument("--site", metavar="NAME", help="the site to watch, when the web ACL protects several")

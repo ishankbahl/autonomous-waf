@@ -50,6 +50,18 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 - It stops asking when a plan limit is 90% used. The report shows the other bursts as not reviewed, and the last lines printed say how many and why. In live watching it asks again after an hour.
 - An answer that takes longer than 90 seconds is given up, and the program is ended with everything it started.
 
+### AWAF-NO-AI-NEEDED: Complete with the AI off
+**Verification:** test
+
+The AI is off unless the person chooses it. Every command still does its whole job without it, and says plainly what was not checked.
+
+**Acceptance criteria:**
+- With no AI program and no connection, `demo` and `start` give every burst its own part in the report, its requests as a file, and a rule file when a safe rule was found.
+- The rules and the request files are the same, byte for byte, as with the AI on.
+- The report, the last lines printed and every message say that no AI looked at the bursts, so some may be normal traffic. None of them calls a burst an attack.
+- `watch` sends every burst, marked as not confirmed, and says so when it starts. A day with nothing new is reported as "No new unusual bursts".
+- `alerts`, `permissions` and `questions` never need an AI.
+
 ### AWAF-QUESTIONS: Read what would be sent, before anything is
 **Verification:** test
 
