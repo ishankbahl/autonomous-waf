@@ -103,6 +103,17 @@ def summary(con, alert):
         rows = con.execute(f"SELECT {col}, count(*) FROM cur WHERE w = ? AND {cond} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {k}", args).fetchall()
         return [{"text": safe(str(v)), "requests": n} for v, n in rows]
 
+    # Logs give no status, or 0, while it has not arrived yet.
+    known, failed, missing, new, worked = con.execute(f"""SELECT avg((status > 0)::INT), avg((status >= 400)::INT) FILTER (status > 0),
+        avg((status IN (404, 410))::INT) FILTER (status > 0), avg(unseen::INT), avg((status < 400)::INT) FILTER (unseen AND status > 0)
+        FROM cur WHERE w = ? AND {cond}""", args).fetchone()
+
+    def share(x):
+        return "unknown" if x is None else round(x, 3)
+
+    pages = {"share_of_requests": share(new)}
+    if new:
+        pages["share_of_these_that_worked"] = share(worked)
     out = {
         "time_utc": f.window.strftime("%A %H:%M"),
         "minutes": 10,
@@ -110,11 +121,13 @@ def summary(con, alert):
         "different_visitors": f.facts["clients"],
         "different_networks": f.facts["nets"],
         "different_pages": f.facts["paths"],
-        "share_that_failed": round(f.facts["errors"], 3),
-        "share_to_pages_this_site_does_not_have": round(f.facts["unseen"], 3),
+        "share_with_a_known_status": share(known),
+        "share_that_failed": share(failed),
+        "share_answered_page_not_found": share(missing),
+        "pages_nobody_asked_for_in_the_days_before": pages,
         "most_in_any_10_minutes_last_week": round(f.facts["peak"]),
         "days_of_history": alert.history_days,
-        "status_codes": top("status", 5),
+        "status_codes": top("CASE WHEN status > 0 THEN status::VARCHAR ELSE 'unknown' END", 5),
         "visitor_text": {"browser_names": top("ua", 5), "methods": top("method", 5), "pages": top("path", 10)},
     }
     if alert.rule:

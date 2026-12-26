@@ -29,6 +29,36 @@ def test_a_browser_version_is_not_taken_for_an_address():
     assert review.safe("Tool/1 http://203.0.113.9/ 198.51.100.7") == "Tool/1 http://[address]/ [address]"
 
 
+def told(rows):
+    seen = []
+    run.run(site(rows), DAY, 1, on_alert=lambda c, a: seen.append(review.summary(c, a)))
+    return seen[0]
+
+
+# Traces: AWAF-CONFIRM
+def test_a_new_page_that_works_is_not_described_as_missing():
+    data = told(scan("shopper/1", 300, 150, lambda i: "/winter-sale", status=200))
+    assert data["pages_nobody_asked_for_in_the_days_before"] == {"share_of_requests": 1.0, "share_of_these_that_worked": 1.0}
+    assert data["share_that_failed"] == 0 and data["share_answered_page_not_found"] == 0
+    assert "does_not_have" not in json.dumps(data)
+
+
+# Traces: AWAF-CONFIRM
+def test_a_status_that_has_not_arrived_is_unknown_and_not_zero():
+    data = told(scan("shopper/1", 300, 150, lambda i: "/winter-sale", status=0))
+    assert data["share_that_failed"] == data["share_answered_page_not_found"] == "unknown"
+    assert data["pages_nobody_asked_for_in_the_days_before"]["share_of_these_that_worked"] == "unknown"
+    assert data["share_with_a_known_status"] == 0 and data["status_codes"] == [{"text": "unknown", "requests": 300}]
+
+
+# Traces: AWAF-CONFIRM
+def test_only_the_known_statuses_count_as_failed_or_not():
+    path = lambda i: f"/old{i}.php"
+    data = told(scan("scanner/1", 200, 1, path) + scan("scanner/1", 100, 1, path, status=0))
+    assert data["share_that_failed"] == data["share_answered_page_not_found"] == 1
+    assert data["share_with_a_known_status"] == 0.667
+
+
 # Traces: AWAF-HOSTILE-TEXT
 def test_visitor_text_stays_inside_its_field():
     _, _, data = one_alert(ua=TRICK)
