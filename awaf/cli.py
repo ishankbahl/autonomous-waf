@@ -1,4 +1,4 @@
-# The `awaf` command: demo, start, watch, alerts and permissions (2026-12-25)
+# The `awaf` command: demo, start, watch, alerts, questions and permissions (2026-12-25)
 import argparse
 import contextlib
 import json
@@ -6,6 +6,7 @@ import pathlib
 import re
 import shutil
 import sys
+import tempfile
 import traceback
 import webbrowser
 from datetime import UTC, timedelta
@@ -16,7 +17,7 @@ from awaf.messages import Stop
 AI_TELLS = "For each burst, a summary goes to {}: the most common page paths, browser names, methods and status codes, the time, and counts. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
 AI_SENDS = AI_TELLS.format("Anthropic")
 AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst."
-AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To keep the questions in your own AWS account instead, start again with --bedrock and an AWS region."
+AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To keep the questions in your own AWS account instead, start again with --bedrock and an AWS region."
 AI_WAYS = [("claude_code", "Yes, through the Claude Code on this computer (recommended)"), ("ai", "Yes, through the Claude API, which bills you"), ("no_ai", "No, send nothing to anyone")]
 AI_OFF = "The AI check is off, so nobody confirms the bursts. Add --claude-code, --ai or --bedrock REGION to turn it on."
 
@@ -179,14 +180,19 @@ def confirm(plan, folder, yes):
             raise Stop("copy_said_no")
 
 
+def log_folder(typed):
+    # Windows passes "C:\My logs\" with the closing quote mark still on the end.
+    folder = pathlib.Path(typed.rstrip('"'))
+    if not folder.is_dir():
+        raise Stop("file_not_folder" if folder.is_file() else "no_folder", folder=folder)
+    return folder
+
+
 def start(args):
     from awaf import aws_logs
     where = pathlib.Path(args.data)
     if args.folder:
-        # Windows passes "C:\My logs\" with the closing quote mark still on the end.
-        folder, notes = pathlib.Path(args.folder.rstrip('"')), []
-        if not folder.is_dir():
-            raise Stop("file_not_folder" if folder.is_file() else "no_folder", folder=folder)
+        folder, notes = log_folder(args.folder), []
         where, ai = where / "folder", choose_ai(args)
     else:
         from awaf import aws_setup
@@ -394,6 +400,20 @@ def alerts(args):
         places.menu(asker(False), say, message)
 
 
+def questions(args):
+    from awaf import aws_logs, aws_rules, run
+    from awaf import demo as sample
+    from awaf import questions as asked
+    # A wrong region or model is told before a long read of the logs.
+    asked.as_sent(args, "attack", {})
+    bursts = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
+        logs = aws_logs.load(log_folder(args.folder), str(pathlib.Path(place) / "awaf.duckdb"), args.site) if args.folder else sample.load()
+        with contextlib.closing(logs.con):
+            run.run(logs.con, logs.first_day, logs.days, on_alert=lambda con, alert: bursts.append(asked.collect(con, alert)), fits=aws_rules.fits)
+    asked.show(args, bursts, say)
+
+
 def permissions(args):
     from awaf import aws_setup
     print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n"
@@ -411,6 +431,12 @@ def days(text):
     if not text.isdigit() or not 4 <= int(text) <= 90:
         raise argparse.ArgumentTypeError("pick a number from 4 to 90")
     return int(text)
+
+
+def burst(text):
+    if text != "all" and not re.fullmatch("[1-9][0-9]{0,5}", text):
+        raise argparse.ArgumentTypeError("pick a number from 1 up, or all")
+    return text if text == "all" else int(text)
 
 
 def region(text):
@@ -473,6 +499,16 @@ def parser():
     tell = commands.add_parser("alerts", help="choose where `awaf watch` sends its messages")
     tell.add_argument("--test", action="store_true", help="send a test message to every place that is set up")
     tell.set_defaults(run=alerts)
+
+    see = commands.add_parser("questions", help="print exactly what the AI reviewers would be sent, and send nothing")
+    see.add_argument("folder", nargs="?", metavar="FOLDER", help="a folder of log files you already have (leave out for the built-in sample)")
+    see.add_argument("--site", metavar="NAME", help="the distribution or load balancer to look at (default: the busiest)")
+    see.add_argument("--burst", type=burst, default=1, metavar="N", help="which burst to show, or all (default: 1)")
+    ways = see.add_mutually_exclusive_group()
+    ways.add_argument("--claude-code", action="store_true", help="show it as Claude Code would get it (this is the default)")
+    ways.add_argument("--ai", action="store_true", help="show it as the Claude API would get it")
+    bedrock_options(see, ways, "show it as Amazon Bedrock would get it")
+    see.set_defaults(run=questions, own=see)
 
     allow = commands.add_parser("permissions", help="print the read-only AWS policy that `awaf start` and `awaf watch` need")
     bedrock_options(allow, allow, "add the permission to ask the AI through Amazon Bedrock in this region")

@@ -50,6 +50,18 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 - It stops asking when a plan limit is 90% used. The report shows the other bursts as not reviewed, and the last lines printed say how many and why. In live watching it asks again after an hour.
 - An answer that takes longer than 90 seconds is given up, and the program is ended with everything it started.
 
+### AWAF-QUESTIONS: Read what would be sent, before anything is
+**Verification:** test
+
+`awaf questions` prints every question the AI reviewers would get about a burst, and sends nothing. It uses the built-in sample, or a folder of logs.
+
+**Acceptance criteria:**
+- It never starts Claude Code, opens a connection or asks an AI, whatever way of asking is chosen.
+- For each way of asking, what it prints is the same, character for character, as what that way really receives.
+- It prints the fixed instructions too.
+- The fourth question depends on the first three answers. It shows which words can change, and every word that can be there.
+- It says what the sign-in and the libraries add that it cannot show.
+
 ### AWAF-BEDROCK: AI review inside the person's own AWS account
 **Verification:** test
 

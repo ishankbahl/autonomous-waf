@@ -103,7 +103,7 @@ Bursts that are not confirmed stay in the report, after the confirmed ones. If t
 
 In our test, on bursts it had not learned from, it confirmed all 41 attacks and wrongly confirmed 1 of 4 false alarms. That is a small test on one public log. Read [how far to trust it](bench/MODELS.md).
 
-**What it sends:** the summary goes to Anthropic, or to Amazon Bedrock if you choose that. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that.
+**What it sends:** the summary goes to Anthropic, or to Amazon Bedrock if you choose that. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that. To read every word that would be sent, run `awaf questions` for the sample or `awaf questions FOLDER` for your own log files. It sends nothing.
 
 **How to turn it on:** say yes when `awaf start` or `awaf watch` asks, or add one of these:
 

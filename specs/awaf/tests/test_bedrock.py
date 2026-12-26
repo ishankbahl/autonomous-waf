@@ -1,4 +1,5 @@
 # The AI reviewers through Amazon Bedrock: the real AWS library talks to a stand-in server on this computer (2026-12-27)
+import contextlib
 import io
 import json
 import re
@@ -29,6 +30,17 @@ def message(text, stop="end_turn"):
     return {"id": "msg_bdrk_1", "type": "message", "role": "assistant", "model": review.MODEL, "content": [{"type": "text", "text": text}], "stop_reason": stop, "stop_sequence": None, "usage": {"input_tokens": 900, "output_tokens": 60}}
 
 
+@contextlib.contextmanager
+def serving(handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.fixture
 def server(monkeypatch, tmp_path):
     """Answers in the documented formats of AWS STS and Bedrock InvokeModel."""
@@ -55,17 +67,13 @@ def server(monkeypatch, tmp_path):
         def log_message(self, *_):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
     for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_DEFAULT_REGION"):
         monkeypatch.delenv(name, raising=False)
-    here = f"http://127.0.0.1:{server.server_port}"
-    for name, value in {"AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE", "AWS_SECRET_ACCESS_KEY": "made-up", "AWS_CONFIG_FILE": tmp_path / "none", "AWS_SHARED_CREDENTIALS_FILE": tmp_path / "none",
-                        "AWS_ENDPOINT_URL_STS": here, "AWS_ENDPOINT_URL_BEDROCK_RUNTIME": here}.items():
-        monkeypatch.setenv(name, str(value))
-    yield seen
-    server.shutdown()
-    server.server_close()
+    with serving(Answer) as here:
+        for name, value in {"AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE", "AWS_SECRET_ACCESS_KEY": "made-up", "AWS_CONFIG_FILE": tmp_path / "none", "AWS_SHARED_CREDENTIALS_FILE": tmp_path / "none",
+                            "AWS_ENDPOINT_URL_STS": here, "AWS_ENDPOINT_URL_BEDROCK_RUNTIME": here}.items():
+            monkeypatch.setenv(name, str(value))
+        yield seen
 
 
 def error(status, code, text):
