@@ -1,9 +1,11 @@
 # Asks the AI reviewers through the Claude Code program on this computer, which its owner signed in to (2026-12-26)
+import contextlib
 import json
 import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -35,13 +37,11 @@ def surroundings():
 
 # On Windows the program is often a small script around the real one, and stopping only the script leaves the real one running.
 def end(process):
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)  # noqa: S603, S607
     else:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
     process.kill()
 
 
@@ -51,7 +51,8 @@ def run(*args, data=""):
         raise Stop("no_claude_code")
     # An empty folder, so it cannot pick up a project's files or settings.
     with tempfile.TemporaryDirectory() as empty:
-        with subprocess.Popen([program, *args], env=surroundings(), cwd=empty, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        with subprocess.Popen([program, *args],  # noqa: S603
+                              env=surroundings(), cwd=empty, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True, encoding="utf-8", start_new_session=os.name != "nt") as process:
             try:
                 out, err = process.communicate(data, timeout=LONGEST)
@@ -101,7 +102,7 @@ class Asker:
             self.note(message)
         if any(m.get("error") == "authentication_failed" for m in said):
             raise review.NoAnswer("Claude Code is not signed in any more, so run `claude auth login` on the computer that runs awaf")
-        reply = next((m for m in said if m.get("type") == "result"), {})
+        reply: dict = next((m for m in said if m.get("type") == "result"), {})
         if reply.get("is_error") or not reply.get("structured_output"):
             raise review.NoAnswer("your Claude plan is at its limit" if self.stop else "Claude Code gave no usable answer")
         return reply["structured_output"]

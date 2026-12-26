@@ -225,7 +225,10 @@ class Report:
     def html(self):
         files = resources.files(__package__) / "page"
         style, script = ((files / n).read_text(encoding="utf-8").replace("\r\n", "\n") for n in ("report.css", "report.js"))
-        digest = lambda text: "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
+
+        def digest(text):
+            return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
+
         base = json.dumps(self.scores()).replace("<", "\\u003c")
         # The key must stay the same while a live page grows, or the marks set so far are lost.
         key = hashlib.sha256((f"{self.logs.site} {self.live}" if self.live else base + str(self.logs.first_day)).encode()).hexdigest()[:16]

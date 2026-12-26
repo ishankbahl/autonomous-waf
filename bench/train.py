@@ -169,7 +169,7 @@ def first(out):
     measure(con, start, end, camps, {"threshold": threshold}, lambda f: scores[name(f)] >= chosen["keep"])
     print("the same, filtering before the merge")
     measure(con, start, end, camps, {"threshold": threshold}, lambda f: scores[name(f)] >= chosen["keep"], True)
-    pickle.dump({"alerts": before["alerts"], "first": {n: s for n, s in scores.items()}}, open(out / "tune-cases.pkl", "wb"))
+    pickle.dump({"alerts": before["alerts"], "first": dict(scores.items())}, open(out / "tune-cases.pkl", "wb"))
 
 
 def held(out):

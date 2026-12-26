@@ -29,7 +29,7 @@ def finch(path):
     for line in text.splitlines():
         r = json.loads(line)
         groups[(r.get("userAgent") or "-", r.get("ja4") or "")].append((datetime.fromisoformat(r["eventTime"][:19]), r))
-    for (ua, ja4), rows in groups.items():
+    for (ua, _), rows in groups.items():
         rows.sort(key=lambda x: x[0])
         run = []
         for t, r in rows + [(datetime.max, None)]:

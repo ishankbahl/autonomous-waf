@@ -23,6 +23,30 @@ testpaths = ["specs"]
 tmp_path_retention_count = 1
 tmp_path_retention_policy = "failed"
 
+[tool.ruff]
+target-version = "py312"
+line-length = 160
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "W", "I", "B", "S", "BLE", "UP", "C4", "RUF100"]
+# S608 warns on every query built from parts. The parts are names fixed in our code; text from logs is passed as a value.
+ignore = ["S608", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+"specs/**" = ["E402", "E731", "S101", "S105", "S106", "S108", "S301", "S311", "S603", "S607"]
+"bench/**" = ["E402", "S101", "S105", "S301", "S311", "S603", "E701", "E702", "E731", "E741"]
+"tools/**" = ["S603", "S607"]
+
+[tool.mypy]
+files = ["awaf"]
+check_untyped_defs = true
+warn_unreachable = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*", "awscrt.*"]
+ignore_missing_imports = true
+
 [tool.hatch.version]
 path = "awaf/__init__.py"
 

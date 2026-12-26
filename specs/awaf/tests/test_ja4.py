@@ -1,8 +1,9 @@
 # Attacks that copy a normal browser name but not its connection fingerprint (2026-12-25)
 from datetime import timedelta
 
-from awaf import detect, rules, run
 from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
+
+from awaf import detect, rules, run
 
 
 # Traces: AWAF-JA4

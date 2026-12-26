@@ -9,7 +9,6 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 
 import duckdb
-
 from aws_files import ACCOUNT, ACL, FIELDS, cloudfront_tsv, waf
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -25,7 +24,7 @@ def hour(job):
     con = duckdb.connect()
     con.execute("SET threads=1")
     rows = con.execute(f"SELECT rid, ts, client, ua, method, path, status FROM '{SOURCE.as_posix()}' WHERE ts >= ? AND ts < ?", [start, start + timedelta(hours=1)]).fetchall()
-    rng, groups, lines, made = random.Random(start.timestamp()), defaultdict(list), [], 0
+    groups, lines, made = defaultdict(list), [], 0
     for copy in range(copies):
         for rid, ts, client, ua, method, path, status in rows:
             at = start + timedelta(seconds=((ts - start).total_seconds() + copy * 37) % 3600)

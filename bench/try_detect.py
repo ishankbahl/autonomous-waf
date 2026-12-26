@@ -1,7 +1,11 @@
 # Flags on background traffic only, to see what a normal week looks like (2026-12-25)
-import pathlib, sys, time
+import pathlib
+import sys
+import time
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from awaf import store, detect
+from awaf import detect, store
+
 con = store.connect(); con.execute(f"CREATE VIEW events AS SELECT * FROM '{sys.argv[1]}'")
 day = sys.argv[2]; t = time.time()
 base = detect.build_baseline(con, day); print(base, round(time.time() - t, 1))

@@ -54,7 +54,7 @@ def net_sql(client):
 
 # Log files are untrusted, so the database may not download add-ons and can be held to one folder.
 def connect(memory="6GB", threads=8, path=":memory:", only=None):
-    off = dict.fromkeys(["autoinstall_known_extensions", "autoload_known_extensions", "allow_community_extensions"], "false")
+    off: dict = dict.fromkeys(["autoinstall_known_extensions", "autoload_known_extensions", "allow_community_extensions"], "false")
     con = duckdb.connect(str(path), config=off)
     con.execute(f"SET memory_limit='{memory}'; SET threads={threads}; SET TimeZone='UTC'; SET enable_progress_bar=false")
     if only:

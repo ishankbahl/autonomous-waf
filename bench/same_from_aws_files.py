@@ -2,11 +2,10 @@
 import json
 import pathlib
 import pickle
-import shutil
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from awaf import aws_logs, good_bots, run, store
@@ -24,7 +23,7 @@ def write_day(folder, out, part, day, shape):
         WHERE ts >= ? AND ts < ? AND ((label IS NULL AND ts < TIMESTAMP '{b}') OR label IN ({ids})) ORDER BY ts""", [day, day + timedelta(days=1)]).fetchall()
     rows = [dict(zip(("i", "ts", "ip", "ua", "method", "path", "status"), r)) for r in rows]
     aws_files.write_access(out, rows, shape)
-    aws_files.write_waf(out, [r | {"ts": r["ts"].replace(tzinfo=timezone.utc)} for r in rows], source="ALB" if shape == "alb" else "CF")
+    aws_files.write_waf(out, [r | {"ts": r["ts"].replace(tzinfo=UTC)} for r in rows], source="ALB" if shape == "alb" else "CF")
     return len(rows)
 
 

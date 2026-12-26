@@ -197,5 +197,6 @@ def reopen(path, folder, memory="4GB", threads=4):
         said = str(e).lower()
         name = "file_in_use" if any(w in said for w in IN_USE) else "kept_no_space" if any(w in said for w in NO_SPACE) else "kept_damaged"
         raise Stop(name, folder=where) from None
-    con.close()
+    if con:
+        con.close()
     return None

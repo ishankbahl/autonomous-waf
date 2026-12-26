@@ -10,7 +10,6 @@ from test_aws_logs import visits, write
 
 from awaf import aws_logs, cli, demo, review
 from awaf.messages import Stop
-from bench import aws_files
 
 HEADER = "#Version: 1.0\n#Fields: date time c-ip cs-method cs-uri-stem sc-status x-edge-request-id cs(User-Agent) "
 NASTY = ["'; DROP TABLE events; --", "{{7*7}}${7*7}$(calc)", "=cmd|' /C calc'!A0", "\x1b[2J\x1b]0;owned\x07", "</script><script>alert(1)</script>", "../../../../etc/passwd", "\u202egnp.exe", "%00%0a%0d", "A" * 9000]

@@ -2,14 +2,13 @@
 import os
 import re
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import once_for_all_workers
+from conftest import BROWSER_TLS, CHROME, TOOL_TLS, once_for_all_workers
 from fake_aws import ACCESS_BUCKET, FIREWALL_BUCKET, FakeAws
-from conftest import BROWSER_TLS, CHROME, TOOL_TLS
 
 from awaf import aws_logs, aws_setup, cli, places, run, watch
 from awaf.messages import Stop
@@ -29,13 +28,13 @@ FAILED = Verdict("not reviewed", why="Claude did not answer.")
 
 def browsers(first, last):
     n = int((last - first).total_seconds() // 300)
-    return [{"ts": (first + timedelta(minutes=5 * i)).replace(tzinfo=timezone.utc), "ip": f"10.1.0.{i % 250}",
+    return [{"ts": (first + timedelta(minutes=5 * i)).replace(tzinfo=UTC), "ip": f"10.1.0.{i % 250}",
              "ua": CHROME.format(140), "path": ("/", "/search", f"/item/{i}")[i % 3], "status": 200,
              "ja4": BROWSER_TLS} for i in range(n)]
 
 
 def tool(at, ua="scanner/1.0", tls=TOOL_TLS, start="old", n=300):
-    return [{"ts": (at + timedelta(seconds=i)).replace(tzinfo=timezone.utc), "ip": f"99.9.0.{i % 60}", "ua": ua,
+    return [{"ts": (at + timedelta(seconds=i)).replace(tzinfo=UTC), "ip": f"99.9.0.{i % 60}", "ua": ua,
              "path": f"/{start}{chr(97 + i % 26)}{chr(97 + i // 26)}.php", "status": 404, "ja4": tls} for i in range(n)]
 
 
@@ -225,7 +224,7 @@ def test_stopping_in_the_middle_of_a_check_loses_and_repeats_nothing(live, name)
     for _ in range(4):
         real = getattr(live.w, name)
 
-        def stop(*args):
+        def stop(*args, real=real):
             if name == "announce":
                 real(*args)
             raise KeyboardInterrupt
@@ -247,7 +246,7 @@ def test_missing_logs_are_told_once_and_once_more_when_they_are_back(live):
     quiet, back = SECOND + timedelta(minutes=30), TODAY + timedelta(hours=8)
     live.hide = lambda bucket, key: bucket == FIREWALL_BUCKET and quiet < ready_at(key) and live.now < back
     live.to(TODAY + timedelta(hours=8, minutes=30))
-    [problem], [fixed] = live.told("trouble"), live.told("fixed")
+    [problem], [_] = live.told("trouble"), live.told("fixed")
     assert "No firewall logs have come in since 10 Jan 05:2" in str(problem)
     assert quiet + timedelta(hours=1) <= live.when("trouble")[0] <= quiet + timedelta(hours=1, minutes=20)
     assert back <= live.when("fixed")[0] <= back + timedelta(minutes=10)
@@ -476,7 +475,7 @@ def test_a_lost_ai_sign_in_does_not_stop_the_watching(typed, monkeypatch, capsys
 @pytest.mark.parametrize("n, messages", [(600, 0), (6000, 1)])
 def test_a_told_burst_hides_a_later_one_only_while_it_is_not_much_bigger(live, tmp_path, n, messages):
     at = TODAY + timedelta(hours=6)
-    more_files(live, tmp_path, [r | {"ts": (at + timedelta(seconds=i * 540 / n)).replace(tzinfo=timezone.utc)} for i, r in enumerate(tool(at, n=n))])
+    more_files(live, tmp_path, [r | {"ts": (at + timedelta(seconds=i * 540 / n)).replace(tzinfo=UTC)} for i, r in enumerate(tool(at, n=n))])
     live.to(TODAY + timedelta(hours=7, minutes=30))
     later = [m for t, _, m in live.sent if m["kind"] == "burst" and t > at]
     assert len(later) == messages

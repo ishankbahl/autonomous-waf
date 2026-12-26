@@ -477,7 +477,7 @@ def main(argv=None):
         say(f"\n{stop}")
     except KeyboardInterrupt:
         say("\nStopped.")
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - a person must never see a raw error
         file = save_error(error)
         then = f"send {file} to whoever gave you this tool. It has no log contents in it." if file else "check that the disk has free space and that you can write in this folder, then try again."
         say(f"\nSomething went wrong that this tool did not expect ({type(error).__name__}).\nNext: {then}")

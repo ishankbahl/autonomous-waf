@@ -132,9 +132,9 @@ class Watcher:
         by_number = {i["n"]: i["alert"] for i in self.page.items}
         for item in self.page.items:
             item["alert"].older = by_number.get(item["older"])
-            if item["aws"] and not (file := self.out / "rules" / f"{item['name']}.json").exists():
+            if item["aws"] and not (self.out / "rules" / f"{item['name']}.json").exists():
                 self.page.save_rule(item["name"], item["aws"])
-        self.number, self.base_day = k.get("number", 0), None
+        self.number, self.base_day, self.base_made = k.get("number", 0), None, start
 
     def loop(self):
         while True:
@@ -147,7 +147,7 @@ class Watcher:
         now = self.now().replace(microsecond=0)
         try:
             self.check(now)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - the watching must go on, and people are told
             self.recover(error, now)
         return not any(self.seen.values())
 
@@ -233,7 +233,7 @@ class Watcher:
             if w >= oldest:
                 try:
                     self.block(w, now)
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001
                     # One block that cannot be checked must not hide the attacks after it.
                     problem = self.unexpected(error)
                     self.reopen()
@@ -260,7 +260,7 @@ class Watcher:
         found = detect.merge(con, detect.score_range(con, w, w + TEN, base))
         for a in self.alerts:
             a.again = [f for f in a.again if f.window != w]
-        here, seen, fresh, told, held = [i for i in self.page.items if i["alert"].flag.window == w], set(), [], [], []
+        here, seen, fresh, told, held = [i for i in self.page.items if i["alert"].flag.window == w], set(), [], [], []  # type: tuple[list, set, list, list, list]
         for flag in found:
             item = next((i for i in here if (i["alert"].held or run.covers(i["alert"], flag, run.BIGGER)) and self.same(i["alert"].flag, flag)), None)
             if not item:
@@ -477,7 +477,7 @@ class Watcher:
             self.at, self.seen = now, {"unexpected": problem}
             self.kept.together(self.settle, now)
             self.deliver(now)
-        except Exception as worse:
+        except Exception as worse:  # noqa: BLE001 - the message must go out even when the saved state is broken
             if isinstance(worse, Stop):
                 problem = Problem(worse.name, worse.what, worse.next)
             self.seen = {"unexpected": problem}

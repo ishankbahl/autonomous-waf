@@ -24,19 +24,26 @@ class Rule:
     asn: int | None = None
 
     def sql(self, family=False):
-        parts, vals = [], []
+        parts: list[str] = []
+        vals: list = []
         if self.ua is not None:
-            parts.append(f"fam = (SELECT {family_sql('x')} FROM (SELECT ?::VARCHAR AS x))" if family else "ua = ?"); vals.append(self.ua)
+            parts.append(f"fam = (SELECT {family_sql('x')} FROM (SELECT ?::VARCHAR AS x))" if family else "ua = ?")
+            vals.append(self.ua)
         if self.method is not None:
-            parts.append("method = ?"); vals.append(self.method)
+            parts.append("method = ?")
+            vals.append(self.method)
         if self.paths:
-            parts.append(f"tmpl IN ({', '.join('?' * len(self.paths))})"); vals += list(self.paths)
+            parts.append(f"tmpl IN ({', '.join('?' * len(self.paths))})")
+            vals += list(self.paths)
         if self.prefix is not None:
-            parts.append("starts_with(tmpl, ?)"); vals.append(self.prefix)
+            parts.append("starts_with(tmpl, ?)")
+            vals.append(self.prefix)
         if self.ja4 is not None:
-            parts.append("coalesce(ja4 = ?, FALSE)"); vals.append(self.ja4)
+            parts.append("coalesce(ja4 = ?, FALSE)")
+            vals.append(self.ja4)
         if self.asn is not None:
-            parts.append("coalesce(asn = ?, FALSE)"); vals.append(self.asn)
+            parts.append("coalesce(asn = ?, FALSE)")
+            vals.append(self.asn)
         return "(" + " AND ".join(parts) + ")", vals
 
     def size(self):
@@ -76,7 +83,8 @@ def candidates(con, window, keys):
             parts.append({col: v})
     top, run = [], 0
     for t, n in con.execute(f"SELECT tmpl, count(*) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {MAX_PATHS}").fetchall():
-        top.append(t); run += n
+        top.append(t)
+        run += n
         if run >= MIN_COVER * total:
             parts.append({"paths": tuple(top)})
             break
@@ -108,8 +116,10 @@ def replay(con, rules, days, handled=()):
     for r in rules:
         s, v = r.sql()
         wide, wv = r.sql(family=True)
-        cols.append(f"count(*) FILTER (NOT good_bot AND {wide}), count(*) FILTER (good_bot AND {s})"); vals += wv + v
-        cover_cols.append(f"avg({s}::INT)"); cover_vals += v
+        cols.append(f"count(*) FILTER (NOT good_bot AND {wide}), count(*) FILTER (good_bot AND {s})")
+        vals += wv + v
+        cover_cols.append(f"avg({s}::INT)")
+        cover_vals += v
     row = con.execute(f"SELECT count(*) FILTER (NOT good_bot), {', '.join(cols)} FROM hist WHERE NOT {skip}", vals + skip_vals).fetchone()
     cov = con.execute(f"SELECT {', '.join(cover_cols)} FROM suspects", cover_vals).fetchone()
     return [Replay(days, row[0], row[1 + 2 * i], row[2 + 2 * i], cov[i]) for i in range(len(rules))]

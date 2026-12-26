@@ -24,7 +24,7 @@ class Alert:
 
 
 def run(con, first_day, days, params=None, events="events", on_alert=None, fits=None, on_day=lambda done, total: None):
-    alerts = []
+    alerts: list[Alert] = []
     for i in range(days):
         on_day(i, days)
         day = first_day + timedelta(days=i)

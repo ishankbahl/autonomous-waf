@@ -6,11 +6,10 @@ from datetime import timedelta
 
 import duckdb
 import pytest
-from bench import aws_files as aws
 from test_aws_logs import START, utc, visits
 
 from awaf import aws_logs, kept
-from awaf.messages import Stop
+from bench import aws_files as aws
 
 TODAY = START + timedelta(days=7)
 BALANCER = {"source": "ALB", "site": "123456789012-app/shop/50dc6c495c0c9188"}

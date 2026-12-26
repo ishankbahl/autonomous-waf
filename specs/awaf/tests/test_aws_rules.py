@@ -1,7 +1,6 @@
 # Traces: AWAF-AWS-JSON
 import json
 import random
-from datetime import timedelta
 
 import botocore.session
 import pytest

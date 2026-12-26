@@ -9,7 +9,7 @@ from email import policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import DAY, TOOL_TLS, tls_scan
+from conftest import TOOL_TLS, tls_scan
 from test_report import build
 
 from awaf import alerts, cli, places

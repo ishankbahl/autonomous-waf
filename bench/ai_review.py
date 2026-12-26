@@ -25,7 +25,7 @@ def prepare():
     for part in ("tune", "held"):
         con, start, end, _ = score.load(FOLDER, part, "4GB", 6)
 
-        def add(con, alert):
+        def add(con, alert, part=part):
             cond, vals = detect.where(alert.flag.keys)
             real, total = con.execute(f"SELECT count(l.label), count(*) FROM cur LEFT JOIN labels l USING (rid) WHERE w = ? AND {cond}", [alert.flag.window] + vals).fetchone()
             cases.append({"part": part, "attack": real >= 0.5 * total, "data": review.summary(con, alert)})
@@ -100,7 +100,7 @@ def ask(many=None, only=None, how=None):
         i, role = job
         try:
             return f"{i} {role}", (how or review.ask_api)(role, cases[i]["data"])
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one failed question must not lose the other answers
             return f"{i} {role}", {"error": type(e).__name__, "why": str(e)[:200]}
 
     left = [(i, role) for i in cases for role in review.ROLES if "error" in done.get(f"{i} {role}", {"error": 1})]

@@ -123,8 +123,8 @@ def sign_in(profile, ask):
             profile = names[0] if len(names) == 1 else names[ask("Which AWS profile?", names, Stop("many_profiles", names=", ".join(names)))]
             session = boto3.Session(profile_name=profile)
     except problems.ProfileNotFound:
-        names, wanted = ", ".join(sorted(botocore.session.Session().available_profiles)), profile or os.environ.get("AWS_PROFILE")
-        raise (Stop("no_profile", profile=wanted, names=names) if names else Stop("no_profiles", profile=wanted)) from None
+        known, wanted = ", ".join(sorted(botocore.session.Session().available_profiles)), profile or os.environ.get("AWS_PROFILE")
+        raise (Stop("no_profile", profile=wanted, names=known) if known else Stop("no_profiles", profile=wanted)) from None
     except problems.BotoCoreError as e:
         raise explain(e, "sts:GetCallerIdentity") from e
     aws = Aws(session)
@@ -210,7 +210,7 @@ def short(key):
 
 
 def by_day(aws, region, bucket, prefix, days, name, wanted=""):
-    folders = {}
+    folders: dict[str, list] = {}
     for d in days:
         folders.setdefault(d.strftime(prefix), []).append((d, d.strftime(wanted)))
 
@@ -457,7 +457,7 @@ def copy(aws, plan, folder, say=lambda *_: None):
             plan.notes.append(note("access_logs_closed", why=e.what))
             plan.sources.remove(s)
             work.total, work.total_size = work.total - len(s.files), work.total_size - sum(f.size for f in s.files)
-    rest = [(work.file, s, f) for s in plan.sources for f in s.files[3 if s is firewall else 1:]]
+    rest: list[tuple] = [(work.file, s, f) for s in plan.sources for f in s.files[3 if s is firewall else 1:]]
     with ThreadPoolExecutor(4 if hours else THREADS) as pool:
         jobs = [pool.submit(*job) for job in [*rest, *((work.period, *h) for h in hours)]]
         try:
@@ -489,7 +489,8 @@ def refused(error):
 
 # Returns what could not be read: the firewall logs, the access logs. One closed bucket must not stop the rest.
 def fetch_new(aws, account, fw, site, days, now, folder, loaded):
-    folder, notes = pathlib.Path(folder), []
+    folder = pathlib.Path(folder)
+    notes: list[dict] = []
     sources = find_sources(aws, account, fw, days, site, notes, live=True)
     no_firewall, no_access = None, next((n["what"].partition("skipped. ")[2] for n in notes if n["name"] == "access_logs_closed"), None)
     files = [(s, f) for s in sources for f in s.files if f.name not in loaded]

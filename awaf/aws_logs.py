@@ -62,7 +62,7 @@ def kind(path):
 
 def sort_files(folder):
     paths = [p for p in pathlib.Path(folder).rglob("*") if p.is_file() and not p.name.startswith(".") and not p.name.endswith(".part")]
-    found = {}
+    found: dict[str, list[str]] = {}
     with ThreadPoolExecutor(16) as pool:
         for path, name in zip(paths, pool.map(kind, paths)):
             if name:
@@ -120,7 +120,7 @@ def plain(field):
 def read_access(con, found, table="access", kind="TABLE"):
     con.execute(f"CREATE OR REPLACE {kind} {table} ({ACCESS})")
     if files := found.get("cloudfront_json"):
-        cols = {c: "VARCHAR" for c in CLOUDFRONT}
+        cols = dict.fromkeys(CLOUDFRONT, "VARCHAR")
         con.execute(f"INSERT INTO {table} {cloudfront_select(f'read_json(?, format=$$newline_delimited$$, columns={cols}, ignore_errors=true, filename=true)')}", [files])
     for fields, files in found.items():
         if fields.startswith("#Fields:"):
@@ -128,10 +128,10 @@ def read_access(con, found, table="access", kind="TABLE"):
             raw = fields.removeprefix("#Fields:").split()
             names = [n if n in CLOUDFRONT and raw.index(n) == i else f"unused_{i}" for i, n in enumerate(raw)]
             missing = [c for c in CLOUDFRONT if c not in names]
-            cols = ", ".join(f"NULL::VARCHAR AS \"{c}\"" for c in missing)
-            types = {n: "VARCHAR" for n in names}
+            absent = "".join(f", NULL::VARCHAR AS \"{c}\"" for c in missing)
+            types = dict.fromkeys(names, "VARCHAR")
             source = f"read_csv(?, delim='\t', header=false, skip=2, quote='', escape='', auto_detect=false, columns={types}, null_padding=true, ignore_errors=true, filename=true)"
-            con.execute(f"INSERT INTO {table} {cloudfront_select(f'(SELECT *{", " + cols if cols else ""} FROM {source})')}", [files])
+            con.execute(f"INSERT INTO {table} {cloudfront_select(f'(SELECT *{absent} FROM {source})')}", [files])
     if files := found.get("alb"):
         con.execute(f"""INSERT INTO {table} SELECT try_cast(replace(f."time", 'Z', '') AS TIMESTAMP), f.elb, regexp_extract(f.client, '^\\[?(.*?)\\]?:\\d+$', 1), {key('f.trace')}, coalesce(try_cast(f.status AS INTEGER), 0),
             nullif({plain('f.ua')}, '-'), split_part(f.request, ' ', 1), regexp_extract({plain('f.request')}, '^\\S+ [a-zA-Z]+://[^/]*(/[^?]*?)(?:\\?.*)?(?: HTTP/[0-9.]+)?$', 1)
@@ -167,7 +167,10 @@ def add_status(con, visits="visits", access="access", by_id=None):
 
 def full_days(con, table):
     first, last = con.execute(f"SELECT min(ts), max(ts) FROM {table}").fetchone()
-    midnight = lambda t: t.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def midnight(t):
+        return t.replace(hour=0, minute=0, second=0, microsecond=0)
+
     start = midnight(first) if first - midnight(first) < timedelta(hours=1) else midnight(first) + timedelta(days=1)
     end = midnight(last) + timedelta(days=1) if midnight(last) + timedelta(days=1) - last < timedelta(hours=1) else midnight(last)
     return start, end
@@ -184,12 +187,12 @@ def events_sql(where):
     return store.finish(select, ja4="ja4", good_bot=f"(verified OR {good_bots.sql()})", asn="asn")
 
 
-# With `until`, the requests of the last two days stay in the database, so that logs that arrive later can still be joined to them.
 # The account number in front of a site's name is not part of its log file names.
 def short_site(site):
     return re.sub(r"^\d{12}[:-]", "", site)
 
 
+# With `until`, the requests of the last two days stay in the database, so that logs that arrive later can still be joined to them.
 def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=(), until=None):
     folder = pathlib.Path(folder)
     if not folder.is_dir():
@@ -201,13 +204,13 @@ def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=(), un
     try:
         con = store.connect(memory, threads, db, only=folder)
     except duckdb.IOException:
-        raise Stop("file_in_use", folder=pathlib.Path(db).parent)
+        raise Stop("file_in_use", folder=pathlib.Path(db).parent) from None
     try:
         return prepare(con, folder, found, site, list(notes), until)
     except BaseException as error:
         con.close()
         if isinstance(error, duckdb.IOException):
-            bad = [p for p in sum(found.values(), []) if damaged(p)]
+            bad = [p for files in found.values() for p in files if damaged(p)]
             if bad:
                 raise Stop("damaged_files", files=", ".join(bad[:5]) + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")) from None
         raise

@@ -1,6 +1,5 @@
 # Traces: AWAF-READONLY, AWAF-EASY-START, AWAF-MESSAGES
 import builtins
-import io
 import json
 import re
 import sys
@@ -307,7 +306,7 @@ def empty_bucket(cloud):
 
 
 def not_logs(cloud):
-    cloud.buckets[FIREWALL_BUCKET] = {k: b"hello" for k in cloud.buckets[FIREWALL_BUCKET]}
+    cloud.buckets[FIREWALL_BUCKET] = dict.fromkeys(cloud.buckets[FIREWALL_BUCKET], b"hello")
 
 
 def refuse(name, code="AccessDeniedException"):

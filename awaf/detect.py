@@ -127,11 +127,11 @@ def where(keys):
 def merge(con, flags):
 
     kept = []
-    by_window = {}
+    by_window: dict = {}
     for f in flags:
         by_window.setdefault(f.window, []).append(f)
     for w, group in by_window.items():
-        taken = []
+        taken: list = []
         for f in sorted(group, key=lambda f: (-f.score, -f.n, f.kind, str(f.keys))):
             cond, vals = where(f.keys)
             if taken:

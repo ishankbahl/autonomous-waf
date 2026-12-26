@@ -42,7 +42,7 @@ WRITER = (
 )
 PROMPTS = ROLES | {"writer": WRITER}
 STRENGTH = {"type": "string", "enum": ["none", "weak", "fair", "strong"]}
-SCHEMAS = {
+SCHEMAS: dict[str, dict[str, dict]] = {
     "attack": {"case_strength": STRENGTH, "attack_type": {"type": "string", "enum": ["scan", "password guessing", "scraping", "flood", "other", "none"]}, "reason": {"type": "string"}},
     "business": {"case_strength": STRENGTH, "normal_cause": {"type": "string", "enum": ["crawler", "partner tool", "monitoring", "busy event", "single visitor", "broken links", "other", "none"]}, "reason": {"type": "string"}},
     "damage": {"if_left_alone": {"type": "string", "enum": ["none", "low", "medium", "high"]}, "if_rule_is_wrong": {"type": "string", "enum": ["none", "low", "medium", "high"]}, "reason": {"type": "string"}},
@@ -199,7 +199,7 @@ def review(con, alert, ask=ask_api, failed=None):
             if not fits(role, answer):
                 raise NoAnswer("an answer did not fit the fixed fields")
             return answer, None
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - without an answer the burst is still told, marked as not confirmed
             return None, str(error) if isinstance(error, NoAnswer) else type(error).__name__
 
     with ThreadPoolExecutor(len(ROLES)) as pool:
@@ -223,7 +223,8 @@ def review(con, alert, ask=ask_api, failed=None):
 # Remembers why bursts were left unreviewed, so the person can be told at the end.
 class Reviewers:
     def __init__(self, ask):
-        self.ask, self.failed = ask, Counter()
+        self.ask = ask
+        self.failed: Counter[str] = Counter()
 
     def __call__(self, con, alert):
         return review(con, alert, self.ask, self.failed)

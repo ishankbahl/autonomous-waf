@@ -163,7 +163,7 @@ def test_an_answer_that_breaks_the_rules_is_dropped_and_the_other_two_decide(pro
 @pytest.mark.parametrize("change, why", [
     ({"tools": ["Bash"]}, "tools"),
     ({"answers": {role: a | {"rule": "allow all"} for role, a in GOOD.items()}}, "fixed fields"),
-    ({"answers": {role: None for role in GOOD}}, "no usable answer"),
+    ({"answers": dict.fromkeys(GOOD)}, "no usable answer"),
 ])
 def test_with_no_usable_answers_the_burst_is_not_reviewed(program, change, why):
     program(**change)

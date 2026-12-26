@@ -121,7 +121,10 @@ def text(m):
 
 def slack(m):
     escaped = m["title"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    block = lambda kind, words, limit: {"type": kind, "text": {"type": "plain_text", "text": short(words, limit), "emoji": False}}
+
+    def block(kind, words, limit):
+        return {"type": kind, "text": {"type": "plain_text", "text": short(words, limit), "emoji": False}}
+
     return {"text": escaped, "blocks": [block("header", m["title"], 150), block("section", text(m), 3000)], "unfurl_links": False, "unfurl_media": False}
 
 
@@ -155,7 +158,8 @@ def wait_for(headers):
 
 # No error text here may hold the address, because for Slack and webhooks the address is the secret.
 def post(name, url, body):
-    request = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": "awaf"})
+    # check_address() lets through only https, and http on this computer.
+    request = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": "awaf"})  # noqa: S310
     try:
         with urllib.request.build_opener(NoRedirect).open(request, timeout=TIMEOUT) as reply:
             reply.read(1000)

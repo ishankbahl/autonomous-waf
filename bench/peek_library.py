@@ -1,6 +1,8 @@
 # Quick look at a loaded log: top pages, crawlers, sign-in traffic (2026-12-25)
 import sys
+
 import duckdb
+
 c=duckdb.connect(); f="'"+sys.argv[1]+"'"
 q=lambda s:[print(tuple(str(x)[:70] for x in r)) for r in c.execute(s).fetchall()]
 q(f"select tmpl,count(*) n from {f} group by 1 order by 2 desc limit 14")
