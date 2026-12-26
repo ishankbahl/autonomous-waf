@@ -50,6 +50,22 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 - It stops asking when a plan limit is 90% used. The report shows the other bursts as not reviewed, and the last lines printed say how many and why. In live watching it asks again after an hour.
 - An answer that takes longer than 90 seconds is given up, and the program is ended with everything it started.
 
+### AWAF-BEDROCK: AI review inside the person's own AWS account
+**Verification:** test
+
+Only with `--bedrock REGION`. The questions, the fixed answer fields and the time limit are the same as for the other two ways. Built to AWS's documentation and tested against a stand-in server. No real call to Bedrock has been made.
+
+**Acceptance criteria:**
+- Unless the person chose it, nothing is sent to Bedrock and `awaf permissions` does not mention it.
+- The person names the region. Every question goes to that region, in the AWS account of the sign-in they picked. If the sign-in changes to another account later, nothing is sent.
+- A Bedrock token left in the terminal is not used, because it could belong to another account.
+- Before the first question it says which account and region are used, where AWS can answer the questions, and that AWS can keep them.
+- A version of the model that can answer anywhere in the world is used only if the person names it.
+- A model or profile that is not Claude, or an ARN from another region or account, is refused before anything is sent.
+- `awaf permissions --bedrock REGION` adds the permission to ask that one model, and nothing else.
+- No access, a wrong model, a limit, a timeout, an ended sign-in or an unusable answer leaves the burst marked as not reviewed, with the reason in plain words.
+- `awaf watch` remembers the region, model and account.
+
 ### AWAF-RANK: A small model ranks the bursts
 **Verification:** test
 
@@ -186,7 +202,7 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 **Verification:** test
 
 **Acceptance criteria:**
-- A call to AWS that is not on the fixed list of read calls is refused before it is sent.
+- A call to AWS that is not on the fixed list of read calls is refused before it is sent. The one exception is asking the AI through Amazon Bedrock, and only when the person chose that.
 - `awaf permissions` prints a policy with every call the tool makes and no others, and the README shows the same policy.
 
 ### AWAF-LOGS: AWS log files become one table
