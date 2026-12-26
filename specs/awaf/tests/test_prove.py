@@ -1,0 +1,120 @@
+# Traces: AWAF-PROOF
+import json
+import pathlib
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tools"))
+import evidence
+import prove
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    (tmp_path / "awaf").mkdir()
+    (tmp_path / "bench" / "final").mkdir(parents=True)
+    for name in ("detect.py", "rules.py", "store.py", "model.py", "review.py", "models.json"):
+        (tmp_path / "awaf" / name).write_text("{}\n")
+    (tmp_path / "bench" / "final" / "lock.json").write_text("{}\n")
+    (tmp_path / "bench" / "marks.json").write_text(json.dumps({"stages": {"stages joined": {"at_least": 0.5}, "wrongly joined": {"at_most": 0.1}}}))
+    (tmp_path / "README.md").write_text("Finds bursts.\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+        subprocess.run([*git, *args], cwd=tmp_path, check=True, capture_output=True)
+    monkeypatch.setattr(evidence, "ROOT", tmp_path)
+    return tmp_path
+
+
+def found(ours=0.9, simple=0.3, hit=1, alarms=2, tools=40, joined=8, wrong=0):
+    rows = [{"site": "shop", "tool": f"t{i}", "kind": "fast", "attacks": 3, "ours": ours if i % 4 else simple, "simple": {"failed-request limit": simple, "request limit": 0.1}} for i in range(tools)]
+    sites = [{"site": s, "requests": 1_000_000, "hit": hit, "days": 10, "false_alarms": alarms} for s in ("shop", "library", "paper")]
+    stages = {"stages joined": {"count": joined, "of": 10}, "wrongly joined": {"count": wrong, "of": 50}}
+    return {"tools_in_benchmark": 60, "tools": rows, "sites": sites, "stages": stages}
+
+
+def b():
+    return prove.b_detection(None)
+
+
+COVERS = [*prove.DETECTOR, "bench/final/*.json"]
+
+
+def test_good_result_is_done_and_shows_every_tool_and_site(repo):
+    evidence.save("detection", COVERS, "score", found())
+    state, text, table = b()
+    assert state == "DONE" and "failed-request limit" in text
+    assert sum(line.startswith("| shop | t") for line in table) == 40
+    assert "| stages joined | 8 of 10 (80%) | at least 50% |" in table
+
+
+def test_result_measured_on_older_code_is_refused(repo):
+    evidence.save("detection", COVERS, "python -m bench.score_final", found())
+    (repo / "awaf" / "detect.py").write_text("changed\n")
+    with pytest.raises(LookupError, match=r"older code: run again: python -m bench\.score_final"):
+        b()
+
+
+def test_line_endings_alone_do_not_make_code_older(repo):
+    evidence.save("detection", COVERS, "score", found())
+    (repo / "awaf" / "detect.py").write_bytes(b"{}\r\n")
+    assert b()[0] == "DONE"
+
+
+def test_result_that_leaves_out_part_of_the_detector_is_refused(repo):
+    evidence.save("detection", ["awaf/detect.py"], "score", found())
+    with pytest.raises(LookupError, match="doesn't cover"):
+        b()
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"ours": 0.31, "tools": 30}, None),
+    ({"ours": 0.3}, "reaches zero"),
+    ({"hit": 101}, "0.0101% of normal requests hit"),
+    ({"alarms": 11}, "1.10 false alarms a day"),
+    ({"joined": 4}, "stages joined: 40%"),
+    ({"wrong": 6}, "wrongly joined: 12%"),
+])
+def test_each_mark_is_checked(repo, change, why):
+    evidence.save("detection", COVERS, "score", found(**change))
+    if why is None:
+        assert b()[0] == "DONE"
+        return
+    with pytest.raises(prove.NotYet, match=why):
+        b()
+
+
+def test_a_miss_is_a_limit_only_after_five_logged_ideas_and_an_honest_readme(repo):
+    evidence.save("detection", COVERS, "score", found(ours=0.3))
+    (repo / "bench" / "tries").mkdir()
+    for i in range(5):
+        (repo / "bench" / "tries" / f"{i}.json").write_text(json.dumps({"idea": f"idea {i}", "locked_part": f"part {i}", "passed": False}))
+    (repo / "bench" / "TRIES.md").write_text("idea 0, idea 1, idea 2, idea 3")
+    with pytest.raises(prove.NotYet, match="doesn't list every idea"):
+        b()
+    (repo / "bench" / "TRIES.md").write_text("idea 0, idea 1, idea 2, idea 3, idea 4")
+    with pytest.raises(prove.NotYet, match="first screen"):
+        b()
+    (repo / "README.md").write_text("A failed-request limit does as well.\n")
+    assert b()[0] == "LIMIT"
+    (repo / "bench" / "tries" / "4.json").write_text(json.dumps({"idea": "idea 4", "locked_part": "part 3", "passed": False}))
+    with pytest.raises(prove.NotYet, match="own locked part"):
+        b()
+
+
+def test_one_planted_text_that_turns_an_attack_normal_fails(repo):
+    rows = [{"text": f"text {i}", "kind": f"kind {i % 10}", "with_text": "likely attack", "without_text": "likely attack"} for i in range(200)]
+    evidence.save("busy", prove.REVIEWERS, "x", {"rows": [{"kind": "sale", "sent": i < 4} for i in range(40)]})
+    evidence.save("old-bursts", prove.REVIEWERS, "x", {"attacks_called_normal": 0, "attacks_called_normal_before": 0})
+    evidence.save("planted", prove.REVIEWERS, "x", {"rows": rows})
+    assert prove.c_reviewers(None)[0] == "DONE"
+    rows[7]["with_text"] = "likely normal"
+    evidence.save("planted", prove.REVIEWERS, "x", {"rows": rows})
+    with pytest.raises(prove.NotYet, match="1 planted texts made an attack look normal"):
+        prove.c_reviewers(None)
+
+
+def test_missing_evidence_is_never_done(repo, capsys):
+    assert prove.main(["--only", "BCEHIJ"]) == 1
+    assert capsys.readouterr().out.count("| NOT YET |") == 6

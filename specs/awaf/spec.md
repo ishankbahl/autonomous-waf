@@ -266,3 +266,13 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 **Acceptance criteria:**
 - Each missing piece (no sign-in, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes, a second `awaf watch` on the same folder, a damaged log file) gives a plain sentence and a next step, with no error trace.
 - An unexpected error saves a note with the error type and code places only, and no log contents.
+
+### AWAF-PROOF: Published results come from saved evidence
+**Verification:** test
+
+`tools/prove.py` prints what the project has shown and what it hasn't.
+
+**Acceptance criteria:**
+- A result measured on older code is refused, and the command to run again is named.
+- Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
+- A missed detection mark can only close as a limit after five different ideas, each with its own locked part, all listed in `bench/TRIES.md`, with the simple method that does as well named at the top of the README.
