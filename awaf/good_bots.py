@@ -26,10 +26,10 @@ def sql():
     number = " + ".join(f"coalesce(try_cast(split_part(client, '.', {i + 1}) AS BIGINT), 0) * {256 ** (3 - i)}" for i in range(4))
     parts = []
     for name in [*RANGES, *KEEP, *(n for n in V6 if n not in RANGES and n not in KEEP)]:
-        tests = []
-        for cidr in RANGES.get(name, "").split():
-            net = ipaddress.ip_network(cidr)
-            tests.append(f"({number}) BETWEEN {int(net[0])} AND {int(net[-1])}")
+        nets = [ipaddress.ip_network(cidr) for cidr in RANGES.get(name, "").split()]
+        inside = " OR ".join(f"x BETWEEN {int(n[0])} AND {int(n[-1])}" for n in nets)
+        # The lambda works the number out once per request, not once per range.
+        tests = [f"list_transform([{number}], lambda x: {inside})[1]"] if nets else []
         tests += [f"(net || '.') LIKE '{n.rstrip('.')}.%'" for n in KEEP.get(name, [])]
         tests = [f"(NOT contains(client, ':') AND ({' OR '.join(tests)}))"] if tests else []
         tests += [f"net = '{n}'" for n in V6.get(name, [])]
