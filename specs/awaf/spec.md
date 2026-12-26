@@ -45,9 +45,10 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 - The addresses and passwords for messages are not passed on to it.
 - The tool never reads or passes on a password or token, and never prints the account's email. It asks Claude Code which kind of sign-in is in use, and says if the questions may be billed instead of counting towards a Claude plan.
 - AWS keys set in the terminal are not passed on, unless Claude Code is set to run through AWS.
-- If Claude Code is missing, too old or not signed in, the run stops before anything is copied.
+- If Claude Code is missing, too old or not signed in, the run stops before anything is copied. If its sign-in ends later, the message, the report or the last lines printed say so and name the command that fixes it.
+- It asks one question at a time, because several at once can sign the person out of Claude Code.
 - It stops asking when a plan limit is 90% used. The report shows the other bursts as not reviewed, and the last lines printed say how many and why. In live watching it asks again after an hour.
-- An answer that takes longer than 3 minutes is given up, and the program is ended with everything it started.
+- An answer that takes longer than 90 seconds is given up, and the program is ended with everything it started.
 
 ### AWAF-RANK: A small model ranks the bursts
 **Verification:** test
@@ -109,6 +110,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - At most 6 attack messages go out in an hour. The rest are counted in one line.
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
 - PagerDuty gets no daily message.
+- The terminal window shows every message whole, title included.
 
 ### AWAF-ALERT-SECRETS: Addresses and passwords stay private
 **Verification:** test

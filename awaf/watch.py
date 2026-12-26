@@ -187,7 +187,7 @@ class Watcher:
         self.kept.set(last_check=now)
 
     def tell(self, m, but=None):
-        self.say("\n" + places.text(m) + "\n")
+        self.say(f"\n{m['title']}\n{places.text(m)}\n")
         for place in self.places:
             if place != but and places.wants(place, m["kind"]):
                 self.kept.post(place, m, self.at)
@@ -488,7 +488,7 @@ class Watcher:
         if self.shouted and now - self.shouted < HOUR:
             return
         self.shouted, m = now, alerts.trouble("unexpected", problem.what, problem.then, self.site, now)
-        self.say("\n" + places.text(m) + "\n")
+        self.say(f"\n{m['title']}\n{places.text(m)}\n")
         for place, x in self.places.items():
             try:
                 places.send(place, x, m)

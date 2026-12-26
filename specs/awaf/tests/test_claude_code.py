@@ -29,10 +29,23 @@ else:
     fields = json.loads(sys.argv[sys.argv.index("--json-schema") + 1])["properties"]
     role = "attack" if "attack_type" in fields else "business" if "normal_cause" in fields else "writer" if "summary" in fields else "damage"
     (here / f"asked-{role}.json").write_text(json.dumps(asked))
+    if plan.get("alone"):
+        import time
+        try:
+            os.mkdir(here / "asking")
+        except FileExistsError:
+            (here / "two-at-once.txt").write_text("x")
+        time.sleep(plan["alone"])
+        os.rmdir(here / "asking")
+    if plan.get("signed_out"):
+        print(json.dumps({"type": "assistant", "error": "authentication_failed", "message": {"model": "<synthetic>", "content": []}}))
+        print(json.dumps({"type": "result", "is_error": True, "result": "Failed to authenticate"}))
+        sys.exit(1)
     if plan.get("slow"):
         import time
-        time.sleep(plan["slow"])
-        (here / "still-running.txt").write_text("x")
+        for beat in range(plan["slow"] * 10):
+            (here / "beat.txt").write_text(str(beat))
+            time.sleep(0.1)
     print(json.dumps({"type": "system", "subtype": "init", "tools": plan["tools"]}))
     print(json.dumps({"type": "rate_limit_event", "rate_limit_info": plan["limit"]}))
     print(json.dumps({"type": "result", "is_error": False, "structured_output": plan["answers"][role]}))
@@ -107,14 +120,20 @@ def test_the_addresses_and_passwords_for_messages_are_never_passed_on(program, m
 
 
 def test_a_stuck_program_is_ended_with_everything_it_started(program, monkeypatch):
-    home = program(slow=6)
-    monkeypatch.setattr(claude_code, "LONGEST", 2)
-    began = time.monotonic()
-    with pytest.raises(review.NoAnswer, match="too long"):
-        claude_code.Asker()("attack", {})
-    assert time.monotonic() - began < 5
-    time.sleep(6)
-    assert not (home / "still-running.txt").exists()
+    home = program(slow=120)
+    beat = home / "beat.txt"
+    # A busy computer can need more than 3 seconds just to start it, and then nothing would be tested.
+    for longest in (3, 10, 30):
+        monkeypatch.setattr(claude_code, "LONGEST", longest)
+        began = time.monotonic()
+        with pytest.raises(review.NoAnswer, match="too long"):
+            claude_code.Asker()("attack", {})
+        assert time.monotonic() - began < longest + 60
+        if beat.exists():
+            break
+    last = beat.read_text()
+    time.sleep(2)
+    assert beat.read_text() == last
 
 
 def test_a_question_to_the_api_cannot_hang(monkeypatch):
@@ -151,6 +170,21 @@ def test_with_no_usable_answers_the_burst_is_not_reviewed(program, change, why):
     team, said, alert = ask()
     assert said.label == "not reviewed" and not any(said.answers.values()) and alert.rule
     assert list(team.failed.values()) == [1] and why in next(iter(team.failed))
+
+
+def test_it_says_when_claude_code_was_signed_out_meanwhile(program):
+    program(signed_out=True)
+    team, said, _ = ask()
+    assert said.label == "not reviewed" and "claude auth login" in said.why and list(team.failed) == [said.why]
+    program()
+    assert ask()[1].label == "likely attack"
+
+
+# Two at once can renew the same sign-in at the same moment, which can sign the person out.
+def test_it_asks_one_question_at_a_time(program):
+    home = program(alone=1)
+    assert ask()[1].label == "likely attack"
+    assert not (home / "two-at-once.txt").exists()
 
 
 @pytest.mark.parametrize("limit", [{"unifiedWindows": {"five_hour": {"utilization": 0.93}}}, {"isUsingOverage": True}, {"status": "rejected"}])

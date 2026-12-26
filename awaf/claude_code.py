@@ -5,6 +5,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 
 from awaf import review
@@ -14,7 +15,7 @@ from awaf.messages import Stop
 LOCKED = ("-p", "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--output-format", "stream-json", "--verbose")
 NEARLY_FULL = 0.9
 AN_HOUR = 3600
-LONGEST = 180
+LONGEST = 90
 THROUGH_AWS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS")
 KEPT = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", *THROUGH_AWS)
 AWS_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
@@ -78,6 +79,8 @@ def signed_in():
 class Asker:
     def __init__(self):
         self.stopped, self.used, self.models, self.cost = None, 0, set(), 0
+        # Two at once can renew the same sign-in at the same moment, which can sign the person out.
+        self.one_at_a_time = threading.Lock()
 
     # Limits reset, so it asks again after an hour.
     @property
@@ -88,13 +91,16 @@ class Asker:
         if self.stop:
             raise review.NoAnswer("your Claude plan is close to its limit, so awaf stopped asking")
         try:
-            done = run(*LOCKED, "--model", review.MODEL, "--effort", "low", "--system-prompt", review.PROMPTS[role],
-                       "--json-schema", json.dumps(review.schema(role)), data=json.dumps(data, ensure_ascii=True))
+            with self.one_at_a_time:
+                done = run(*LOCKED, "--model", review.MODEL, "--effort", "low", "--system-prompt", review.PROMPTS[role],
+                           "--json-schema", json.dumps(review.schema(role)), data=json.dumps(data, ensure_ascii=True))
         except subprocess.TimeoutExpired:
             raise review.NoAnswer("Claude Code took too long to answer") from None
         said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
         for message in said:
             self.note(message)
+        if any(m.get("error") == "authentication_failed" for m in said):
+            raise review.NoAnswer("Claude Code is not signed in any more, so run `claude auth login` on the computer that runs awaf")
         reply = next((m for m in said if m.get("type") == "result"), {})
         if reply.get("is_error") or not reply.get("structured_output"):
             raise review.NoAnswer("your Claude plan is at its limit" if self.stop else "Claude Code gave no usable answer")
