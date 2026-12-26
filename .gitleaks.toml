@@ -1,0 +1,8 @@
+# Lets one made-up test key through the secret scan (2026-12-27)
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The made-up key in specs/awaf/tests/test_alerts.py"
+regexTarget = "secret"
+regexes = ['''^0123456789abcdef0123456789abcdef$''']

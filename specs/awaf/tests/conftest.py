@@ -1,8 +1,10 @@
 # Shared made-up site for the tests (2026-12-25)
+import os
 import pathlib
 import pickle
 import sys
 import time
+import zlib
 from datetime import datetime, timedelta
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
@@ -46,6 +48,14 @@ def tls_site(extra, history_days=7, tls=f"'{BROWSER_TLS}'"):
 
 def tls_scan(ua, tls, n=120, clients=60, path=lambda i: f"/old{chr(97 + i % 26)}{chr(97 + i // 26)}.php", at=DAY + timedelta(hours=5), status=404):
     return [(at + timedelta(seconds=i), f"99.9.0.{i % clients}", ua, "GET", path(i), status, tls) for i in range(n)]
+
+
+# With AWAF_SHARD=2/4 only the second quarter of the tests runs, so four machines can share the work.
+def pytest_collection_modifyitems(config, items):
+    this, _, of = os.environ.get("AWAF_SHARD", "1/1").partition("/")
+    mine = [i for i in items if zlib.crc32(i.nodeid.encode()) % int(of) == int(this) - 1]
+    config.hook.pytest_deselected(items=[i for i in items if i not in mine])
+    items[:] = mine
 
 
 # Many tests run at once, and a database that takes 4 cores for each of them makes all of them slow.

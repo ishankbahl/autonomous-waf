@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.27.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -16,7 +16,8 @@ dynamic = ["version"]
 awaf = "awaf.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "pytest-xdist"]
+dev = ["pytest", "pytest-xdist", "ruff", "mypy", "anthropic"]
+scan = ["pip-audit", "zizmor"]
 
 [tool.pytest.ini_options]
 testpaths = ["specs"]
@@ -29,7 +30,7 @@ line-length = 160
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "W", "I", "B", "S", "BLE", "UP", "C4", "RUF100"]
-# S608 warns on every query built from parts. The parts are names fixed in our code; text from logs is passed as a value.
+# S is the bandit security rules. S608 warns on every query built from parts. The parts are names fixed in our code; text from logs is passed as a value.
 ignore = ["S608", "B905"]
 
 [tool.ruff.lint.per-file-ignores]
