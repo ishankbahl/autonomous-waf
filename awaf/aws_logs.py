@@ -5,7 +5,7 @@ import re
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import duckdb
 
@@ -13,6 +13,7 @@ from awaf import good_bots, store
 from awaf.messages import Stop, note
 
 MIN_HISTORY = 3
+APART = timedelta(days=30)
 HEADER = "STRUCT(name VARCHAR, value VARCHAR)[]"
 # Query text and cookies are never named here, so they are never read into the table.
 WAF_COLUMNS = {"timestamp": "BIGINT", "action": "VARCHAR", "httpSourceName": "VARCHAR", "httpSourceId": "VARCHAR", "ja4Fingerprint": "VARCHAR", "clientAsn": "VARCHAR", "labels": "STRUCT(name VARCHAR)[]",
@@ -43,7 +44,7 @@ def first_line(path):
             if line.startswith(b"#Version"):
                 fields = f.readline(20_000)
         return line.decode("utf-8", "replace"), fields.decode("utf-8", "replace").strip()
-    except (OSError, EOFError):
+    except (OSError, EOFError, zlib.error):
         return "", ""
 
 
@@ -60,8 +61,12 @@ def kind(path):
     return "alb" if re.match(ALB, line) else None
 
 
+def log_files(folder):
+    return [p for p in pathlib.Path(folder).rglob("*") if p.is_file() and not p.name.startswith(".") and not p.name.endswith(".part")]
+
+
 def sort_files(folder):
-    paths = [p for p in pathlib.Path(folder).rglob("*") if p.is_file() and not p.name.startswith(".") and not p.name.endswith(".part")]
+    paths = log_files(folder)
     found: dict[str, list[str]] = {}
     with ThreadPoolExecutor(16) as pool:
         for path, name in zip(paths, pool.map(kind, paths)):
@@ -83,6 +88,25 @@ def damaged(path):
         return True
 
 
+# Records joined on one line can't be skipped one by one, so such a file is read whole or not at all.
+def broken(con, found):
+    bad = [p for files in found.values() for p in files if damaged(p)]
+    for path in found.get("waf_joined", []):
+        try:
+            if path not in bad:
+                read_waf(con, [], [path], "alone", "TEMP TABLE")
+        except duckdb.InvalidInputException:
+            bad.append(path)
+    con.execute("DROP TABLE IF EXISTS alone")
+    return bad
+
+
+# One line with a wrong clock would otherwise move the newest request, and with it every later check.
+def drop_unread(con, table):
+    latest = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=2)
+    return con.execute(f"DELETE FROM {table} WHERE ts IS NULL OR ip IS NULL OR ts NOT BETWEEN TIMESTAMP '2006-01-01' AND ?", [latest]).fetchone()[0]
+
+
 # A load balancer writes its trace id with more around it than the firewall does.
 def key(field):
     return f"coalesce(nullif(regexp_extract({field}, 'Root=([^;]+)', 1), ''), {field})"
@@ -96,20 +120,26 @@ def read_waf(con, files, joined=(), table="waf", kind="TABLE"):
     con.execute(f"CREATE OR REPLACE {kind} {table} (ts TIMESTAMP, action VARCHAR, source VARCHAR, site VARCHAR, ip VARCHAR, id VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, ja4 VARCHAR, forwarded VARCHAR, behind BOOLEAN, verified BOOLEAN, asn BIGINT)")
     for paths, shape in ((files, "newline_delimited"), (joined, "unstructured")):
         if paths:
-            con.execute(f"""INSERT INTO {table} SELECT epoch_ms("timestamp"), action, httpSourceName, coalesce(httpSourceId, '-'), httpRequest.clientIp, httpRequest.requestId, {header('user-agent')},
+            con.execute(f"""INSERT INTO {table} SELECT try(epoch_ms("timestamp")), action, httpSourceName, coalesce(httpSourceId, '-'), httpRequest.clientIp, httpRequest.requestId, {header('user-agent')},
                 httpRequest.httpMethod, split_part(httpRequest.uri, '?', 1), nullif(nullif(ja4Fingerprint, ''), '-'),
                 coalesce({header('cf-connecting-ip')}, trim(string_split({header('x-forwarded-for')}, ',')[-1])),
                 {header('x-amz-cf-id')} IS NOT NULL OR {header('cf-connecting-ip')} IS NOT NULL,
                 coalesce(list_has_any(list_transform(labels, lambda l: l.name), ['awswaf:managed:aws:bot-control:bot:verified', 'awswaf:managed:aws:bot-control:bot:web_bot_auth:verified']), FALSE),
                 nullif(try_cast(coalesce(clientAsn, httpRequest.clientAsn) AS BIGINT), 0)
-                FROM read_json(?, format='{shape}', columns={WAF_COLUMNS}, ignore_errors={'true' if shape == 'newline_delimited' else 'false'}) WHERE "timestamp" IS NOT NULL""", [list(paths)])
+                FROM read_json(?, format='{shape}', columns={WAF_COLUMNS}, ignore_errors={'true' if shape == 'newline_delimited' else 'false'})""", [list(paths)])
+    return drop_unread(con, table)
+
+
+# A visitor can send bytes that are not valid text. They stay as they are in the log.
+def decoded(field):
+    return f"coalesce(try(url_decode({field})), {field})"
 
 
 # CloudFront writes a space in a browser name as %20, and some older files do it twice.
 def cloudfront_select(source):
-    ua = "url_decode(\"cs(User-Agent)\")"
+    ua = decoded('"cs(User-Agent)"')
     return f"""SELECT try_cast("date" || ' ' || "time" AS TIMESTAMP), coalesce(nullif(regexp_extract(filename, '([A-Z0-9]{{8,}})[./]\\d{{4}}[-/]\\d\\d[-/]\\d\\d', 1), ''), '-'), "c-ip", "x-edge-request-id", coalesce(try_cast("sc-status" AS INTEGER), 0),
-        nullif(CASE WHEN contains({ua}, '%20') THEN url_decode({ua}) ELSE {ua} END, '-'), "cs-method", split_part("cs-uri-stem", '?', 1) FROM {source}"""
+        nullif(CASE WHEN contains({ua}, '%20') THEN {decoded(ua)} ELSE {ua} END, '-'), "cs-method", split_part("cs-uri-stem", '?', 1) FROM {source} WHERE coalesce("date", '') NOT LIKE '#%'"""
 
 
 # Load balancers write a quote mark as \x22 and a backslash as \x5C.
@@ -117,7 +147,14 @@ def plain(field):
     return f"""replace(replace({field}, '\\x22', '"'), '\\x5C', '\\')"""
 
 
+def rejected(con):
+    lines = con.execute("SELECT count(DISTINCT (scan_id, file_id, line)) FROM reject_errors").fetchone()[0]
+    con.execute("DROP TABLE reject_errors; DROP TABLE reject_scans")
+    return lines
+
+
 def read_access(con, found, table="access", kind="TABLE"):
+    lost = 0
     con.execute(f"CREATE OR REPLACE {kind} {table} ({ACCESS})")
     if files := found.get("cloudfront_json"):
         cols = dict.fromkeys(CLOUDFRONT, "VARCHAR")
@@ -130,13 +167,15 @@ def read_access(con, found, table="access", kind="TABLE"):
             missing = [c for c in CLOUDFRONT if c not in names]
             absent = "".join(f", NULL::VARCHAR AS \"{c}\"" for c in missing)
             types = dict.fromkeys(names, "VARCHAR")
-            source = f"read_csv(?, delim='\t', header=false, skip=2, quote='', escape='', auto_detect=false, columns={types}, null_padding=true, ignore_errors=true, filename=true)"
+            source = f"read_csv(?, delim='\t', header=false, skip=2, quote='', escape='', auto_detect=false, columns={types}, null_padding=true, store_rejects=true, filename=true)"
             con.execute(f"INSERT INTO {table} {cloudfront_select(f'(SELECT *{absent} FROM {source})')}", [files])
+            lost += rejected(con)
     if files := found.get("alb"):
         con.execute(f"""INSERT INTO {table} SELECT try_cast(replace(f."time", 'Z', '') AS TIMESTAMP), f.elb, regexp_extract(f.client, '^\\[?(.*?)\\]?:\\d+$', 1), {key('f.trace')}, coalesce(try_cast(f.status AS INTEGER), 0),
             nullif({plain('f.ua')}, '-'), split_part(f.request, ' ', 1), regexp_extract({plain('f.request')}, '^\\S+ [a-zA-Z]+://[^/]*(/[^?]*?)(?:\\?.*)?(?: HTTP/[0-9.]+)?$', 1)
-            FROM (SELECT regexp_extract(line, ?, {ALB_FIELDS}) AS f FROM read_csv(?, delim='\x01', header=false, quote='', escape='', auto_detect=false, columns={{'line': 'VARCHAR'}}, ignore_errors=true)) WHERE f."time" <> ''""", [ALB, files])
-    con.execute(f"DELETE FROM {table} WHERE ts IS NULL OR ip IS NULL")
+            FROM (SELECT regexp_extract(line, ?, {ALB_FIELDS}) AS f FROM read_csv(?, delim='\x01', header=false, quote='', escape='', auto_detect=false, columns={{'line': 'VARCHAR'}}, store_rejects=true) WHERE line <> '')""", [ALB, files])
+        lost += rejected(con)
+    return lost + drop_unread(con, table)
 
 
 def pick_site(con, table, wanted):
@@ -166,14 +205,20 @@ def add_status(con, visits="visits", access="access", by_id=None):
 
 
 def full_days(con, table):
-    first, last = con.execute(f"SELECT min(ts), max(ts) FROM {table}").fetchone()
+    days = con.execute(f"SELECT min(ts), max(ts), count(*) FROM {table} GROUP BY ts::DATE ORDER BY 1").fetchall()
+    low = high = max(range(len(days)), key=lambda i: days[i][2])
+    while low and days[low][0] - days[low - 1][1] <= APART:
+        low -= 1
+    while high + 1 < len(days) and days[high + 1][0] - days[high][1] <= APART:
+        high += 1
+    first, last, far = days[low][0], days[high][1], sum(n for _, _, n in days[:low] + days[high + 1:])
 
     def midnight(t):
         return t.replace(hour=0, minute=0, second=0, microsecond=0)
 
     start = midnight(first) if first - midnight(first) < timedelta(hours=1) else midnight(first) + timedelta(days=1)
     end = midnight(last) + timedelta(days=1) if midnight(last) + timedelta(days=1) - last < timedelta(hours=1) else midnight(last)
-    return start, end
+    return start, end, far
 
 
 def visits_sql(table, proxy):
@@ -192,6 +237,14 @@ def short_site(site):
     return re.sub(r"^\d{12}[:-]", "", site)
 
 
+def amount(n, thing):
+    return f"{n:,} {thing}{'s' if n != 1 else ''}"
+
+
+def some(names):
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
+
 # With `until`, the requests of the last two days stay in the database, so that logs that arrive later can still be joined to them.
 def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=(), until=None):
     folder = pathlib.Path(folder)
@@ -208,21 +261,25 @@ def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=(), un
     try:
         return prepare(con, folder, found, site, list(notes), until)
     except BaseException as error:
+        bad = broken(con, found) if isinstance(error, (duckdb.IOException, duckdb.InvalidInputException)) else []
         con.close()
-        if isinstance(error, duckdb.IOException):
-            bad = [p for files in found.values() for p in files if damaged(p)]
-            if bad:
-                raise Stop("damaged_files", files=", ".join(bad[:5]) + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")) from None
+        if bad:
+            raise Stop("damaged_files", files=some(bad)) from None
         raise
 
 
 def prepare(con, folder, found, site, notes, until=None):
+    known = {p for files in found.values() for p in files}
+    if others := [p.name for p in log_files(folder) if str(p) not in known]:
+        notes.append(note("unread_files", n=amount(len(others), "file"), names=some(others)))
     firewall = "waf" in found or "waf_joined" in found
-    read_access(con, found)
+    lost = read_access(con, found)
     by_site = False
     has_access = con.execute("SELECT count(*) > 0 FROM access").fetchone()[0]
     if firewall:
-        read_waf(con, found.get("waf", []), found.get("waf_joined", []))
+        lost += read_waf(con, found.get("waf", []), found.get("waf_joined", []))
+        if not con.execute("SELECT count(*) FROM waf").fetchone()[0]:
+            raise Stop("wrong_shape", place=folder)
         chosen, names = pick_site(con, "waf", site)
         stopped = con.execute("SELECT count(*) FROM waf WHERE site = ? AND action <> 'ALLOW'", [chosen]).fetchone()[0]
         source, behind = con.execute("SELECT mode(source), avg(behind::INT) > 0.5 FROM waf WHERE site = ?", [chosen]).fetchone()
@@ -261,7 +318,11 @@ def prepare(con, folder, found, site, notes, until=None):
             notes.append(note("alb_only"))
     if len(names) > 1:
         notes.append(note("other_sites", n=len(names), site=chosen, names=", ".join(n for n in names if n != chosen)[:300]))
-    start, end = full_days(con, "joined")
+    if lost:
+        notes.append(note("unread_lines", n=amount(lost, "line")))
+    start, end, far = full_days(con, "joined")
+    if far:
+        notes.append(note("far_away", n=amount(far, "request"), days=APART.days))
     end = until or end
     have = max((end - start).days, 0)
     if have < MIN_HISTORY + 1:

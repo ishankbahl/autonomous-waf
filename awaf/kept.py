@@ -69,7 +69,7 @@ class Kept:
         try:
             self.read(found)
         except duckdb.Error:
-            bad = [p for p in sum(found.values(), []) if aws_logs.damaged(p)]
+            bad = aws_logs.broken(self.con, found)
             if not bad:
                 raise
             self.read({k: good for k, paths in found.items() if (good := [p for p in paths if p not in bad])})

@@ -84,5 +84,8 @@ NOTES = {
     "other_sites": ("The logs cover {n} sites. This report is about {site}, the busiest.", "For another one, run it again with `--site NAME`: {names}."),
     "no_wholly_new": ("Nothing unusual was found.", "That is a normal result for a quiet week. Your scores are still useful."),
     "blocked_already": ("Your firewall already stopped {n} requests. They are left out, because they are already dealt with.", "Nothing to do."),
+    "unread_files": ("{n} in the log folder could not be read as AWS logs and were left out: {names}.", "If one of them should be a log, copy it again and run this again."),
+    "unread_lines": ("{n} in the log files could not be read and were left out of the count.", "A few are harmless. If there are many, copy the log files again."),
+    "far_away": ("{n} came more than {days} days before or after the rest and were left out.", "To check those days, put their log files in a folder of their own."),
     "partial_days": ("Days that were not complete were left out.", "Nothing to do."),
 }
