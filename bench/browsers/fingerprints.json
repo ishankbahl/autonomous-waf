@@ -1,0 +1,149 @@
+[
+ {
+  "system": "Ubuntu 24.04",
+  "ua": "",
+  "ja4": "t13d311100_e8f1e7e78f70_d41ae481755e",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Ubuntu 24.04",
+  "ua": "Python-urllib/3.12",
+  "ja4": "t13d311100_e8f1e7e78f70_d41ae481755e",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Ubuntu 24.04",
+  "ua": "Wget/1.21.4",
+  "ja4": "t13d751100_479067518aa3_fb8d5ffd48c1",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Ubuntu 24.04",
+  "ua": "curl/8.5.0",
+  "ja4": "t13d3112h2_e8f1e7e78f70_b26ce05bbdd6",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Ubuntu 24.04",
+  "ua": "python-requests/2.31.0",
+  "ja4": "t13d3112h1_e8f1e7e78f70_b26ce05bbdd6",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "",
+  "ja4": "t13d181100_85036bcba153_d41ae481755e",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "",
+  "ja4": "t13d521100_b262b3658495_8e6e362c5eac",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Go-http-client/1.1",
+  "ja4": "t13d1312h2_f57a46bbacb6_f50d94e863eb",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+  "ja4": "t13d1807h2_796efca44d18_2279857f26d6",
+  "requests": 6,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "ja4": "t13d1517h2_8daaf6152771_cb7bf5808d99",
+  "requests": 9,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
+  "ja4": "t13d1516h2_8daaf6152771_806a8c22fdea",
+  "requests": 9,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
+  "ja4": "t13d1516h2_8daaf6152771_806a8c22fdea",
+  "requests": 6,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0",
+  "ja4": "t13d1517h2_8daaf6152771_3cbfd9057e0d",
+  "requests": 9,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-IN) WindowsPowerShell/5.1.26100.10248",
+  "ja4": "t12d180700_4b22cbed5bed_2dae41c691ec",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Python-urllib/3.12",
+  "ja4": "t13d181100_85036bcba153_d41ae481755e",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "Python/3.12 aiohttp/3.14.5",
+  "ja4": "t13d1812h1_85036bcba153_d41ae481755e",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "curl/8.22.0",
+  "ja4": "t13d2012h1_2b729b4bf6f3_36bf25f296df",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "curl/8.23.0",
+  "ja4": "t13d2012h1_2b729b4bf6f3_36bf25f296df",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "node",
+  "ja4": "t13d5212h1_b262b3658495_8e6e362c5eac",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "python-httpx/0.29.0",
+  "ja4": "t13d1812h1_85036bcba153_d41ae481755e",
+  "requests": 6,
+  "recorded": "2026-12-26"
+ },
+ {
+  "system": "Windows 11",
+  "ua": "python-requests/2.34.2",
+  "ja4": "t13d1812h1_85036bcba153_b26ce05bbdd6",
+  "requests": 3,
+  "recorded": "2026-12-26"
+ }
+]
