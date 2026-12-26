@@ -1,15 +1,36 @@
 # Shared made-up site for the tests (2026-12-25)
 import pathlib
+import pickle
 import sys
+import time
 from datetime import datetime, timedelta
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
+import pytest
+
 from awaf import store
 
 DAY = datetime(2026, 1, 8)
 CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36"
 BROWSER_TLS = "t13d1516h2_8daaf6152771_02713d6af862"
 TOOL_TLS = "t13d190900_9dc949149365_97f8aa674fc9"
+
+
+def once_for_all_workers(base, name, make):
+    """The first test process makes it. The others wait and read what it made."""
+    folder, answer = base / name, base / f"{name}.pickle"
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        end = time.monotonic() + 300
+        while not answer.exists():
+            assert time.monotonic() < end, f"{name} was never finished by the other test process"
+            time.sleep(0.1)
+        return pickle.loads(answer.read_bytes())
+    half = answer.with_suffix(".half")
+    half.write_bytes(pickle.dumps(make(folder)))
+    half.replace(answer)
+    return pickle.loads(answer.read_bytes())
 
 
 def tls_site(extra, history_days=7, tls=f"'{BROWSER_TLS}'"):
@@ -25,3 +46,17 @@ def tls_site(extra, history_days=7, tls=f"'{BROWSER_TLS}'"):
 
 def tls_scan(ua, tls, n=120, clients=60, path=lambda i: f"/old{chr(97 + i % 26)}{chr(97 + i // 26)}.php", at=DAY + timedelta(hours=5), status=404):
     return [(at + timedelta(seconds=i), f"99.9.0.{i % clients}", ua, "GET", path(i), status, tls) for i in range(n)]
+
+
+# Many tests run at once, and a database that takes 4 cores for each of them makes all of them slow.
+@pytest.fixture(scope="session", autouse=True)
+def one_core_each():
+    real = store.connect
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "connect", lambda memory="1GB", threads=1, path=":memory:", only=None: real(memory, 1, path, only))
+        yield real
+
+
+@pytest.fixture
+def cores_as_shipped(one_core_each, monkeypatch):
+    monkeypatch.setattr(store, "connect", one_core_each)

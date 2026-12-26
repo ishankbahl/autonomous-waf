@@ -18,6 +18,11 @@ awaf = "awaf.cli:main"
 [dependency-groups]
 dev = ["pytest", "pytest-xdist"]
 
+[tool.pytest.ini_options]
+testpaths = ["specs"]
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"
+
 [tool.hatch.version]
 path = "awaf/__init__.py"
 

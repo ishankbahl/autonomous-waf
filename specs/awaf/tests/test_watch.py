@@ -1,10 +1,13 @@
 """The live watcher, run against a made-up AWS account and a made-up clock (2026-12-26)."""
+import os
 import re
 import shutil
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import once_for_all_workers
 from fake_aws import ACCESS_BUCKET, FIREWALL_BUCKET, FakeAws
 from conftest import BROWSER_TLS, CHROME, TOOL_TLS
 
@@ -77,9 +80,13 @@ class Cloud:
 
 
 @pytest.fixture(scope="session")
-def made(tmp_path_factory):
+def made(tmp_path_factory, worker_id):
     """A week of logs, two bursts today, and a watcher that was set up at 03:02."""
-    folder = tmp_path_factory.mktemp("made")
+    base = tmp_path_factory.getbasetemp()
+    return once_for_all_workers(base if worker_id == "master" else base.parent, "made-site", make_site)
+
+
+def make_site(folder):
     rows = browsers(TODAY - timedelta(days=8), TODAY + timedelta(hours=9)) + tool(FIRST)
     rows += tool(SECOND + timedelta(minutes=2), "probe/2.0", OTHER_TLS, "try")
     stored = files(folder / "logs", sorted(rows, key=lambda r: r["ts"]))
@@ -156,7 +163,7 @@ def found(items):
 
 
 # Traces: AWAF-WATCH
-def test_logs_that_arrive_over_time_give_the_same_bursts_and_rules_as_one_run(live, made, tmp_path):
+def test_logs_that_arrive_over_time_give_the_same_bursts_and_rules_as_one_run(cores_as_shipped, live, made, tmp_path):
     live.to(TODAY + timedelta(hours=8))
     logs = aws_logs.load(made.folder / "logs", str(tmp_path / "all.duckdb"), None, until=TODAY + timedelta(days=1))
     once = [a for a in run.run(logs.con, TODAY, 1) if a.at < TODAY + timedelta(hours=8)]
@@ -349,11 +356,13 @@ def test_no_more_than_six_burst_messages_an_hour(live, tmp_path):
 # Traces: AWAF-CONFIRM
 def test_with_the_ai_on_only_a_confirmed_attack_is_sent(live):
     live.close()
-    live.open(lambda con, alert: SURE if "probe" in str(alert.flag.keys) else NOT_SURE)
+    window = []
+    live.open(lambda con, alert: SURE if "probe" in str(alert.flag.keys) else NOT_SURE, say=window.append)
     live.w.kept.set(next_daily=(TODAY + timedelta(hours=7)).isoformat())
     live.to(TODAY + timedelta(hours=8))
     [burst] = live.told("burst")
     assert burst["title"].startswith("Attack confirmed") and "probe/2.0" in str(burst)
+    assert all(m["title"] in "\n".join(window) for _, _, m in live.sent)
     assert "A scanner tried 300 old addresses." in str(burst)
     [daily] = live.told("daily")
     assert "1 unusual burst not confirmed by the AI" in str(daily)
@@ -445,7 +454,8 @@ def test_a_second_watcher_on_the_same_data_stops_with_a_clear_text(live):
     import sys
     code = ("import sys; from pathlib import Path; from awaf import cli; from awaf.messages import Stop\n"
             "try:\n    cli.open_watched(Path(sys.argv[1]))\nexcept Stop as s:\n    print(s.name)")
-    done = subprocess.run([sys.executable, "-c", code, str(live.folder / "watch.duckdb")], capture_output=True, text=True, timeout=60)
+    env = os.environ | {"PYTHONPATH": str(Path(cli.__file__).parents[1])}
+    done = subprocess.run([sys.executable, "-c", code, str(live.folder / "watch.duckdb")], capture_output=True, text=True, timeout=60, env=env)
     assert done.stdout.strip() == "watch_running", done.stderr[-500:]
 
 
