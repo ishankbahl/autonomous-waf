@@ -362,13 +362,35 @@ def replay(con, rules, days, handled=()):
     return [Replay(days, int(row[0]), int(row[1 + 2 * i]), int(row[2 + 2 * i]), cov[i]) for i in range(len(rules))]
 
 
-def page_harm(con, rule):
-    """The largest part of the good answers on any one page that this rule would have hit in the past week."""
+def page_table(con, base):
+    """The good answers of the past week for each page as written, with the page and the folder most sites would see in it."""
+    if "pages" not in base:
+        page = f"rtrim(regexp_replace({LOWER.format("split_part(tmpl, '?', 1)")}, '/+', '/', 'g'), '/')"
+        con.execute(f"""CREATE OR REPLACE TEMP TABLE page_good AS SELECT *, regexp_replace(page, '[^/]*$', '') AS folder FROM (
+            SELECT tmpl, method, {page} AS page, sum(n - bad) AS good FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING sum(n - bad) > 0)""")
+        base["pages"] = True
+
+
+def worst_page(con, base, hits, vals, closes=True):
+    """The largest part of the good answers on any page people use that `hits` (tmpl, method, good) would have taken away.
+    A limit holds one visitor for minutes and doesn't close a page, so only a rule has to spare small pages everywhere."""
+    con.execute(f"CREATE OR REPLACE TEMP TABLE page_hit AS SELECT tmpl, method, sum(good) AS hit FROM ({hits}) GROUP BY ALL HAVING sum(good) > 0", vals)
+    if not con.execute("SELECT count(*) FROM page_hit").fetchone()[0]:
+        return 0.0
+    page_table(con, base)
+    groups = ["FROM g GROUP BY tmpl, method", "FROM g GROUP BY page, method", "FROM g WHERE small GROUP BY folder", *[f"FROM g WHERE small AND hit > 0 HAVING sum(hit) >= {PAGE_USED}"] * closes]
+    return float(con.execute(f"""WITH g AS (SELECT p.*, coalesce(h.hit, 0) AS hit, sum(p.good) OVER (PARTITION BY page, method) < {PAGE_USED} AS small
+        FROM page_good p LEFT JOIN page_hit h USING (tmpl, method) WHERE folder IN (SELECT folder FROM page_good JOIN page_hit USING (tmpl, method)))
+        SELECT coalesce(max(hit / good), 0) FROM ({" UNION ALL ".join(f"SELECT sum(hit) AS hit, sum(good) AS good {x}" for x in groups)}) WHERE good >= {PAGE_USED}""").fetchone()[0])
+
+
+def page_harm(con, rule, base=None):
+    """The largest part of the good answers on any page people use that this rule would have hit in the past week."""
     s, v = rule.sql(family=True)
-    return float(con.execute(f"SELECT coalesce(max(share), 0) FROM (SELECT coalesce(sum(n - bad) FILTER ({s}), 0) / sum(n - bad) AS share FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING sum(n - bad) >= {PAGE_USED})", v).fetchone()[0])
+    return worst_page(con, {} if base is None else base, f"SELECT tmpl, method, n - bad AS good FROM hist WHERE NOT good_bot AND {s}", v)
 
 
-def draft(con, flag, days, handled=(), fits=None, events="events", p=DEFAULTS):
+def draft(con, flag, base, handled=(), fits=None, events="events", p=DEFAULTS):
     total = suspects(con, flag, events)
     rules = [r for r in candidates(con, total, p) if fits is None or fits(r)]
     if weekly(con) < QUIET:
@@ -376,10 +398,12 @@ def draft(con, flag, days, handled=(), fits=None, events="events", p=DEFAULTS):
         rules = [r for r in rules if r.ja4 is not None or r.asn is not None or (r.ua is not None and not shared_name(con, r.ua))]
     if not rules:
         return None, None
-    tests = [t for t in zip(rules, replay(con, rules, days, handled), strict=True) if t[1].covers >= MIN_COVER]
+    tests = [t for t in zip(rules, replay(con, rules, base["days"], handled), strict=True) if t[1].covers >= MIN_COVER]
     good = sorted((t for t in tests if t[1].passed), key=lambda t: (t[1].normal_hits > 0, t[0].size(), t[1].normal_hits, -t[1].covers))
     for rule, rep in good:
-        rep.worst_page_share = page_harm(con, rule)
+        # The hits of a rule that is already in are not counted above, but its pages still count.
+        if rep.normal_hits or handled:
+            rep.worst_page_share = page_harm(con, rule, base)
         if rep.passed:
             return rule, rep
     return None, min((t[1] for t in tests), key=lambda r: r.normal_hits, default=None)
@@ -479,7 +503,7 @@ def like_readers(con, p):
 def suggest(con, flag, base, handled=(), fits=None, events="events"):
     """The smallest safe rule, or a limit per visitor when that is safer or the only safe step."""
     p = base.get("params", DEFAULTS)
-    rule, rep = draft(con, flag, base["days"], handled, fits, events, p)
+    rule, rep = draft(con, flag, base, handled, fits, events, p)
     names, known = names_rule(con, base, events, fits)
     if names and known.covers >= MIN_COVER:
         return names, known

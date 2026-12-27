@@ -418,3 +418,42 @@ def test_a_rule_may_hit_one_in_ten_of_a_page_at_most(sent, others, harm, passed)
     con.executemany("INSERT INTO hist VALUES (?, ?, 'POST', '/signin', ?, ?, FALSE)", [("sync/#", "sync/1", sent + 40, 40), ("x", "x", others, 0)])
     rep = rules.Replay(7, 1_000_000, sent, 0, 1.0, worst_page_share=rules.page_harm(con, rules.Rule(ua="sync/1", method="POST", paths=("/signin",))))
     assert rep.worst_page_share == pytest.approx(harm) and rep.passed == passed
+
+
+FORMS = tuple(f"/forms/{x}" for x in "signin signup reset contact quote refund claim invite verify leave report".split())
+
+
+def busy(con, times=99):
+    """On a busy site a hundred good answers a week are less than 0.01% of everything."""
+    con.execute("INSERT INTO events SELECT e.* FROM events e, range(?) WHERE path = '/' AND ts < ?", [times, DAY])
+    return con
+
+
+def answered(pages, each, ua=USUAL, tls=None, status=200, method="GET"):
+    """So many good answers in the past week on each of these pages, each for another visitor."""
+    return [(DAY - timedelta(days=1 + i % 6, minutes=11 * i + j), f"10.7.{j}.{i}", ua, method, page, status, tls) for j, page in enumerate(pages) for i in range(each)]
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("pages, each", [(FORMS, 9), (("/account/signin", "/account/signin/", "/account/Signin"), 9), (tuple(f"/account/signin?step={x}" for x in "abc"), 5)], ids=["eleven small pages", "one page with three spellings", "one page with three questions"])
+def test_a_rule_never_closes_small_pages_together(pages, each):
+    folder = pages[0].rpartition("/")[0]
+    con = busy(tls_site([*answered(pages, each), *tls_scan(USUAL, None, n=600, clients=20, path=lambda i: f"{folder}/{chr(97 + i % 26)}{chr(97 + i // 26)}")], tls="NULL"))
+    found = run.run(con, DAY, 1)
+    assert found and found[0].replay.normal_requests > 1_000_000
+    for a in found:
+        cond, vals = a.rule.sql() if a.rule else ("FALSE", [])
+        assert con.execute(f"SELECT count(*) FROM events WHERE client LIKE '10.7.%' AND {cond}", vals).fetchone()[0] < 10
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("pages, harm", [
+    ({"/a": (9, 9)}, 0), ({"/a": (5, 5), "/a/": (5, 5)}, 1), ({"/a": (5, 5), "/A?b=c": (5, 5)}, 1), ({"/a//b": (5, 5), "/a/b": (5, 5)}, 1),
+    ({"/a/b": (5, 5), "/a/c": (0, 95)}, 0), ({"/a/b": (3, 6), "/a/c": (0, 6)}, 0.25),
+    ({"/a/b": (5, 5), "/c/d": (4, 4)}, 0), ({"/a/b": (5, 5), "/c/d": (5, 5)}, 1), ({f"/{x}/y": (1, 9) for x in "abcdefghijkl"}, 1 / 9), ({"/a/b": (1, 11), "/a/c": (0, 9)}, 1 / 11),
+], ids=["one small page", "slash", "question mark and capitals", "two slashes", "next to a busy page", "half a folder of small pages", "nine on two folders", "ten on two folders", "a bit of many pages", "one page of ten"])
+def test_small_pages_count_together(pages, harm):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
+    con.executemany("INSERT INTO hist VALUES (?, ?, 'GET', ?, ?, 0, FALSE)", [row for page, (hit, every) in pages.items() for row in (("sync/#", "sync/1", page, hit), ("x", "x", page, every - hit))])
+    assert rules.page_harm(con, rules.Rule(ua="sync/1")) == pytest.approx(harm)
