@@ -390,6 +390,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - A scan over many new pages is one alert, not one for each page.
 - A scan next to a bigger burst is one alert too.
+- A scan over a few pages, by many addresses, is one alert when one rule covers it.
 - Joining alerts never replaces a rule or a limit with nothing.
 - A burst under 50 requests that comes back within a week is the same alert. It never hides a far bigger one.
 - In live watching, an attack that goes on over many checks, or over a restart, is still one alert.

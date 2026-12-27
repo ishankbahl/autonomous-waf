@@ -26,6 +26,13 @@ def test_a_scan_next_to_a_bigger_burst_is_not_one_alert_for_each_page():
     assert len(found) == 2 and all(a.rule for a in found)
 
 
+# Traces: AWAF-ONE-ALERT
+def test_a_scan_over_a_few_pages_is_one_alert_when_one_rule_covers_it():
+    for visitors in (40, 120):
+        found = alerts(tls_scan(USUAL, None, n=590, clients=visitors, path=lambda i: f"/old{chr(97 + i % 12)}.php"))
+        assert len(found) == 1 and found[0].replay.covers >= rules.MIN_COVER
+
+
 # Traces: AWAF-FLAG
 def test_a_big_download_in_pieces_is_not_an_attack():
     assert alerts(tls_scan(USUAL, None, n=590, clients=1, path=lambda i: "/search", status=206)) == []

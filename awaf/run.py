@@ -58,7 +58,8 @@ def run(con, first_day, days, params=None, events="events", on_alert=None, fits=
 
 # The new alerts of one ten-minute block, the most suspicious first, so the AI looks at those first.
 def judge_all(con, flags, alerts, base, fits=None, bigger=None, events="events"):
-    new = [a for f in flags if (a := judge(con, f, alerts, base, fits, bigger, events))]
+    # The widest burst goes first, so the smaller ones inside it can join its alert.
+    new = [a for f in sorted(flags, key=lambda f: -f.n) if (a := judge(con, f, alerts, base, fits, bigger, events))]
     return sorted(new, key=lambda a: -model.first(a.flag))
 
 
