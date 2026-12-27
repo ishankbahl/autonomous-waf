@@ -3,6 +3,7 @@ import re
 import shutil
 from datetime import datetime, timedelta
 
+import duckdb
 import pytest
 from test_watch import BEGAN, FIRST, SECOND, Cloud, made  # noqa: F401 - made is a fixture
 
@@ -423,3 +424,30 @@ def test_the_first_round_text_is_said_once(office, capsys):
     office.ready()
     office.go(BEGAN + timedelta(minutes=20))
     assert capsys.readouterr().out.count("It checks every 5 minutes") == 1
+
+
+# Traces: AWAF-SEVERAL
+def test_a_saved_state_that_cannot_even_be_closed_does_not_stop_the_others(office):
+    office.ready()
+    real = kept.reopen
+
+    class Stuck:
+        def __init__(self, con):
+            self.con = con
+
+        def __getattr__(self, name):
+            return getattr(self.con, name)
+
+        def close(self):
+            self.con.close()
+            if BEGAN + timedelta(minutes=8) < office.now < BEGAN + timedelta(minutes=25):
+                raise duckdb.IOException("could not write to the file")
+
+    def reopen(path, *args):
+        k = real(path, *args)
+        if path.parent.name == "shop":
+            k.con = Stuck(k.con)
+        return k
+    office.patch.setattr(kept, "reopen", reopen)
+    assert office.go(FIRST + timedelta(minutes=30)) == 0
+    assert office.told("burst", "blog") and office.told("burst", "shop")

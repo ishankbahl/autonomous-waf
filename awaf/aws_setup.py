@@ -68,8 +68,10 @@ def only_reads(model, **_):
 
 def explain(error, action, bucket=""):
     if isinstance(error, problems.ClientError):
-        code = error.response["Error"].get("Code", "")
-        if code.startswith("KMS.") or code in DENIED and "kms:" in error.response["Error"].get("Message", "").lower():
+        # A proxy on the way can answer in a form that has no Error part.
+        said = error.response.get("Error") or error.response
+        code = said.get("Code") or ""
+        if code.startswith("KMS.") or code in DENIED and "kms:" in (said.get("Message") or "").lower():
             return Stop("no_key", place=f"s3://{bucket}" if bucket else action)
         if code in ("NoSuchKey", "NoSuchBucket"):
             return Stop("gone", place=f"s3://{bucket}")

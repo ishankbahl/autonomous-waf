@@ -273,7 +273,9 @@ class Keeper:
 
     def close(self):
         if self.watcher and self.open_now:
-            self.watcher.kept.con.close()
+            # What could not be written is seen at the next opening.
+            with contextlib.suppress(duckdb.Error, RuntimeError):
+                self.watcher.kept.con.close()
         self.open_now = False
 
     def end(self):
