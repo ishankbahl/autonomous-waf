@@ -7,10 +7,11 @@ import json
 import os
 import pathlib
 import re
+from dataclasses import replace
 from datetime import timedelta
 from importlib import resources
 
-from . import __version__, aws_logs, aws_rules, compare, detect, model, review, rules, run, terraform
+from . import __version__, aws_logs, aws_rules, compare, detect, model, proxies, review, rules, run, terraform
 
 KINDS = {
     "client": "one visitor", "ua": "one browser name", "tmpl": "one kind of page", "ua_tmpl": "one browser name on one kind of page",
@@ -150,7 +151,7 @@ def starred(rule):
 
 
 def most(limit):
-    return f"more than {limit.most:,} requests in {count(limit.minutes, 'minute')} from one address"
+    return f"more than {limit.most:,} requests in {count(limit.minutes, 'minute')} from one address{f' in the {limit.header} header' if limit.header else ''}"
 
 
 def outside(limit, show):
@@ -223,7 +224,7 @@ class Report:
     def add(self, con, alert, n=None):
         f, n = alert.flag, n or len(self.items) + 1
         name = f"awaf-{f.window:%Y%m%d}-{n}"
-        item = {"n": n, "name": name, "alert": alert, "summary": review.summary(con, alert), "stopped": None, "aws": None, "tls_seen": None, "review": None, "older": None}
+        item = {"n": n, "name": name, "alert": alert, "summary": review.summary(con, alert), "stopped": None, "aws": None, "tls_seen": None, "review": None, "older": None, "no_limit": proxies.no_limit(self.logs.facts)}
         self.simple_limit(con, item)
         self.put_rule(con, item)
         if alert.older:
@@ -250,6 +251,8 @@ class Report:
         alert, name = item["alert"], item["name"]
         if not alert.advice:
             return
+        if alert.limit and proxies.key(self.logs.facts) == proxies.HEADER:
+            alert.limit = replace(alert.limit, header=proxies.HEADER)
         item["aws"] = json.dumps(aws_rules.as_aws(alert.advice, name, item["n"]), indent=2)
         self.save_rule(name, item["aws"])
         if alert.rule and alert.rule.ja4:
@@ -497,8 +500,8 @@ class Report:
             return f"<p><b>No new {word} needed.</b> The {word} from {link} counts this too.{why}</p>"
         if not i["aws"]:
             one = a.flag.facts["clients"] == 1
-            then = f"If this was an attack, you can block that one address in AWS WAF with an IP set. The address is in <code>requests/{i['name']}.csv</code>." if one else f"If this was an attack, we know of no step that would leave your normal visitors alone. The requests are in <code>requests/{i['name']}.csv</code>."
-            return f"<p><b>No safe rule or limit.</b> {no_advice(a)} {then}</p>"
+            then = f"If this was an attack, you can block that one address in AWS WAF with an IP set. The address is in <code>requests/{i['name']}.csv</code>.{proxies.IP_SET.get(self.logs.facts.get('proxy'), '')}" if one else f"If this was an attack, we know of no step that would leave your normal visitors alone. The requests are in <code>requests/{i['name']}.csv</code>."
+            return f"<p><b>No safe rule or limit.</b> {' '.join(filter(None, [no_advice(a), i['no_limit'], then]))}</p>"
 
         def show(text):
             return f"<code>{escape(text)}</code>"
@@ -515,6 +518,8 @@ class Report:
         else:
             where = f"<p>It looks only at requests where:</p><ul>{parts}</ul>{star}" if parts else ""
             warn += '<p class="note">People who share one address, such as an office or a school, are counted together. Watch the count for a few days before you do more with it.</p>'
+            if a.limit.header:
+                warn += f'<p class="note">Cloudflare puts the visitor\'s address in the {a.limit.header} header. Keep your site closed to everybody else, with Cloudflare Tunnel or with Authenticated Origin Pulls and your own certificate. Somebody who reaches it another way can make up that address.</p>'
             head = f"<h3>A limit that counts this traffic</h3><p>It counts requests over the limit: <b>{most(a.limit)}</b>.</p>{where}<p>{outside(a.limit, show)}</p>"
         word = "Rule" if a.rule else "Limit"
         return f"""{head}

@@ -126,7 +126,7 @@ def finish(logs, args, demo=False, ai=None):
     from awaf import aws_rules, report, run
     page = report.Report(logs, args.out, demo=demo, ai=ai)
     say(f"The logs have {logs.facts['requests']:,} requests. Checking {'the last day' if logs.days == 1 else f'the last {logs.days} days'} of them..." + (" This can take several minutes." if logs.facts["requests"] > 2_000_000 else ""))
-    run.run(logs.con, logs.first_day, logs.days, on_alert=page.add, fits=aws_rules.fits, on_day=progress("Days checked"))
+    run.run(logs.con, logs.first_day, logs.days, on_alert=page.add, fits=aws_rules.fits_for(logs.facts), on_day=progress("Days checked"))
     path = pathlib.Path(page.write()).resolve()
     ruled, limited, small = sum(bool(i["alert"].rule) for i in page.items), sum(bool(i["alert"].limit) for i in page.items), sum(report.small(i) for i in page.items)
     say()
@@ -525,7 +525,7 @@ def questions(args):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
         logs = aws_logs.load(log_folder(args), str(pathlib.Path(place) / "awaf.duckdb"), args.site) if args.folder else sample.load()
         with contextlib.closing(logs.con):
-            run.run(logs.con, logs.first_day, logs.days, on_alert=lambda con, alert: bursts.append(asked.collect(con, alert)), fits=aws_rules.fits)
+            run.run(logs.con, logs.first_day, logs.days, on_alert=lambda con, alert: bursts.append(asked.collect(con, alert)), fits=aws_rules.fits_for(logs.facts))
     asked.show(args, bursts, say)
 
 
