@@ -139,6 +139,7 @@ class Watcher:
         self.label, self.log, self.passed_on, self.told, self.count, self.mends = label, log or output.Log(self.say), passed_on, told, count, mends
         self.places, self.kept, self.shouted = find_places(), open_kept(), None
         self.base_day: datetime | None = None
+        self.base_made: datetime | None = None
         self.load()
 
     def load(self):
@@ -157,7 +158,7 @@ class Watcher:
             if item["aws"] and not (self.out / "rules" / f"{item['name']}.json").exists():
                 self.page.save_rule(item["name"], item["aws"])
         self.number = k.get("number", 0)
-        if not (self.base_day and k.put_back(self.base_day, self.base_made)):
+        if not (self.base_day and self.base_made and k.put_back(self.base_day, self.base_made)):
             self.base_day, self.base_made = None, start
 
     # For a run that closes the database between two checks. What is normal takes minutes to work out on a busy site.
@@ -513,10 +514,10 @@ class Watcher:
                     self.count(f"failed:{place}")
                     if failed.arrived:
                         self.kept.sent(n)
-                        self.seen[f"send:{place}"] = Problem("partly", f"{name}: {failed}.", "Check the addresses with `awaf alerts`.")
+                        self.seen[f"send:{place}"] = Problem("partly", f"{name}: {str(failed).rstrip('.')}.", "Check the addresses with `awaf alerts`.")
                         continue
                     waiting[place] = timedelta(seconds=failed.wait) if failed.wait else min(EVERY * 2 ** min(tries, 5), HOUR)
-                    self.seen[f"send:{place}"] = Problem("send", f"{name} did not take a message: {failed}", "It keeps trying for a day. The bursts are in the report too.")
+                    self.seen[f"send:{place}"] = Problem("send", f"{name} did not take a message: {str(failed).rstrip('.')}.", "It keeps trying for a day. The bursts are in the report too.")
             if now - added >= GIVE_UP:
                 self.kept.sent(n)
             else:
@@ -537,19 +538,25 @@ class Watcher:
         troubles = {kind: old for kind, old in self.kept.get("troubles", {}).items() if kind not in gone}
         for kind, problem in self.seen.items():
             old, but = troubles.get(kind) or {"name": None, "times": 0, "told": None, "what": None}, kind.partition(":")[2]
+            site = old.get("site") or self.site
             if not problem:
                 if old["told"]:
-                    self.tell(alerts.fixed(kind, old["what"], self.site, now))
+                    self.tell(alerts.fixed(kind, old["what"], site, now))
                 troubles.pop(kind, None)
                 continue
             times, told, what = old["times"] + 1 if old["name"] == problem.name else 1, old["told"], old["what"]
             if times >= 2 and told != problem.name:
-                self.tell(alerts.trouble(kind, problem.what, problem.then, self.site, now), but=None if problem.name == "partly" else but)
+                self.tell(alerts.trouble(kind, problem.what, problem.then, site, now), but=None if problem.name == "partly" else but)
                 told, what = problem.name, problem.what
             elif times == 1:
                 self.log("problem", f"{now:%d %b %H:%M} UTC: {problem.what} {problem.then}", "warning", kind=kind, name=problem.name)
-            troubles[kind] = {"name": problem.name, "times": times, "told": told, "what": what}
+            # The site stays the one the message was sent with, because an incident is closed by its name.
+            troubles[kind] = {"name": problem.name, "times": times, "told": told, "what": what, "now": problem.what, "since": old.get("since") or f"{now:%Y-%m-%dT%H:%M:%S}"} | ({"site": site} if told else {})
         self.kept.set(troubles=troubles)
+
+    def unsent(self):
+        """What went wrong at each place that took no message since, and when that began."""
+        return [(x["now"], x["since"]) for kind, x in self.kept.get("troubles", {}).items() if kind.startswith("send:") and x.get("since")]
 
     def tidy(self, now):
         k, today = self.kept, now.date().isoformat()

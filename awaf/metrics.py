@@ -1,7 +1,7 @@
 """Writes how the watching goes in the text form that Prometheus reads from a file (2026-12-27)."""
 from datetime import UTC
 
-from . import __version__, files
+from . import __version__, files, health
 from .health import when
 
 NUMBERS = (
@@ -45,7 +45,7 @@ def values(note, name):
         return [({"place": key.removeprefix(kind)}, n) for key, n in sorted(counts.items()) if key.startswith(kind)]
     checked, newest = seconds(note.get("checked")), seconds(note.get("newest"))
     found = {"last_check_timestamp_seconds": checked, "last_log_read_timestamp_seconds": seconds(note.get("good")), "newest_log_line_timestamp_seconds": newest,
-             "log_lag_seconds": max(checked - newest, 0) if checked and newest else None, "open_problems": len(note.get("problems") or []), "state_bytes": note.get("size")}[name]
+             "log_lag_seconds": max(checked - newest, 0) if checked and newest else None, "open_problems": len(health.problems(note)), "state_bytes": note.get("size")}[name]
     return [] if found is None else [({}, found)]
 
 

@@ -155,7 +155,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - Text from visitors shows as plain text, with no working links, mentions or formatting.
 - At most 6 attack messages go out in an hour. The rest are counted in one line.
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
-- PagerDuty gets no daily message.
+- PagerDuty gets no daily message. A problem is closed there under the name it was opened with, also when the firewall has a new name since.
 - The terminal window shows every message whole, title included.
 
 ### AWAF-SMALL: Small bursts are listed, not sent
@@ -237,6 +237,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - `awaf health` prints one plain line for each firewall. Exit code 0 means that the logs of every firewall were read in the last 30 minutes, or in the time given with `--late MINUTES`. 3 means late, 4 never checked, 5 damaged, 6 not running. With several problems the highest number counts.
+- A place that refuses messages stays an open problem in the line until a message arrives there. When that lasts longer than the same 30 minutes, the exit code is 3.
 - It reads small files that `awaf watch` writes. It uses no network and no AWS sign-in, and works while `awaf watch` runs.
 - With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this. The first check after a start, and a copy of the past week, may take 3 hours; every later round 30 minutes.
 
@@ -254,6 +255,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - `--metrics FILE` writes the Prometheus text format to a file after every check. The file is replaced whole, so nobody reads half of one. awaf opens no port.
 - For each firewall it has: the last check, the last time logs were read, how far the newest log line is behind, requests read, bursts, messages sent and failed, log lines and files that could not be read, errors, open problems, and the size of the saved state.
 - It has no text from visitors. Names from the settings file cannot break its form.
+- A restart, or a folder that another run uses, does not set a counted number back or take the name of the firewall away.
 
 ### AWAF-JSON-LOG: One JSON object per line
 **Verification:** test

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from datetime import UTC, datetime
+from typing import Any
 
 from .review import ADDRESS
 
@@ -86,7 +87,7 @@ class Log:
         self.say, self.lines, self.before = say, lines, before
 
     def __call__(self, event, text, level="info", **facts):
-        to = self.lines.to if self.lines else sys.stdout
+        to: Any = self.lines.to if self.lines else sys.stdout
         if getattr(to, "lost", False):
             to.lost = False
             self("problem", LOST, "warning")
@@ -112,7 +113,8 @@ class Log:
 def steady(as_json):
     """Watching goes on when stdout or stderr fails. With as_json both become JSON lines, and it gives the stdout one."""
     before = sys.stdout, sys.stderr
-    out, wrong = (Steady(stream) for stream in before)
+    out: Any = Steady(sys.stdout)
+    wrong: Any = Steady(sys.stderr)
     if as_json:
         out, wrong = Lines(out), Lines(wrong, "error")
     sys.stdout, sys.stderr = out, wrong

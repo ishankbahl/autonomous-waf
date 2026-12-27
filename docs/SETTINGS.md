@@ -108,7 +108,7 @@ It prints one plain line for each firewall. It reads small files that `awaf watc
 | Exit code | Meaning |
 |---|---|
 | 0 | The logs of every firewall were read in the last 30 minutes. `--late MINUTES` changes the 30. |
-| 3 | Late: awaf runs, but could not read the logs for longer than that. The line says why. |
+| 3 | Late: awaf runs, but for longer than that it could not read the logs, or a place such as Slack took no message. The line says which, and why. |
 | 4 | Never checked: nothing was read yet. |
 | 5 | The kept logs are damaged, and awaf could not mend them. |
 | 6 | Not running. |

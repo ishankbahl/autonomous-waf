@@ -32,8 +32,11 @@ class Keeper:
         self.watcher: Any = None
         self.old: Any = None
         self.wait: float | None = None
-        self.note: dict[str, Any] = {}
-        self.mending, self.open_now, self.spoken = False, False, False
+        self.note: dict[str, Any] = self.names(self.state.name if self.state else args.firewall or "")
+        self.mending, self.open_now, self.spoken, self.tried = False, False, False, False
+
+    def names(self, own):
+        return {"label": self.label or own, "name": self.about.get("firewall", own), "account": self.about.get("account")}
 
     @property
     def state(self):
@@ -52,9 +55,12 @@ class Keeper:
                 break
             time.sleep(0.1)
         else:
+            # Numbers that go back to 0 look like a restart to Prometheus.
+            self.note["counts"] = health.read(folder).get("counts") or {}
             raise Stop("watch_running", name=folder.name)
-        self.lock, self.folder = taken, folder.resolve()
-        self.note = health.read(folder) | {"label": self.label or folder.name, "name": self.about.get("firewall", folder.name), "account": self.about.get("account"), "once": bool(self.args.once)}
+        self.lock, self.folder, so_far, old = taken, folder.resolve(), self.note, health.read(folder)
+        self.note = old | self.names(folder.name) | {"once": bool(self.args.once)}
+        self.note |= {"trouble": (old.get("trouble") or {}) | (so_far.get("trouble") or {}), "waiting": [*(old.get("waiting") or []), *so_far.get("waiting", [])]}
         # Without this, a slow first check after a restart looks like a program that hangs.
         self.mark(starting=True)
 
@@ -209,16 +215,19 @@ class Keeper:
         self.mark(state="damaged" if name in DAMAGE else "failing", problems=[what])
 
     def remember(self, kind, name, what, times=1, told=None):
-        self.note["trouble"] = (self.note.get("trouble") or {}) | {kind: {"name": name, "what": what, "times": times, "told": told}}
+        """Gives the site the first message was sent with, because an incident is closed by its name."""
+        known = self.note.get("trouble") or {}
+        site = (known.get(kind) or {}).get("site") or self.site()
+        self.note["trouble"] = known | {kind: {"name": name, "what": what, "times": times, "told": told} | ({"site": site} if told else {})}
+        return site
 
     def told(self, kind, name, what, then, now, times=1):
-        self.remember(kind, name, what, times, name)
-        self.tell(alerts.trouble(kind, what, then, self.site(), now))
+        self.tell(alerts.trouble(kind, what, then, self.remember(kind, name, what, times, name), now))
 
     def over(self, kind):
         old = (self.note.get("trouble") or {}).pop(kind, None)
         if old and old["told"]:
-            self.tell(alerts.fixed(kind, old["what"], self.site(), live.utc_now()))
+            self.tell(alerts.fixed(kind, old["what"], old.get("site") or self.site(), live.utc_now()))
 
     def site(self):
         return review.clean(self.label or (self.watcher.site if self.watcher else self.folder.name if self.folder else self.args.firewall or "your site"))
@@ -238,7 +247,7 @@ class Keeper:
     def send_waiting(self):
         if not self.note.get("waiting"):
             return
-        left, there, now = [], self.places(), live.utc_now()
+        left, refused, there, now = [], [], self.places(), live.utc_now()
         for place, m, added in self.note["waiting"]:
             if place not in there:
                 continue
@@ -247,23 +256,26 @@ class Keeper:
                 self.count(f"sent:{place}")
             except places.Failed as failed:
                 self.count(f"failed:{place}")
-                self.log("problem", f"{places.NAMES[place]} did not take the message: {failed}", "warning")
+                what = f"{places.NAMES[place]} did not take a message: {str(failed).rstrip('.')}."
+                self.log("problem", what, "warning")
                 if not failed.arrived and now - (health.when(added) or now) < live.GIVE_UP:
                     left.append([place, m, added])
-        self.note["waiting"] = left
+                    refused.append(what)
+        self.note |= {"waiting": left, "refused": refused}
 
     def rest(self):
         """After a turn: writes down how it went and, with several firewalls, gives the memory back."""
         w, facts = self.watcher, {}
         if w and self.open_now:
-            seen, at = getattr(w, "seen", {}), getattr(w, "at", None)
+            seen, at, unsent = getattr(w, "seen", {}), getattr(w, "at", None), []
             with contextlib.suppress(duckdb.Error, RuntimeError):
-                facts = {"newest": w.kept.get("newest_firewall")}
+                unsent = w.unsent()
+                facts = {"newest": w.kept.get("newest_firewall"), "unsent": min((since for _, since in unsent), default=None)}
                 if self.service.several:
                     w.kept.set(notes=w.page.logs.notes)
                     w.put_by()
             if at:
-                problems = [p.what for p in seen.values() if p]
+                problems = list(dict.fromkeys([*(p.what for p in seen.values() if p), *(what for what, _ in unsent)]))
                 facts |= {"checked": f"{at:%Y-%m-%dT%H:%M:%S}", "problems": problems, "state": "failing" if problems else "ok"}
                 if seen.get("aws", 0) is None:
                     facts["good"] = facts["checked"]
@@ -271,6 +283,7 @@ class Keeper:
                 self.close()
         if self.folder:
             facts["size"] = sum(p.stat().st_size for p in self.folder.glob("watch.duckdb*") if p.is_file())
+        self.tried = True
         self.mark(**facts, starting=False)
         self.service.write_metrics()
 
@@ -310,7 +323,7 @@ class Service:
     def write_metrics(self):
         if self.metrics:
             try:
-                metrics.write(self.metrics, [k.note for k in self.keepers if k.note])
+                metrics.write(self.metrics, [k.note for k in self.keepers if k.tried])
                 self.said.pop("metrics", None)
             except OSError as e:
                 self.trouble("metrics", f"awaf cannot write the metrics file {self.metrics} ({e.strerror}). Watching goes on.")

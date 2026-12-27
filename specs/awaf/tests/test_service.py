@@ -1,15 +1,16 @@
 """`awaf watch` for several firewalls at once, with a settings file and a made-up clock (2026-12-27)."""
 import io
+import pathlib
 import re
 import shutil
 import sys
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import duckdb
 import pytest
 from test_watch import BEGAN, FIRST, SECOND, Cloud, made  # noqa: F401 - made is a fixture
 
-from awaf import aws_setup, cli, detect, health, kept, lock, places, service, store, told, watch
+from awaf import aws_setup, cli, detect, health, kept, lock, metrics, places, service, store, told, watch
 from awaf.messages import Stop
 
 BLOCKS = {"shop": "shop in Production", "blog": "blog in Test"}
@@ -574,6 +575,117 @@ def test_health_after_checks_from_a_scheduler_goes_by_the_time_only(office, caps
     assert office.health("--firewall", "shop", "--late", "60") == health.FINE
 
 
+def looks(office, capsys, *args):
+    """What `awaf health` says between two checks: the time, the exit code and the lines."""
+    office.patch.setattr(health, "utc_now", lambda: office.now)
+    seen = []
+
+    def look():
+        capsys.readouterr()
+        seen.append((office.now, office.health(*args), capsys.readouterr().out))
+    office.each = look
+    return seen
+
+
+# Traces: AWAF-HEALTH, AWAF-ALERT
+@pytest.mark.parametrize("wait", [None, 3600])
+def test_health_says_for_as_long_as_it_lasts_that_messages_do_not_arrive(office, capsys, wait):
+    office.ready("shop")
+    office.fail, seen = places.Failed("It answered with 503.", wait=wait), looks(office, capsys, "--firewall", "shop")
+    assert office.go(BEGAN + timedelta(hours=2), "--firewall", "shop") == 0
+    for now, code, text in seen:
+        assert "Problem: Slack did not take a message: It answered with 503." in text and "503.." not in text
+        assert code == (health.LATE if now - BEGAN > timedelta(minutes=30) else health.FINE), now
+        assert ("messages do not arrive. The first one was refused" in text) == (code == health.LATE)
+    office.fail, seen[:] = None, []
+    assert office.go(office.now + timedelta(minutes=70), "--firewall", "shop") == 0
+    assert seen[-1][1] == health.FINE and "Problem" not in seen[-1][2] and office.told("start")
+
+
+# Traces: AWAF-HEALTH, AWAF-MEND
+def test_health_counts_the_messages_that_wait_outside_the_kept_logs_too(office, capsys):
+    office.ready("shop")
+    real, office.fail = office.send, None
+
+    def send(place, x, m):
+        if "damaged" in str(m):
+            raise places.Failed("It answered with 503.")
+        real(place, x, m)
+    office.patch.setattr(places, "send", send)
+    spoil(office.state("shop"))
+    seen = looks(office, capsys, "--firewall", "shop")
+    assert office.go(BEGAN + timedelta(hours=1), "--firewall", "shop", "--metrics", "awaf.prom") == 0
+    assert office.told("start") and seen[-1][1] == health.LATE and "messages do not arrive" in seen[-1][2] and "Slack did not take a message: It answered with 503." in seen[-1][2]
+    assert 'awaf_open_problems{firewall="shop",account="Production"} 1' in (office.folder / "awaf.prom").read_text("utf-8")
+
+
+# Traces: AWAF-ALERT, AWAF-MEND
+def test_an_incident_about_damaged_logs_is_closed_under_the_name_it_was_opened_with(office):
+    folder = office.folder / "awaf-data" / "shop-acl"
+    shutil.copytree(office.made.path.parent, folder)
+    office.patch.setattr(places, "chosen", lambda: {"pagerduty": {"key": "x" * 32, "host": "events.pagerduty.com"}})
+    office.at(BEGAN + timedelta(minutes=5))
+    assert cli.main(["watch", "--once"]) == 0
+    spoil(folder / "watch.duckdb")
+    assert cli.main(["watch", "--once"]) == 0
+    [trouble], [fixed] = office.told("trouble"), office.told("fixed")
+    assert trouble["key"] == fixed["key"]
+
+
+# Traces: AWAF-ALERT, AWAF-SETTINGS
+def test_an_incident_is_closed_under_its_old_name_when_the_person_gave_the_firewall_a_new_one(office):
+    office.ready("shop")
+    office.clouds["shop"].fake.denied["GetCallerIdentity"] = "ExpiredToken"
+    assert office.go(BEGAN + timedelta(minutes=20), "--firewall", "shop") == 0
+    office.clouds["shop"].fake.denied.clear()
+    office.patch.setattr(sys.modules[__name__], "SETTINGS", SETTINGS.replace('account_name = "Production"', 'account_name = "Live"'))
+    assert office.go(office.now + timedelta(minutes=20), "--firewall", "shop") == 0
+    [trouble], [fixed] = office.told("trouble"), office.told("fixed")
+    assert trouble["key"] == fixed["key"] and "Production" in trouble["key"]
+
+
+# Traces: AWAF-ALERT, AWAF-SEVERAL
+@pytest.mark.parametrize("why", ["never set up", "in use"])
+def test_a_problem_from_before_the_folder_was_ours_is_called_over_too(office, why):
+    office.ready("shop", *(["blog"] if why == "in use" else []))
+    held = lock.take(office.state("blog").parent) if why == "in use" else None
+    if not held:
+        office.clouds["blog"].fake.denied["GetCallerIdentity"] = "ExpiredToken"
+
+    def mend():
+        if office.now == BEGAN + timedelta(minutes=30):
+            office.clouds["blog"].fake.denied.clear()
+            if held:
+                held.close()
+    office.each = mend
+    assert office.go(BEGAN + timedelta(hours=2)) == 0
+    [trouble], [fixed] = office.told("trouble"), office.told("fixed")
+    assert trouble["key"] == fixed["key"] and BLOCKS["blog"] in fixed["title"]
+
+
+# Traces: AWAF-METRICS
+def test_a_restart_never_sets_the_counted_numbers_back(office):
+    office.ready()
+    texts, real = [], metrics.write
+    office.patch.setattr(metrics, "write", lambda path, notes: (real(path, notes), texts.append(pathlib.Path(path).read_text("utf-8"))))
+    for minutes in (10, 20):
+        assert office.go(BEGAN + timedelta(minutes=minutes), "--metrics", "awaf.prom") == 0
+    for name in BLOCKS:
+        read = [int(n) for text in texts for n in re.findall(rf'^awaf_requests_read_total{{firewall="{name}",.*}} (\d+)$', text, re.M)]
+        assert read == sorted(read) and read[-1] > 0 and len(read) >= 5
+
+
+# Traces: AWAF-METRICS, AWAF-SEVERAL
+def test_firewalls_whose_folders_are_in_use_keep_their_own_names_in_the_metrics(office):
+    office.ready()
+    held = [lock.take(office.state(name).parent) for name in BLOCKS]
+    assert office.go(BEGAN + timedelta(minutes=5), "--metrics", "awaf.prom") == 1
+    names = re.findall(r'^awaf_errors_total\{firewall="(\w*)",account="(\w*)"\}', (office.folder / "awaf.prom").read_text("utf-8"), re.M)
+    assert names == [("shop", "Production"), ("blog", "Test")]
+    for lock_ in held:
+        lock_.close()
+
+
 # Traces: AWAF-METRICS
 def test_the_metrics_file_has_plain_numbers_for_each_firewall(office):
     office.ready()
@@ -585,7 +697,9 @@ def test_the_metrics_file_has_plain_numbers_for_each_firewall(office):
     assert got["awaf_bursts_total", "shop"] == 1 and got["awaf_open_problems", "blog"] == 1 and got["awaf_open_problems", "shop"] == 0
     assert got["awaf_messages_sent_total", "shop"] == 2 and got["awaf_state_bytes", "shop"] > 100_000
     assert 0 < got["awaf_log_lag_seconds", "shop"] < 1800
-    assert datetime.fromtimestamp(got["awaf_last_check_timestamp_seconds", "shop"], tz=None).minute == office.now.minute - 5 or got["awaf_last_check_timestamp_seconds", "shop"] > 0
+    last = office.now - timedelta(minutes=5)
+    for name in BLOCKS:
+        assert datetime.fromtimestamp(got["awaf_last_check_timestamp_seconds", name], UTC).replace(tzinfo=None) == last
     assert all(re.fullmatch(r"# (HELP|TYPE) \w+ .+|\w+(\{\w+=\"[^\"\n]*\"(,\w+=\"[^\"\n]*\")*\})? \S+", line) for line in text.splitlines())
 
 

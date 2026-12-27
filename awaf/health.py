@@ -41,12 +41,22 @@ def ago(since, now):
     return f"{n} {word}{'' if n == 1 else 's'} ago"
 
 
+def problems(note):
+    return list(dict.fromkeys(str(p) for p in [*(note.get("problems") or []), *(note.get("refused") or [])]))
+
+
+def refused_since(note):
+    """When the first message was refused, of those that still wait. None when all arrived."""
+    waits = [note.get("unsent"), *(added for _, _, added in note.get("waiting") or [])]
+    return min((t for t in map(when, waits) if t), default=None)
+
+
 def look(folder, now, late=MINUTES, name=None):
     """The exit code and one plain line for one firewall."""
     note = read(folder)
     name, good = name or note.get("label") or pathlib.Path(folder).name, when(note.get("good"))
     last = f"Its logs were last read {ago(good, now)}." if good else "Its logs were never read."
-    wrong = [str(p) for p in note.get("problems") or []]
+    wrong, refused = problems(note), refused_since(note)
     trouble = f" Problem: {' '.join(wrong)}" if wrong else ""
     if not note:
         there = (pathlib.Path(folder) / STATE).is_file()
@@ -59,6 +69,8 @@ def look(folder, now, late=MINUTES, name=None):
         return NEVER, f"{name}: not checked yet. " + ("awaf is copying and reading the past week of logs." if note.get("state") in BUSY else "awaf is running, but it could not read the logs so far.") + trouble
     if now - good > timedelta(minutes=late):
         return LATE, f"{name}: late. {last}{trouble}"
+    if refused and now - refused > timedelta(minutes=late):
+        return LATE, f"{name}: messages do not arrive. The first one was refused {ago(refused, now)}. {last}{trouble}"
     newest = when(note.get("newest"))
     return FINE, f"{name}: fine. {last}" + (f" The newest log line is from {newest:%d %b %H:%M} UTC." if newest else "") + trouble
 
