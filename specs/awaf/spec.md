@@ -280,7 +280,7 @@ One visitor must not be able to stop the tool with an odd request, and nobody sh
 **Verification:** test
 
 **Acceptance criteria:**
-- Each missing piece (no sign-in, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes, a second `awaf watch` on the same folder, a damaged log file) gives a plain sentence and a next step, with no error trace.
+- Each missing piece (no sign-in, a sign-in program that does not work, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes, a second `awaf watch` on the same folder, a damaged log file) gives a plain sentence and a next step, with no error trace.
 - An unexpected error saves a note with the error type and code places only, and no log contents.
 
 ### AWAF-PROOF: Published results come from saved evidence

@@ -369,9 +369,14 @@ def own_config(monkeypatch, tmp_path, text=""):
     ("", ("--profile", "zz"), "no_profiles", "aws configure"),
     ("[profile a]\nregion=us-east-1\n", ("--profile", "zz"), "no_profile", "one of these: a"),
     ("[profile a]\nregion=us-east-1\nsso_start_url=https://x.awsapps.com/start\nsso_region=us-east-1\nsso_account_id=123456789012\nsso_role_name=r\n", ("--profile", "a"), "sign_in_expired", "sign in"),
+    ("[profile a]\nregion=us-east-1\ncredential_process=not-a-program-here\n", (), "bad_sign_in_setting", "credential_process"),
+    ("[profile a]\nregion=us-east-1\ncredential_process=not-a-program-here\n", ("--profile", "a"), "bad_sign_in_setting", "credential_process"),
+    ("[profile a]\nregion=us-east-1\ncredential_process=PYTHON -c print(1+)\n", ("--profile", "a"), "sign_in_expired", "sign in"),
+    ("[profile a]\nregion=us-east-1\ncredential_process=PYTHON -c print('no')\n", ("--profile", "a"), "bad_sign_in_setting", "credential_process"),
+    ("[profile a]\nregion=us-east-1\nrole_arn=arn:aws:iam::123456789012:role/r\nweb_identity_token_file=gone.txt\n", ("--profile", "a"), "bad_sign_in_setting", "web_identity_token_file"),
 ])
 def test_sign_in_problems(monkeypatch, tmp_path, capsys, config, args, name, says):
-    own_config(monkeypatch, tmp_path, config)
+    own_config(monkeypatch, tmp_path, config.replace("PYTHON", f'"{sys.executable}"'))
     answers(monkeypatch)
     assert start(*args) == 1
     said = capsys.readouterr().out

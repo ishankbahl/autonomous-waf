@@ -412,7 +412,7 @@ def data_lines(kind, data):
     lines = data.split(b"\n")
     if kind.startswith("#Fields:"):
         # A second header in the middle of a file is skipped. DuckDB may count it as unreadable if it is not valid text.
-        headers = [line for line in lines[2:] if line.startswith(b"#") and kind.split()[1] == "date"]
+        headers = [line for line in lines[2:] if line.startswith((b"#Version:", b"#Fields:"))]
         if any(line != line.decode("utf-8", "ignore").encode() for line in headers):
             return None
         return sum(map(bool, lines[2:])) - len(headers)

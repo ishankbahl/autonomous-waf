@@ -203,12 +203,13 @@ def read_access(con, found, table="access", kind="TABLE"):
             types = dict.fromkeys([*names, "too_many"], "VARCHAR")
             for files, pack in packs(group):
                 source = f"read_csv(?, delim='\t', {PLAIN_TEXT}, skip=2, compression='{pack}', columns={types}, null_padding=true, store_rejects=true, filename=true)"
-                con.execute(f"""INSERT INTO {table} {cloudfront_select(f'(SELECT *{absent} FROM {source})', 'too_many IS NULL')} WHERE coalesce("date", '') NOT LIKE '#%'""", [files])
+                con.execute(f"""INSERT INTO {table} {cloudfront_select(f'(SELECT *{absent} FROM {source})', 'too_many IS NULL')} WHERE NOT regexp_matches(coalesce("{names[0]}", ''), '^#(Version|Fields):')""", [files])
                 lost += rejected(con)
     for files, pack in packs(found.get("alb", [])):
         con.execute(f"""INSERT INTO {table} SELECT try_cast(replace(f."time", 'Z', '') AS TIMESTAMP), f.elb, regexp_extract(f.client, '^\\[?(.*?)\\]?:\\d+$', 1), {key('f.trace')}, coalesce(try_cast(f.status AS INTEGER), 0),
             nullif({plain('f.ua')}, '-'), split_part(f.request, ' ', 1), regexp_extract({plain('f.request')}, '^\\S+ [a-zA-Z]+://[^/]*(/[^?]*?)(?:\\?.*)?(?: HTTP/[0-9.]+)?$', 1)
-            FROM (SELECT regexp_extract(line, ?, {ALB_FIELDS}) AS f FROM read_csv(?, delim='\x01', {PLAIN_TEXT}, compression='{pack}', columns={{'line': 'VARCHAR'}}, store_rejects=true) WHERE line <> '')""", [ALB, files])
+            FROM (SELECT regexp_extract(CASE WHEN more IS NULL THEN line END, ?, {ALB_FIELDS}) AS f
+                FROM read_csv(?, delim='\x01', nullstr='\x02\x02', {PLAIN_TEXT}, compression='{pack}', columns={{'line': 'VARCHAR', 'more': 'VARCHAR'}}, null_padding=true, store_rejects=true))""", [ALB, files])
         lost += rejected(con)
     return lost + drop_unread(con, table)
 

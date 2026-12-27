@@ -18,6 +18,7 @@ STOPS = {
     "no_sign_in": ("You are not signed in to AWS on this computer.",
                    "Sign in the way you normally do for the AWS command line (`aws login`, or `aws sso login --profile NAME`), then run the same command. If you use a profile, add `--profile NAME`. If this computer has no `aws` command yet, install it first: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html. If you already have the log files, run `awaf start FOLDER` instead: that needs no sign-in."),
     "sign_in_expired": ("Your AWS sign-in has expired.", "Sign in again (`aws login`, or `aws sso login --profile NAME`), then run the same command."),
+    "bad_sign_in_setting": ("Your AWS settings name a sign-in program or file that does not work.", "Look at `credential_process` and `web_identity_token_file` in the settings for your profile (`~/.aws/config`), then run the same command."),
     "no_profile": ("There is no AWS profile called {profile} on this computer.", "Run it again with one of these: {names}."),
     "no_profiles": ("There is no AWS profile called {profile} on this computer, and no others are set up.", "Set one up with `aws login`, `aws configure sso` or `aws configure`, then run the same command. If you already have the log files, run `awaf start FOLDER` instead: that needs no sign-in."),
     "no_key": ("The files in {place} are encrypted with a KMS key that your AWS sign-in cannot use.", "Ask the person who manages AWS to allow `kms:Decrypt` on that key for you, then run the same command."),

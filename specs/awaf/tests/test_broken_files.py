@@ -282,3 +282,25 @@ def test_the_random_run_finds_a_fault_that_was_put_in_on_purpose(tmp_path, fault
     code = f"import sys; sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tools')!r}]\nimport broken_files\nfrom awaf import aws_logs, cli, report\nbroken_files.first_time()\n{change}\nprint(broken_files.batch((1, 0, 60, False))[1])"
     done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=300)
     assert words in done.stdout, done.stdout[-2000:] + done.stderr[-2000:]
+
+
+# Traces: AWAF-BROKEN-FILES
+@pytest.mark.parametrize("odd", ["\x01", "\x01{}", "{}\x01more", "\x02\x02"])
+def test_a_load_balancer_line_with_a_control_character_is_counted_as_unread(tmp_path, odd):
+    line = aws.alb(ROW).strip()
+    (tmp_path / "odd.log").write_text(f"{line}\n{odd.format(line)}\n\n{line}", encoding="utf-8")
+    con = duckdb.connect()
+    assert aws_logs.read_access(con, {"alb": [str(tmp_path / "odd.log")]}) == 1
+    assert con.execute("SELECT count(*) FROM access").fetchone()[0] == 2
+
+
+# Traces: AWAF-BROKEN-FILES
+@pytest.mark.parametrize("fields", [aws.FIELDS, aws.FIELDS[2:] + aws.FIELDS[:2]])
+def test_only_header_lines_are_left_out_of_a_cloudfront_file_without_a_word(tmp_path, fields):
+    head = f"#Version: 1.0\n#Fields: {' '.join(fields)}\n"
+    good, odd = ("\t".join((aws.cloudfront(ROW) | change)[name] for name in fields) + "\n" for change in ({}, {"date": "#"}))
+    (tmp_path / "two.log").write_text(head + good + odd + head + good, encoding="utf-8")
+    con = duckdb.connect()
+    found = aws_logs.sort_files(tmp_path)
+    assert aws_logs.read_access(con, found) == 1
+    assert con.execute("SELECT count(*) FROM access").fetchone()[0] == 2

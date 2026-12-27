@@ -1,6 +1,7 @@
 # Finds the firewall and its logs with read-only AWS calls, then copies the log files to this computer (2026-12-25)
 import gzip
 import hashlib
+import json
 import os
 import pathlib
 import re
@@ -50,6 +51,8 @@ DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "All
 EXPIRED = {"ExpiredToken", "ExpiredTokenException", "RequestExpired", "InvalidClientTokenId", "UnrecognizedClientException", "SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"}
 SIGN_IN_AGAIN = (problems.SSOError, problems.TokenRetrievalError, problems.LoginError, problems.CredentialRetrievalError, problems.RefreshNonRecoverableWhenCredentialsExpiredError)
 OFFLINE = (problems.ConnectionError, problems.HTTPClientError)
+# boto3 passes these on as they are when a sign-in program or file named in the AWS settings does not work.
+BAD_SETTING = (OSError, json.JSONDecodeError)
 
 
 def policy():
@@ -77,6 +80,8 @@ def explain(error, action, bucket=""):
         return Stop("no_sign_in")
     if isinstance(error, SIGN_IN_AGAIN):
         return Stop("sign_in_expired")
+    if isinstance(error, BAD_SETTING):
+        return Stop("bad_sign_in_setting")
     return Stop("no_connection") if isinstance(error, OFFLINE) else Stop("aws_error", action=action, code=type(error).__name__)
 
 
@@ -96,7 +101,7 @@ class Aws:
         action = READS[service, operation] or "sts:GetCallerIdentity"
         try:
             return getattr(self.client(service, region), xform_name(operation))(**params)
-        except problems.BotoCoreError as e:
+        except (problems.BotoCoreError, *BAD_SETTING) as e:
             raise explain(e, action) from e
         except problems.ClientError as e:
             where = f" on the bucket {params['Bucket']}" if "Bucket" in params else ""
@@ -125,7 +130,7 @@ def sign_in(profile, ask):
     except problems.ProfileNotFound:
         known, wanted = ", ".join(sorted(botocore.session.Session().available_profiles)), profile or os.environ.get("AWS_PROFILE")
         raise (Stop("no_profile", profile=wanted, names=known) if known else Stop("no_profiles", profile=wanted)) from None
-    except problems.BotoCoreError as e:
+    except (problems.BotoCoreError, *BAD_SETTING) as e:
         raise explain(e, "sts:GetCallerIdentity") from e
     aws = Aws(session)
     return aws, aws.call("sts", session.region_name or "us-east-1", "GetCallerIdentity")["Account"]
