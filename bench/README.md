@@ -43,7 +43,7 @@ You need Python 3.12 and [uv](https://docs.astral.sh/uv/). The commands below st
 
 ## The locked parts
 
-`final/` holds a fingerprint of each locked part, saved before any tuning. Building a locked part again must give the same fingerprint, and `bench.parts` checks that. A locked part is scored once:
+`final/` holds a fingerprint of each locked part, saved before any tuning. Whoever builds a locked part again gets it compared with that fingerprint, and a part that differs can't be scored. [METHOD.md](METHOD.md#parts) says where that can go wrong. A locked part is scored once:
 
 ```
 uv run --group bench python -m bench.measure final1 --idea "what is different this time"

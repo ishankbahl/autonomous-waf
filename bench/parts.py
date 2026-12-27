@@ -215,6 +215,14 @@ def label_normal(con):
 EVENT = ("ts", "client", "ua", "method", "path", "status", "label", "ja4")
 
 
+# How pages were grouped on the day the first part was locked. A newer grouping here would change every locked fingerprint; the scorer groups them again itself.
+def grouped(path):
+    return f"""array_to_string(list_transform(string_split({path}, '/'), lambda s: CASE
+        WHEN regexp_full_match(s, '[0-9]+|[0-9a-fA-F]{{16,}}') THEN '*'
+        WHEN NOT contains(s, '.') AND length(regexp_replace(s, '[^0-9]', '', 'g')) >= 4 THEN '*'
+        ELSE regexp_replace(s, '^[0-9a-fA-F]{{16,}}\\.', '*.') END), '/')"""
+
+
 def load_normal(con, site, part, ja4="NULL::VARCHAR"):
     # Fills table n with the site's own log and says which pages work, for planting.
     log, _, _, style = SITES[site]
@@ -223,10 +231,10 @@ def load_normal(con, site, part, ja4="NULL::VARCHAR"):
     has = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM '{log}'").fetchall()}
     drop = "EXCLUDE (ja4)" if "ja4" in has else ""
     asn = "" if "asn" in has else ", NULL::BIGINT AS asn"
-    con.execute(f"""CREATE OR REPLACE TABLE n AS SELECT * {drop}, {ja4} AS ja4{asn}, row_number() OVER (ORDER BY ts, client, path, ua, method, status) AS rid
+    con.execute(f"""CREATE OR REPLACE TABLE n AS SELECT * {drop} REPLACE ({grouped('path')} AS tmpl), {ja4} AS ja4{asn}, row_number() OVER (ORDER BY ts, client, path, ua, method, status) AS rid
         FROM '{log}' WHERE ts >= ? AND ts < ?""", [first, end])
     label_normal(con)
-    known = dict(con.execute("""SELECT path, mode(status) FROM n WHERE rid NOT IN (SELECT rid FROM found) AND NOT good_bot
+    known = dict(con.execute("""SELECT path, mode(status ORDER BY rid) FROM n WHERE rid NOT IN (SELECT rid FROM found) AND NOT good_bot
         GROUP BY 1 HAVING count(DISTINCT client) >= 2 AND avg((status >= 400)::INT) <= 0.2""").fetchall())
     busiest = con.execute("SELECT path FROM n WHERE status = 200 AND NOT good_bot AND method = 'GET' GROUP BY 1 ORDER BY count(*) DESC, path LIMIT 20000").fetchall()
     lands = con.execute("SELECT regexp_extract(client, '[A-Z]+$') FROM n WHERE ts < ? GROUP BY client ORDER BY client LIMIT 5000", [begin]).fetchall() if style == "number" else []
@@ -243,7 +251,7 @@ def save_mixed(con, site, part, out, rows):
     batch.unlink()
     target = out / f"{site}.parquet"
     con.execute(f"""COPY (SELECT *, row_number() OVER (ORDER BY ts, client, path, label, ua, method, status) AS rid FROM (SELECT n.* EXCLUDE (rid), found.label FROM n LEFT JOIN found USING (rid)
-        UNION ALL BY NAME {store.finish("SELECT * FROM planted", ", label", ja4="ja4")}) ORDER BY rid) TO '{target.as_posix()}' (FORMAT parquet, COMPRESSION zstd)""")
+        UNION ALL BY NAME SELECT * REPLACE ({grouped('path')} AS tmpl) FROM ({store.finish("SELECT * FROM planted", ", label", ja4="ja4")})) ORDER BY rid) TO '{target.as_posix()}' (FORMAT parquet, COMPRESSION zstd)""")
     counts = dict(con.execute(f"""SELECT CASE WHEN label IS NULL THEN 'normal' WHEN label IN ('scanner', 'probe') THEN label ELSE 'attack' END, count(*)
         FROM '{target.as_posix()}' GROUP BY 1""").fetchall())
     first, begin, end = window(site, part)

@@ -113,18 +113,20 @@ def test_a_mixed_log_holds_the_site_and_the_planted_attack_and_is_the_same_when_
     con = store.connect(memory="1GB", threads=1)
     con.execute("CREATE TABLE raw (ts TIMESTAMP, client VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, status INTEGER)")
     people = [(f"10.0.0.{i}", path, status) for i in range(4) for path, status in (("/shop", 200), ("/gone", 404), (f"/only-{i}", 200))] + [("10.0.0.9", "/.env", 404)]
+    # A scanner that finds a page only one visitor ever saw doesn't make it a page that works for everyone.
+    scanner = [(first + timedelta(hours=2, seconds=i), "10.0.0.8", path, status) for i, (path, status) in enumerate([*((f"/no-{x}", 404) for x in "abcdefghijklmnopqrst"), ("/only-0", 200)])]
     # One row before the part and one after it must be left out.
     con.executemany("INSERT INTO raw VALUES (?, ?, 'Mozilla/5.0', 'GET', ?, ?)",
-                    [(first + timedelta(hours=i), *r) for i, r in enumerate(people)] + [(first + timedelta(days=d), "10.0.0.1", "/shop", 200) for d in (-1, 9)])
+                    [(first + timedelta(hours=i), *r) for i, r in enumerate(people)] + [(first + timedelta(days=d), "10.0.0.1", "/shop", 200) for d in (-1, 9)] + scanner)
     con.execute(f"COPY ({store.finish('SELECT * FROM raw')}) TO '{(tmp_path / 'log.parquet').as_posix()}' (FORMAT parquet)")
     known, working, _ = parts.load_normal(con, "made up", "tune")
     assert (known, working) == ({"/shop": 200}, ["/shop"])
     planted = [(first + timedelta(days=8, seconds=i), "240.1.1.1", "evil/1", "GET", "/.env", 404, "tune-000", None) for i in range(3)]
     facts = parts.save_mixed(con, "made up", "tune", tmp_path, planted)
-    assert facts["requests"] == {"normal": 12, "probe": 1, "attack": 3}
+    assert facts["requests"] == {"normal": 12, "scanner": 21, "probe": 1, "attack": 3}
     assert (facts["first"], facts["begin"], facts["end"]) == ("2026-03-01T00:00:00", "2026-03-08T00:00:00", "2026-03-10T00:00:00")
     rows = con.execute(f"SELECT rid, ts, label FROM '{(tmp_path / 'made up.parquet').as_posix()}'").fetchall()
-    assert [r[0] for r in rows] == list(range(1, 17))
+    assert [r[0] for r in rows] == list(range(1, 38))
     assert [r[1] for r in rows] == sorted(r[1] for r in rows)
     parts.load_normal(con, "made up", "tune")
     assert parts.save_mixed(con, "made up", "tune", tmp_path, planted)["sha256"] == facts["sha256"]

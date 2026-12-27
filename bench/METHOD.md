@@ -28,6 +28,7 @@ All of it is public or made by us. Sources, sizes, licences, dates and file hash
 - Each tool gives at most 4 campaigns, different kits first. A campaign has 20 to 20,000 requests. Longer ones are cut at 20,000.
 - The parts are built by `uv run --group bench python -m bench.parts <part>` and `... -m bench.stages <part>`. [DATA.md](DATA.md) lists the files they need. The hashes of a locked part are committed in `bench/final/` before our detector is tuned.
 - Somebody else can build a locked part again from the downloads. The command compares it with the committed hashes and says so when it differs. The hashes are of the files DuckDB writes, so use the package versions in `uv.lock`.
+- For the shop we can't promise the same hash. Some pages were moved elsewhere and had answered equally often with status 301 and with 302. Until 2026-12-27 chance decided which of the two a planted request got. We built the tuning parts again to see what that does. The library and the homepage came out the same to the last byte. In the shop's parts, 4 of 5,791,148 requests and 12 of 5,796,276 had 301 where the file we use has 302. No rule, limit or score treats those two differently. Parts built from now on always get the status that was seen first. We haven't checked the locked parts, because that means opening them. If one can't be built again, the committed hash still shows that the file we score is the one we locked.
 
 ## Planting an attack in a site's log
 - The order and spacing of the requests stay as recorded. The start time is random.

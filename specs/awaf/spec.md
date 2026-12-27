@@ -508,6 +508,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - A burst counts as a false alarm when no attack and no real scanner holds at least half of it. Alerts about real scanners have their own number beside it.
 - The lines about attacks in several stages are given without and with fingerprints, in that order. The marks are held against the lines without.
 - A locked part is scored only when its data has the committed fingerprints, the code is committed and no earlier try stands in the way. The try is written to disk before anything is scored. A second run gives the same numbers or stops, and is written down either way.
+- A part built again from the same files is the same to the last byte, whatever the page grouping in awaf is by then. The shop's parts built before 2026-12-27 are the known exception.
 - Everything the benchmark needs beyond the locked packages is in the `bench` dependency group. When a data file is missing, the command says which one, where it comes from and how to build it.
 
 ### AWAF-AI-BENCH: The reviewers are measured on moments and bursts anyone can check

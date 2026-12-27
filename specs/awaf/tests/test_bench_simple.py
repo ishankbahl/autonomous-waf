@@ -139,13 +139,13 @@ def test_the_set_kept_together_is_the_best_one_within_the_limit():
 
 
 def test_one_setting_catches_the_most_tools_and_hits_at_most_one_in_ten_thousand_over_all_sites():
-    camps = [{"id": "a", "tool": "x"}, {"id": "b", "tool": "x"}, {"id": "c", "tool": "y"}]
+    camps = [{"id": "a", "tool": "x"}, {"id": "b", "tool": "x"}, {"id": "c", "tool": "y"}, {"id": "d", "tool": "z"}]
 
     def curve(hit, catches):
         return {"hit": [hit.get(x, 0) for x in simple.LIMITS], "catches": catches}
     nothing = {name: curve({}, {}) for name in simple.CURVES}
-    # Of the 20,000 requests of both sites two may be stopped. That leaves 10 in five minutes, which misses b, and 20 in an hour, which misses nothing.
-    one = nothing | {"request limit, 5 minutes": curve({5: 3, 10: 2}, {"a": 11, "b": 9}), "request limit, 1 hour": curve({5: 3, 10: 3, 15: 3}, {"a": 21, "b": 21, "c": 21})}
+    # Of the 20,000 requests of both sites two may be stopped. That leaves 10 in five minutes, which misses b and d, and 20 in an hour, which misses only d. Only 15 in an hour catches d too, but it stops three.
+    one = nothing | {"request limit, 5 minutes": curve({5: 3, 10: 2}, {"a": 11, "b": 9}), "request limit, 1 hour": curve({5: 3, 10: 3, 15: 3}, {"a": 21, "b": 21, "c": 21, "d": 16})}
     two = nothing | {"request limit, 5 minutes": curve({}, {"c": 11}), "request limit, 1 hour": curve({}, {})}
     assert simple.one_setting(camps, [(5_000, one), (15_000, two)])["request limit"] == ["1 hour", 20]
 

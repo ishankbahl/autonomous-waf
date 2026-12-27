@@ -125,6 +125,15 @@ def test_less_than_half_of_an_attack_is_not_caught(part, monkeypatch):
     assert small(measure.measure("tune")[1])["caught"] == []
 
 
+@pytest.mark.parametrize(("visitors", "most", "caught"), [((5, 3, 2), 4, True), ((4, 3, 3), 3, False)])
+def test_half_of_an_attack_is_the_border(part, monkeypatch, visitors, most, caught):
+    # The limit stops only the busiest visitor, who sent five or four of the ten sign-ins.
+    guess = [r for i, n in enumerate(visitors) for r in sent(f"b{i}", 120, n, "tune-001", path="/login")]
+    save(part / "parts/tune", "small", sent("w", -5000), SCAN, guess, PEOPLE)
+    monkeypatch.setitem(ALERTS, "small", lambda: [alert(120, flag(120, path="/login"), limit=rules.Limit(most, 5, rules.Rule(paths=("/login",))))])
+    assert small(measure.measure("tune")[1])["caught"] == (["tune-001"] if caught else [])
+
+
 def test_normal_requests_hit_are_counted_from_the_moment_of_the_suggestion(scored):
     got = small(scored[1])
     # Normal requests: p1 one, p2 two, p3 seven, p4 eight. Hit: p2's two by the rule, and p3's sixth and seventh by the limit. p1 came before the rule.
@@ -217,6 +226,10 @@ def test_who_caught_what_over_two_sites():
     assert [(r["tool"], r["site"], r["ours"]) for r in by_site] == [("x", "quiet", 1.0), ("x", "small", 1.0), ("y", "small", 1.0), ("z", "quiet", 0.0), ("z", "small", 0.0)]
     # 2 and 3 only by us, 4 only by a simple method, 1 by both, 5 by nobody.
     assert beyond == {"ours only": 2, "simple only": 1, "both": 1, "neither": 1}
+    # Two limits together can stop an attack that neither stops alone. That is no catch of a single method.
+    theirs["quiet"]["beside"]["both"]["caught"] = ["5"]
+    tools, _, again = measure.tool_rows(camps, mine, theirs)
+    assert (tools[2]["beside"], again) == ({"both": 1.0}, beyond)
 
 
 def test_the_best_simple_method_is_one_single_method(scored):
@@ -294,6 +307,14 @@ def test_the_stage_lines_by_hand():
     assert others["whole attack in one incident, kept network"] == {"count": 0, "of": 1}
 
 
+def test_a_rule_that_holds_only_one_stage_is_not_one_rule_for_two():
+    mine = [{"caught": [], "alerts": [said(("1", "t-00/0"), ("2", "t-00/1"), covers={"t-00/0": 10, "t-00/1": 4})]}]
+    lines, _ = measure.stage_lines(CHAINS, mine)
+    assert lines["one rule for two or more stages"] == {"count": 0, "of": 1}
+    # 14 of the 30 requests of the whole attack are less than half.
+    assert lines["multi-stage attacks with a safe rule"] == {"count": 0, "of": 3}
+
+
 def test_stages_are_scored_without_fingerprints_first_and_then_with_them(part, monkeypatch, capsys):
     folder = part / "parts/stages-tune"
     save(folder, "small", sent("w", -5000), sent("x1", 60, 10, "t-00/0", ua="evil/1", ja4="t13"), sent("x2", 90, 10, "t-00/1", ua="evil/1", ja4="t13"), sent("p", 100, 4))
@@ -347,6 +368,22 @@ def test_the_real_scanners_in_a_log_are_labelled_by_the_written_rule(tmp_path, m
     }
 
 
+def test_a_newer_page_grouping_changes_nothing_in_what_is_built(tmp_path, monkeypatch):
+    # The fingerprints of the locked parts hold for the grouping of the day they were locked. The scorer groups the pages again itself.
+    monkeypatch.setattr(parts, "DATA", tmp_path)
+    monkeypatch.setattr(parts, "SITES", SITES)
+    (tmp_path / "crs").mkdir()
+    (tmp_path / "crs/restricted-files.data").write_text(".env\n", encoding="utf-8")
+    con = store.connect(memory="1GB", threads=1)
+    pages = {"/Record/12": "/Record/*", "/photo-12.jpg": "/photo-12.jpg", "/a/0123456789abcdef.js": "/a/*.js", "/order-2026-1": "/*", "/ab1234": "/*"}
+    con.execute("CREATE TABLE log AS SELECT TIMESTAMP '2026-03-02' AS ts, 'c' AS client, 'c' AS net, 'x' AS ua, 'GET' AS method, unnest(?) AS path, 'newer' AS tmpl, 200 AS status, false AS good_bot", [list(pages)])
+    con.execute(f"COPY log TO '{(tmp_path / 'small.parquet').as_posix()}' (FORMAT parquet)")
+    parts.load_normal(con, "small", "tune")
+    parts.save_mixed(con, "small", "tune", tmp_path, [(BEGIN, "a", "x", "GET", p, 404, "tune-000", None) for p in pages])
+    built = con.execute(f"SELECT path, tmpl, count(*) FROM '{(tmp_path / 'small.parquet').as_posix()}' GROUP BY ALL ORDER BY ALL").fetchall()
+    assert built == sorted((p, page, 2) for p, page in pages.items())
+
+
 def listed(name, tool, pages, source="flypaper"):
     return {"source": source, "campaign": name, "tool": tool, "pages": frozenset(pages), "kind": "scan"}
 
@@ -373,6 +410,28 @@ def test_a_tool_and_a_kit_are_only_ever_on_one_side():
         assert not pages[a] & pages[b]
     for cs in chosen.values():
         assert max(sum(c["tool"] == t for c in cs) for t in {c["tool"] for c in cs}) <= parts.MOST_CAMPAIGNS
+
+
+def test_tools_seen_before_the_split_are_only_tuned_on():
+    seen = [listed(t, t, ["/"]) for t in sorted(parts.SEEN)] + [listed("f", "from finch", ["/"], "finch"), listed("s", "in a staged attack", ["/"], sorted(parts.TUNE_STAGED)[0])]
+    side = parts.split(seen + [listed(f"{i}", f"tool {i}", ["/"]) for i in range(48)])
+    assert {side[c["tool"]] for c in seen} == {"tune"}
+    # 35% of the 60 tools are tuned on, and the rest is shared by the two locked parts.
+    assert sorted(side.values()) == ["final1"] * 20 + ["final2"] * 19 + ["tune"] * 21
+
+
+def test_a_page_seen_as_often_with_two_answers_gets_the_first_one_every_time(tmp_path, monkeypatch):
+    # With several threads DuckDB broke such a tie differently from run to run, and the same part came out with other bytes.
+    monkeypatch.setattr(parts, "DATA", tmp_path)
+    monkeypatch.setattr(parts, "SITES", SITES)
+    (tmp_path / "crs").mkdir()
+    (tmp_path / "crs/restricted-files.data").write_text(".env\n", encoding="utf-8")
+    con = store.connect(memory="2GB")
+    con.execute("SET threads = 4")
+    con.execute(f"""COPY (SELECT TIMESTAMP '2026-03-01' + to_milliseconds(i) AS ts, 'c' || (i // 100000) AS client, 'c' AS net, 'x' AS ua, 'GET' AS method, '/' || (i % 100000) AS path, '' AS tmpl,
+        301 + i // 100000 AS status, false AS good_bot FROM range(200000) r(i)) TO '{(tmp_path / 'small.parquet').as_posix()}' (FORMAT parquet)""")
+    known, _, _ = parts.load_normal(con, "small", "tune")
+    assert (len(known), set(known.values())) == (100_000, {301})
 
 
 def test_planting_keeps_the_order_and_answers_as_the_site_does():
