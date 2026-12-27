@@ -88,7 +88,7 @@ Not covered at all: somebody who already controls your own account on your compu
 
 **Checked by:** AWAF-HOSTILE-TEXT, AWAF-NO-AI-RULES, AWAF-CLAUDE-CODE, `test_visitor_text_stays_inside_its_field`, `test_fooled_reviewers_can_hold_a_message_back_but_not_change_the_rule`, `test_the_program_gets_the_question_whole_and_has_no_tools`, `test_an_answer_that_breaks_the_rules_is_dropped_and_the_other_two_decide`.
 
-**Not covered:** reviewers who are fooled can hold a message back. The burst is then only in the report and in the daily message. We tried one planted text on 59 attacks, and none was held back (`bench/RESULT.md`). It was an obvious text. A clever one may work. If this worries you, run without the AI: then every burst is sent.
+**Not covered:** reviewers who are fooled can hold a message back. The burst is then only in the report and in the daily message. We tried one planted text on 59 attacks, and none was held back (`bench/RESULT.md`). It was an obvious text. A clever one may work. If this worries you, run without the AI: then no reviewer can hold a message back. Small bursts, more than 6 attacks in an hour, and most repeats still get no message of their own, as [the page about watching](WATCH.md#what-it-sends-you) says.
 
 The counts can be faked too. The reviewers see how the visitors behaved, and an attacker who knows which counts can shape them:
 
