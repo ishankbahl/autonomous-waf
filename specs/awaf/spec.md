@@ -458,3 +458,26 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - Old and new answers are turned into a label the same way. The lower of the two old counts is the one to beat.
 - Nothing is asked twice for the same question, and a changed instruction is asked again. A stopped run carries on later, and a result is saved only when every answer is in.
 - `bench/busy.py` asks nothing unless told to.
+
+### AWAF-CONTAINER: A container with few rights
+**Verification:** test
+
+The tests read the Dockerfile. The workflow `container.yml` builds the image and tries it on GitHub.
+
+**Acceptance criteria:**
+- Every image it is built from is named with its digest, and every package with its hash. The package itself is installed from its own built wheel.
+- It runs as user 10001. It writes only to `/data` and `/tmp`, so it works with a read-only disk. It has no open port, and starting it needs no shell.
+- Only the files the build needs are sent to it.
+- The health check fails when no check has finished for 30 minutes. A container that has just started gets 3 hours.
+- Only a pushed version tag publishes the image, after every check in the workflow. It publishes the image that was checked and builds nothing.
+
+### AWAF-TERRAFORM: Always on in AWS, with the rights `awaf permissions` prints
+**Verification:** test
+
+The module is in `deploy/terraform`. The workflow `container.yml` also validates it, runs its own tests against a made-up AWS, and scans it.
+
+**Acceptance criteria:**
+- The task's role holds exactly the actions `awaf permissions` prints, and none that write. `kms:Decrypt` is added only for keys the user names.
+- No action has a `*`. Each `*` as a resource is explained in the module's README, and each skipped check of the scanner has its reason next to it.
+- The message address stays in a secret that the user made. Terraform gets the secret's name and never reads the address.
+- Nothing can connect to the task. It has a read-only disk and runs as the image's user. Its saved state is encrypted, and only the task can connect to it.

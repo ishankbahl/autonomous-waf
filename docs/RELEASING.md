@@ -16,6 +16,7 @@ A release is a pushed tag. The [package workflow](../.github/workflows/package.y
    | Environment name | `pypi` |
 
    There is no password or key to store. PyPI trusts this one workflow in this one repository.
+3. On GitHub, make a second environment, `ghcr`, with yourself as the required reviewer. It guards the container. Without a reviewer, GitHub publishes it without asking.
 
 ## Every release
 
@@ -32,7 +33,8 @@ A release is a pushed tag. The [package workflow](../.github/workflows/package.y
    git tag v0.3.0
    git push origin v0.3.0
    ```
-5. On GitHub, open the run of the package workflow and approve the `pypi` step.
+5. On GitHub, open the run of the package workflow and approve the `pypi` step. Open the run of the container workflow and approve the `ghcr` step.
+6. Only after the first release: on GitHub, open the package `autonomous-waf`, Package settings, and make it public. This can't be undone.
 
 ## Check that it worked
 
@@ -40,6 +42,7 @@ A release is a pushed tag. The [package workflow](../.github/workflows/package.y
 uvx autonomous-waf==0.3.0 demo
 gh release download v0.3.0 --pattern "*.whl"
 gh attestation verify autonomous_waf-0.3.0-py3-none-any.whl --repo ishankbahl/autonomous-waf
+gh attestation verify oci://ghcr.io/ishankbahl/autonomous-waf:0.3.0 --repo ishankbahl/autonomous-waf --signer-workflow ishankbahl/autonomous-waf/.github/workflows/container.yml
 ```
 
 ## Undo it
@@ -47,7 +50,8 @@ gh attestation verify autonomous_waf-0.3.0-py3-none-any.whl --repo ishankbahl/au
 A file on PyPI can't be replaced, and a version number can't be used twice.
 
 - **A bad release:** on PyPI, open the release and choose Yank. `pip` and `uv` then skip it unless somebody asks for exactly that version. Fix the problem and release the next number.
-- **A tag pushed by mistake, not approved yet:** reject the `pypi` step, then `git push origin :refs/tags/v0.3.0` and `git tag -d v0.3.0`.
+- **A tag pushed by mistake, not approved yet:** reject the `pypi` and `ghcr` steps, then `git push origin :refs/tags/v0.3.0` and `git tag -d v0.3.0`.
+- **A bad container:** delete that version on the package's page on GitHub, and release the next number. GitHub can restore it for 30 days, and doesn't delete a version with more than 5,000 downloads.
 - **The GitHub release page:** `gh release delete v0.3.0`. This doesn't touch PyPI.
 
 ## A new name
