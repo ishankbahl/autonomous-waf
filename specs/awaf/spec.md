@@ -52,10 +52,11 @@ Known limits: many visitors with a common browser name who send only a few forms
 **Acceptance criteria:**
 - 30 or more forms sent to one page within an hour are flagged when that is 3 times as many as in that page's busiest hour of the past week, even if no ten minutes stand out.
 - They count only from visitors for whom these forms are at least a third of all they ask for. Someone at work loads many pages between the forms.
+- 30 or more forms sent under one name by 12 or more visitors within an hour are flagged when that is 3 times as many as in the busiest hour of that name's family in the past week. This also works on a busy page, or when the forms go to several pages. It is not used for a name whose visitors mostly read.
 - Guessing that goes on for hours is one alert, also when a fast burst came first or midnight is in between.
 - It stays out of the usual traffic of the next days.
 
-Known limit: slower attacks, such as a few requests an hour for days, are mostly not seen.
+Known limits: slower attacks, such as a few requests an hour for days, are mostly not seen. Many visitors with a new name who slowly read pages look the same as a new search engine, so they are not flagged.
 
 ### AWAF-NO-AI-RULES: AI text never reaches a rule
 **Verification:** test

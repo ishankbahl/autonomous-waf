@@ -134,13 +134,14 @@ def summarise(con, day, events, bursts=()):
             inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, NULL AS one FROM cell_normal{only} GROUP BY {', '.join(cols)}, w"
         con.execute(f"INSERT INTO d_peak SELECT {d}, '{kind}', a, b, max(n), max(one) FROM ({inner}) GROUP BY a, b")
     con.execute(f"INSERT INTO d_peak SELECT {d}, 'refused', tmpl, NULL, max(n), NULL FROM (SELECT tmpl, sum(refused) AS n FROM cell_normal GROUP BY tmpl, w) WHERE n > 0 GROUP BY tmpl")
-    con.execute(f"INSERT INTO d_peak SELECT {d}, 'hour', method, tmpl, max(n), NULL FROM ({hourly('cell_normal')}) GROUP BY method, tmpl")
+    con.execute(f"INSERT INTO d_peak SELECT {d}, 'hour', method, tmpl, max(n), NULL FROM ({hourly('cell_normal', 'method, tmpl')}) GROUP BY method, tmpl")
+    con.execute(f"INSERT INTO d_peak SELECT {d}, 'fam_hour', fam, NULL, max(n), NULL FROM ({hourly('cell_normal', 'fam')}) WHERE fam IS NOT NULL GROUP BY fam")
 
 
-def hourly(rows):
-    """Forms sent to each page in the hour that ends with each window."""
-    return f"""SELECT w, method, tmpl, n AS now, sum(n) OVER (PARTITION BY method, tmpl ORDER BY w RANGE BETWEEN INTERVAL 50 MINUTE PRECEDING AND CURRENT ROW) AS n
-        FROM (SELECT w, method, tmpl, sum(n) AS n FROM {rows} WHERE method NOT IN ('GET', 'HEAD') GROUP BY ALL)"""
+def hourly(rows, cols):
+    """Forms sent to each page, or under each name, in the hour that ends with each window."""
+    return f"""SELECT w, {cols}, n AS now, sum(n) OVER (PARTITION BY {cols} ORDER BY w RANGE BETWEEN INTERVAL 50 MINUTE PRECEDING AND CURRENT ROW) AS n
+        FROM (SELECT w, {cols}, sum(n) AS n FROM {rows} WHERE method NOT IN ('GET', 'HEAD') GROUP BY ALL)"""
 
 
 def build_baseline(con, day, events="events", again_from=None, bursts=()):
@@ -236,24 +237,36 @@ def score_range(con, start, end, base, params=None, events="events"):
 def over_an_hour(con, start, end, base, p, events):
     """Guessing that stays too small in every ten minutes, but not over the hour. It must still be going on at that pace."""
     con.execute(f"CREATE OR REPLACE TEMP TABLE hour AS {rows_sql(events, f'e.ts >= {at(start - HOUR + TEN)} AND e.ts < {at(end)}')} AND e.method NOT IN ('GET', 'HEAD')")
+    # One person can send many forms at work, so a name needs many visitors. The busiest hour of its whole family counts, so an update is not new.
+    return [*by_the_hour(con, "method_tmpl", "b.kind = 'hour' AND b.a = h.method AND b.b = h.tmpl", 1, start, base, p, events),
+            *by_the_hour(con, "ua", "b.kind = 'fam_hour' AND b.a = h.fam", p["crowd_from"], start, base, p, events)]
+
+
+def by_the_hour(con, kind, before, people, start, base, p, events):
+    cols = ", ".join(GROUPS[kind])
+    same = " AND ".join(f"c.{k} = s.{k}" for k in GROUPS[kind])
     enough = f"least(n, now * 6) >= greatest({p['posts_from']}, {p['posts_over']} * (peak + 1))"
     con.execute(f"""CREATE OR REPLACE TEMP TABLE busy_hour AS SELECT * FROM (SELECT h.*, coalesce(b.peak, 0) AS peak
-        FROM ({hourly('(SELECT *, 1 AS n FROM hour)')}) h LEFT JOIN b_peak b ON b.kind = 'hour' AND b.a = h.method AND b.b = h.tmpl) WHERE w >= {at(start)} AND {enough}""")
+        FROM ({hourly('(SELECT *, 1 AS n FROM hour)', cols + (', fam' if kind == 'ua' else ''))}) h LEFT JOIN b_peak b ON {before}) WHERE w >= {at(start)} AND {enough}""")
     # A person at work loads pages between the forms. A tool may load the form before each try and one page after it.
-    con.execute(f"""CREATE OR REPLACE TEMP TABLE cur_hour AS WITH sent AS (SELECT c.* REPLACE (s.w AS w), c.w AS part, s.peak FROM busy_hour s JOIN hour c ON c.method = s.method AND c.tmpl = s.tmpl AND c.w BETWEEN s.w - INTERVAL 50 MINUTE AND s.w),
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE cur_hour AS WITH sent AS (SELECT c.* REPLACE (s.w AS w), c.w AS part, s.peak FROM busy_hour s JOIN hour c ON {same} AND c.w BETWEEN s.w - INTERVAL 50 MINUTE AND s.w),
             who AS (SELECT DISTINCT w, client FROM sent), everything AS (SELECT o.w, client, count(*) AS total FROM {events} e JOIN who o USING (client) WHERE e.ts >= o.w - INTERVAL 50 MINUTE AND e.ts < o.w + INTERVAL 10 MINUTE GROUP BY ALL)
-        SELECT s.* FROM sent s JOIN everything a ON a.w = s.w AND a.client = s.client QUALIFY 3 * count(*) OVER (PARTITION BY s.w, s.client, s.method, s.tmpl) >= a.total""")
-    con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_hour AS SELECT 'method_tmpl' AS kind, w, {keys_of('method_tmpl')}, n, 0 AS probes, FALSE AS newagent, FALSE AS crowd, TRUE AS posts, peak, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)) AS volume
-        FROM (SELECT w, method, tmpl, any_value(peak) AS peak, count(*) AS n, count(*) FILTER (part = w) AS now FROM cur_hour GROUP BY w, method, tmpl) WHERE {enough}""")
-    busiest = {tuple(k): n for *k, n in con.execute("SELECT w, method, tmpl, max(n) FROM (SELECT w, method, tmpl, count(*) AS n FROM cur_hour GROUP BY w, method, tmpl, part) GROUP BY ALL").fetchall()}
-    flags = scored(con, "method_tmpl", base, p, "strong_hour", "cur_hour")
+        SELECT s.* FROM sent s JOIN everything a ON a.w = s.w AND a.client = s.client QUALIFY 3 * count(*) OVER (PARTITION BY s.w, s.client, {', '.join('s.' + k for k in GROUPS[kind])}) >= a.total""")
+    if kind == "ua":
+        # A name whose visitors mostly read describes the readers too, so only the page can tell the forms apart.
+        con.execute(f"""DELETE FROM cur_hour WHERE (w, ua) IN (SELECT o.w, o.ua FROM (SELECT w, ua, count(*) AS n FROM cur_hour GROUP BY w, ua) o JOIN {events} e ON e.ua = o.ua
+            AND e.ts >= o.w - INTERVAL 50 MINUTE AND e.ts < o.w + INTERVAL 10 MINUTE GROUP BY o.w, o.ua HAVING count(*) > 2 * any_value(o.n))""")
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_hour AS SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, FALSE AS newagent, {people > 1} AS crowd, TRUE AS posts, peak, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)) AS volume
+        FROM (SELECT w, {cols}, any_value(peak) AS peak, count(*) AS n, count(*) FILTER (part = w) AS now, count(DISTINCT client) AS clients FROM cur_hour GROUP BY w, {cols}) WHERE clients >= {people} AND {enough}""")
+    busiest = {tuple(k): n for *k, n in con.execute(f"SELECT w, {cols}, max(n) FROM (SELECT w, {cols}, count(*) AS n FROM cur_hour GROUP BY w, {cols}, part) GROUP BY ALL").fetchall()}
+    flags = scored(con, kind, base, p, "strong_hour", "cur_hour", "(SELECT *, 1 AS n FROM cur_hour)")
     for f in flags:
         f.since = f.window - HOUR + TEN
-        f.facts["busiest"] = busiest[f.window, f.keys["method"], f.keys["tmpl"]]
+        f.facts["busiest"] = busiest[(f.window, *f.keys.values())]
     return flags
 
 
-def scored(con, kind, base, p, strong="strong", rows="cur"):
+def scored(con, kind, base, p, strong="strong", rows="cur", cells="cells"):
     cols = GROUPS[kind]
     same = " AND ".join(f"c.{k} IS NOT DISTINCT FROM s.{k}" for k in cols)
     if not con.execute(f"SELECT count(*) FROM {strong} WHERE kind = '{kind}'").fetchone()[0]:
@@ -262,9 +275,9 @@ def scored(con, kind, base, p, strong="strong", rows="cur"):
     who = cols[0] if kind in ("client", "ua", "ua_tmpl", "ja4", "ja4_tmpl") else None
     focus = "1"
     if who and len(cols) == 1:
-        focus = f"(SELECT max(x) FROM (SELECT sum(n) AS x FROM cells c WHERE c.w = s.w AND {same} GROUP BY c.tmpl)) / s.n"
+        focus = f"(SELECT max(x) FROM (SELECT sum(n) AS x FROM {cells} c WHERE c.w = s.w AND {same} GROUP BY c.tmpl)) / s.n"
     elif who:
-        focus = f"s.n / (SELECT sum(n) FROM cells c WHERE c.w = s.w AND c.{who} IS NOT DISTINCT FROM s.{who})"
+        focus = f"s.n / (SELECT sum(n) FROM {cells} c WHERE c.w = s.w AND c.{who} IS NOT DISTINCT FROM s.{who})"
     cur = con.execute(f"""
         WITH t AS (SELECT s.w, {', '.join('s.' + k for k in KEYS)}, any_value(s.n) AS n, count(DISTINCT c.client) AS clients, any_value(s.probes) AS probes, any_value(s.peak) AS peak, any_value(s.volume) AS volume,
                 any_value(s.newagent)::INT AS newagent, any_value(s.posts)::INT AS posts, any_value(s.crowd)::INT AS crowd, count(DISTINCT c.net) AS nets, count(DISTINCT c.path) AS paths, count(DISTINCT c.ua) AS uas, avg(c.unseen::INT) AS unseen, coalesce(avg((c.status >= 400)::INT), 0) AS errors,
@@ -309,7 +322,10 @@ def merge(con, flags):
         taken = fold(con, w, group, taken)
         kept.extend(taken)
         # What this window already shows by itself needs no second alert for the hour.
-        kept.extend(f for f in both if f.since and not told(con, w, f, taken))
+        for f in sorted((f for f in both if f.since), key=lambda f: (-f.score, -f.n, f.kind, str(f.keys))):
+            if not told(con, w, f, taken):
+                taken.append(f)
+                kept.append(f)
     return kept
 
 
