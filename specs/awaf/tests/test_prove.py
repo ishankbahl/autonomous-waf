@@ -44,7 +44,7 @@ COVERS = [*prove.DETECTOR, "bench/final/*.json"]
 def test_good_result_is_done_and_shows_every_tool_and_site(repo):
     evidence.save("detection", COVERS, "score", found())
     state, text, table = b()
-    assert state == "DONE" and "failed-request limit" in text
+    assert state == "DONE" and "failed-request limit" in text and "60 tools in the whole benchmark" in text
     assert sum(line.startswith("| shop | t") and "| fast |" in line for line in table) == 40
     assert "| shop | t1 | 3 | 0.90 | 0.30 |" in table
     assert "| stages joined | 8 of 10 (80%) | at least 50% |" in table

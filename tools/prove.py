@@ -134,7 +134,7 @@ def b_detection(_):
     need(sorted((r["tool"], r["attacks"]) for r in rows) == sorted(summed(found["per_site"]).items()), "the table by site doesn't add up to the table by tool")
     missed, lines = missed_marks(found, best)
     table = detection_table(found, best) + lines
-    text = f"{len(rows)} tools in the locked part. Ours {ours:.0%}, best simple method ({best}) {means[best]:.0%}, difference {gap:+.0%} (95% range {low:+.0%} to {high:+.0%})"
+    text = f"{len(rows)} tools and {sum(r['attacks'] for r in rows)} attacks in the locked part, {found['tools_in_benchmark']} tools in the whole benchmark. Ours {ours:.0%}, best simple method ({best}) {means[best]:.0%}, difference {gap:+.0%} (95% range {low:+.0%} to {high:+.0%})"
     if not missed:
         return "DONE", text, table
     tries = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((evidence.ROOT / "bench" / "tries").glob("*.json"))]
