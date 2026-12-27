@@ -258,6 +258,7 @@ One visitor must not be able to stop the tool with an odd request, and nobody sh
 - Every file in the log folder is read, or refused with one of the tool's own messages.
 - A line that cannot be read, or whose clock is before 2006 or more than two days ahead, is left out. The report says how many there were.
 - A file that is not an AWS log is left out. The report names it.
+- On Windows, a file whose name ends in a dot or a space is left out and named, because Windows would open another file in its place.
 - Brackets, stars and question marks in a file or folder name never make the tool read another file, also when they are in the name of the log folder itself. On Linux and Mac, a file with such a name that cannot be opened because of a backslash in a name is refused by name.
 - A gzip file is known by its content, not its name. Lines may end in any of the usual ways, also mixed in one file.
 - A gzip file that cannot be unpacked or does not match its own checksum, a broken file of records joined on one line, or a file with a record over 16 MB stops `awaf start` with a message that names it. `awaf watch` leaves that file out and reads the others.

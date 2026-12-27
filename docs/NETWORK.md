@@ -12,7 +12,7 @@ awaf has no usage statistics, no crash reports and no update check. The project 
 
 | Place | When | What for, and what is sent | How to avoid it |
 |---|---|---|---|
-| `sts.<region>.amazonaws.com` | `awaf start` without a folder, `awaf watch` | Asks which AWS account you are signed in to. If your profile uses a role, it also asks for that role's short-lived keys. | Copy the logs yourself and run `awaf start FOLDER` |
+| `sts.<region>.amazonaws.com` | `awaf start` without a folder, `awaf watch`, and anything with `--bedrock` | Asks which AWS account you are signed in to. If your profile uses a role, it also asks for that role's short-lived keys. | Copy the logs yourself and run `awaf start FOLDER` |
 | `cloudfront.amazonaws.com` | the same | Asks which sites a firewall protects, and where their access logs are saved. | the same |
 | `wafv2.<region>.amazonaws.com` | the same | Lists your firewalls and where each one saves its logs. This is asked in every region, because a firewall can be in any of them. | the same |
 | `logs.<region>.amazonaws.com` | the same | Asks where CloudFront delivers its logs, and reads firewall logs that are kept in CloudWatch. | the same |

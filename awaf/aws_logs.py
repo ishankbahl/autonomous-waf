@@ -1,5 +1,6 @@
 # Reads AWS firewall and access logs from a folder into one events table (2026-12-25)
 import gzip
+import os
 import pathlib
 import re
 import zlib
@@ -87,8 +88,14 @@ def kind(path):
     return "alb" if re.match(ALB, line) else None
 
 
-def log_files(folder):
-    return [p for p in pathlib.Path(folder).rglob("*") if p.is_file() and not p.name.startswith(".") and not p.name.endswith(".part")]
+# Windows opens "a.log" when asked for "a.log.", so a file with such a name would count another one twice.
+def out_of_reach(path):
+    return os.name == "nt" and (path.name.endswith((".", " ")) or not path.is_file() and not path.is_dir())
+
+
+def log_files(folder, reachable=True):
+    named = [p for p in pathlib.Path(folder).rglob("*") if not p.name.startswith(".") and not p.name.endswith(".part")]
+    return [p for p in named if (p.is_file() and not out_of_reach(p) if reachable else out_of_reach(p))]
 
 
 def sort_files(folder):
@@ -320,7 +327,7 @@ def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=(), un
 
 def prepare(con, folder, found, site, notes, until=None):
     known = {p for files in found.values() for p in files}
-    if others := [p.name for p in log_files(folder) if str(p) not in known]:
+    if others := [p.name for p in log_files(folder) + log_files(folder, reachable=False) if str(p) not in known]:
         notes.append(note("unread_files", n=amount(len(others), "file"), names=some(others)))
     firewall = "waf" in found or "waf_joined" in found
     lost = read_access(con, found)
