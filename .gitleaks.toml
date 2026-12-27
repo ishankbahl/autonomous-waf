@@ -1,4 +1,4 @@
-# Lets one made-up test key through the secret scan (2026-12-27)
+# Lets two made-up test keys through the secret scan (2026-12-27)
 [extend]
 useDefault = true
 
@@ -6,3 +6,8 @@ useDefault = true
 description = "The made-up key in specs/awaf/tests/test_alerts.py"
 regexTarget = "secret"
 regexes = ['''^0123456789abcdef0123456789abcdef$''']
+
+[[allowlists]]
+description = "The made-up key in specs/awaf/tests/test_settings.py"
+regexTarget = "secret"
+regexes = ['''^R0123456789ABCDEF0123456789ABCDE$''']
