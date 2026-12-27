@@ -7,8 +7,8 @@ from functools import cache
 from importlib.resources import files
 from itertools import combinations
 
-from awaf.detect import inside, newer_sql
-from awaf.store import family_sql
+from awaf.detect import DEFAULTS, inside, newer_sql
+from awaf.store import browser_sql, family_sql
 
 MAX_HIT_SHARE = 0.0001
 MIN_COVER = 0.8
@@ -22,7 +22,8 @@ SECTIONS = 100
 MINUTES = 5
 STEPS = (1000, 500, 300, 200, 100, 50, 30, 20, 15, 10)
 # Names that many real visitors share, or that a crawler gives itself: not enough for a rule of their own.
-SHARED_NAME = "regexp_matches(coalesce({0}, '-'), '^Mozilla/|^Opera/|^-?$') OR regexp_matches({0}, '(?i)bot|crawl|spider|slurp|scrap|https?://|[(]\\+')"
+CRAWLER = "regexp_matches({0}, '(?i)bot|crawl|spider|slurp|scrap|https?://|[(]\\+')"
+SHARED_NAME = "regexp_matches(coalesce({0}, '-'), '^Mozilla/|^Opera/|^-?$') OR " + CRAWLER
 # On a site with fewer requests a week than this, a replay without a single hit still doesn't prove that a rule is safe.
 QUIET = 3 / MAX_HIT_SHARE
 QUIET_LEAST = 20
@@ -200,6 +201,25 @@ def known_name(con, ua):
     return con.execute(f"SELECT count(*) > 0 FROM hist WHERE fam = (SELECT {family_sql('x')} FROM (SELECT ?::VARCHAR AS x))", [ua]).fetchone()[0]
 
 
+def only_sends(con, total):
+    """Whether nearly all of it is forms sent to one page, in far bigger numbers than that page got at any time last week."""
+    row = con.execute("""SELECT sum(w.n), max(w.n), coalesce(any_value(b.peak), 0)
+        FROM (SELECT method, tmpl, w, count(*) AS n FROM suspects WHERE method NOT IN ('GET', 'HEAD') GROUP BY ALL) w
+        LEFT JOIN b_peak b ON b.kind = 'method_tmpl' AND b.a = w.method AND b.b = w.tmpl GROUP BY w.method, w.tmpl ORDER BY 1 DESC LIMIT 1""").fetchone()
+    return row is not None and row[0] >= MIN_COVER * total and row[1] >= DEFAULTS["posts_over"] * (row[2] + 1)
+
+
+def one_tool(con, ua):
+    """Whether many visitors at once share a name this site never saw and do what readers don't; it is neither a browser nor a crawler that says who it is."""
+    if ua in (None, "", "-") or known_name(con, ua):
+        return False
+    visitors, total, broken = con.execute("SELECT count(DISTINCT client), count(*), avg((unseen OR coalesce(status >= 400, FALSE))::INT) FROM suspects").fetchone()
+    # Visitors who read a few pages each may be the site's own new app.
+    if visitors < SWARM or not (total < 2 * visitors or broken >= MIN_BROKEN or only_sends(con, total)):
+        return False
+    return not con.execute(f"SELECT {browser_sql('x')} OR {CRAWLER.format('x')} FROM (SELECT ?::VARCHAR AS x)", [ua]).fetchone()[0]
+
+
 @cache
 def known_names():
     return tuple(files("awaf").joinpath("sensitive_names.txt").read_text(encoding="utf-8").split("\n")[:-1])
@@ -261,16 +281,15 @@ def candidates(con, total):
     if asn and n >= MIN_COVER * total and con.execute("SELECT coalesce(sum(n) FILTER (asn IS NOT NULL) / sum(n), 0) FROM hist").fetchone()[0] >= MIN_ASN_SHARE:
         parts.append({"asn": asn})
     ua = next((p["ua"] for p in parts if "ua" in p), None)
-    shared = ua is None or shared_name(con, ua)
+    visitors = con.execute("SELECT count(DISTINCT client) FROM suspects").fetchone()[0]
+    swarm = one_tool(con, ua)
+    shared = ua is None or (shared_name(con, ua) and not swarm)
     if len(top) > 3:
         parts += [{"parts": p} for p in dict.fromkeys((pieces(con, total), pieces(con, total, ua) if ua else ())) if p]
     out = []
-    visitors = con.execute("SELECT count(DISTINCT client) FROM suspects").fetchone()[0]
     pages = {"paths", "prefix", "parts"}
     # A browser or crawler name comes back next week, so it may only be stopped on pages this site does not have.
     used = [p for p in parts if pages & set(p) and in_use(con, Rule(**p))]
-    # Many visitors with one request each and a name this site never saw are one tool spread over many addresses.
-    swarm = visitors >= SWARM and total < 2 * visitors and not shared and not known_name(con, ua)
     few = broken < MIN_BROKEN and total < 10 * visitors and not swarm
     for k in range(1, len(parts) + 1):
         for combo in combinations(parts, k):
@@ -419,7 +438,7 @@ def suggest(con, flag, base, handled=(), fits=None, events="events"):
     names, known = names_rule(con, base, events, fits)
     if names and known.covers >= MIN_COVER:
         return names, known
-    if rule and (rule.ja4 is not None or rule.asn is not None or (rule.ua is not None and not shared_name(con, rule.ua))):
+    if rule and (rule.ja4 is not None or rule.asn is not None or (rule.ua is not None and (not shared_name(con, rule.ua) or one_tool(con, rule.ua)))):
         return rule, rep
     if rule and flag.n < MANY_EACH * flag.facts["clients"]:
         return rule, rep

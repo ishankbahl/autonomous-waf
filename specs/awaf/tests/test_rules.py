@@ -135,3 +135,30 @@ def test_listed_names_match_the_letters_aws_would_match():
     for grouped in (False, True):
         cond, vals = rules.Rule(listed=(".kube/",)).sql(grouped=grouped)
         assert con.execute(f"SELECT path FROM events WHERE ua = 'x' AND {cond}", vals).fetchall() == [("/.KuBe/config",)]
+
+
+def crowd(ua, method="POST", n=240, clients=40):
+    pages = (lambda i: "/signin") if method == "POST" else (lambda i: ("/", "/search")[i % 2])
+    usual = [(DAY - timedelta(hours=h), f"10.1.{h}", CHROME, "POST", "/signin", 200) for h in range(1, 168)]
+    sent = [(ts, client, name, method, path, status) for ts, client, name, _, path, status in scan(ua, n, clients, pages, status=200)]
+    return run.run(site(usual + sent), DAY, 1)
+
+
+# Traces: AWAF-SPREAD
+def test_a_name_this_site_never_saw_on_many_visitors_who_only_send_forms_is_a_rule_of_its_own():
+    for ua in ("collector/2.0", "Mozilla/5.0 (compatible; Gather/8.7)"):
+        alerts = crowd(ua)
+        assert [a.rule for a in alerts] == [rules.Rule(ua=ua)] and alerts[0].replay.normal_hits == 0
+
+
+# Traces: AWAF-SPREAD
+def test_many_visitors_who_only_read_with_a_new_name_may_be_the_sites_own_app():
+    for ua in ("collector/2.0", "Mozilla/5.0 (compatible; Gather/8.7)"):
+        alerts = crowd(ua, "GET")
+        assert alerts and all(a.rule is None for a in alerts)
+
+
+# Traces: AWAF-SPREAD
+def test_a_browser_or_crawler_name_on_many_visitors_is_never_a_rule_of_its_own():
+    for ua in ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Newbrowser/3.0 Chrome/140.0.0.0 Safari/537.36", "Mozilla/5.0 (compatible; Newbot/1.0; +https://example.com/bot)"):
+        assert all(a.rule is None or a.rule.ua is None for a in crowd(ua))
