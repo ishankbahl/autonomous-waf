@@ -39,7 +39,7 @@ Our first test was on 2026-12-25, with 60 recorded attacks in the log of one sit
 We did go on. awaf now has [a new way to find bursts](CHANGELOG.md), and a new, larger test, with a part that is never used for tuning, is being run now. There is no comparison with AWS Managed Rules, Amazon's IP reputation list or Bot Control. AWS runs those on live requests and doesn't publish the exact rules, so nobody can run them on old public logs.
 <!-- end of benchmark -->
 
-If your site has no limit on failed requests yet, [start with that](docs/QUESTIONS.md#isnt-a-simple-rate-limit-enough).
+If your site has no limit on failed requests yet, [start with that](docs/QUESTIONS.md#isnt-a-simple-rate-limit-enough). A rate rule in AWS WAF can't count failed requests, so that page also says what to do if AWS WAF is all you have.
 
 ## What you need
 
