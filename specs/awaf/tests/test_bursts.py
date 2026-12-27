@@ -532,6 +532,18 @@ def test_a_few_early_requests_cannot_take_the_rule_away(early, known):
 
 
 # Traces: AWAF-REPLAY
+@pytest.mark.parametrize("checks", [9, 14, 49])
+def test_a_rule_that_leaves_a_small_partner_alone_goes_first(checks):
+    scan = tls_scan("acme-scan/1.0", TOOL_TLS, n=600, clients=20, path=lambda i: f"/{chr(97 + i % 26)}{chr(97 + i // 26)}/{chr(97 + i * 7 % 26)}{chr(97 + i % 23)}")
+    partner = [*answered(["/status"], checks, "acme-scan/1.0", TOOL_TLS, method="HEAD"), *answered(["/search"], 4, "acme-scan/1.0", TOOL_TLS)]
+    found = run.run(busy(tls_site([*scan, *partner])), DAY, 1)
+    assert found and found[0].flag.n == 600 and found[0].rule and found[0].replay.covers == 1
+    if checks >= 10:
+        assert found[0].rule.method == "GET" and found[0].replay.normal_hits == 4
+        assert not any("small partner" in s for s in found[0].notes)
+
+
+# Traces: AWAF-REPLAY
 @pytest.mark.parametrize("own, others, harm, left", [(49, 0, 0, 49), (50, 0, 1, 0), (49, 10, 0, 49), (50, 10, 50 / 60, 0), (5, 95, 0, 0)])
 def test_the_bursts_own_look_counts_on_a_page_from_fifty_on(own, others, harm, left):
     con = duckdb.connect()

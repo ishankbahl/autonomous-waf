@@ -447,14 +447,19 @@ def draft(con, flag, base, handled=(), fits=None, events="events", p=DEFAULTS):
         return None, None
     tests = [t for t in zip(rules, replay(con, rules, base["days"], handled), strict=True) if t[1].covers >= MIN_COVER]
     good = sorted((t for t in tests if t[1].passed), key=lambda t: (t[1].normal_hits > 0, t[0].size(), t[1].normal_hits, -t[1].covers))
-    own = None
+    own = second = None
     for rule, rep in good:
         # The hits of a rule that is already in are not counted above, but its pages still count.
         if rep.normal_hits or handled:
             own = own or own_look(con, total)
             rep.worst_page_share, rep.own_hits = page_harm(con, rule, base, own)
-        if rep.passed:
+        if rep.passed and not rep.own_hits:
             return rule, rep
+        # The visitors it takes for the attacker can be real ones, and a narrower rule may leave them alone.
+        if rep.passed and not second:
+            second = rule, rep
+    if second:
+        return second
     if not tests:
         return None, None
     rule, rep = min(tests, key=lambda t: t[1].normal_hits)
