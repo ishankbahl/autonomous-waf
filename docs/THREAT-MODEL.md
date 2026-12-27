@@ -101,7 +101,7 @@ The counts can be faked too. The reviewers see how the visitors behaved, and an 
 
 The reviewers are told that each count can be faked and that no single one settles it. One gap stays open on purpose. Somebody who copies pages slowly, from ten addresses or fewer on one or two networks, only reads pages that work and does no other harm, looks the same as a customer's own export. That burst is in the daily message and the report, but no message is sent at once.
 
-Private text can also reach the AI. Addresses, emails, long numbers and random codes are blanked out (`test_private_looking_text_does_not_go_to_the_reviewers`), but a name in a page address is not recognized.
+Private text can also reach the AI. Addresses, emails, numbers of 7 or more digits and most random codes are blanked out (`test_private_looking_text_does_not_go_to_the_reviewers`, `test_account_numbers_and_short_codes_do_not_go_to_the_reviewers`). A shorter number is blanked only after a word such as `customer` or `account`, and a name in a page address is not recognized.
 
 ### The messages
 

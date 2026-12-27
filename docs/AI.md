@@ -19,7 +19,14 @@ The summary goes to Anthropic, or to Amazon Bedrock if you choose that. It holds
 - how its visitors behaved, as counts, such as how many were refused and then got in
 - the times and counts of earlier bursts, if this one looks like part of a longer attack
 
-Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It can't recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that.
+Anything after a `?` in a page address is left out. Before the rest is sent, awaf blanks out:
+
+- visitor addresses and emails
+- numbers of 7 or more digits, such as account and phone numbers, and sort codes such as 20-00-00
+- shorter numbers, from 3 digits up, after a word such as `customer`, `account` or `order`
+- random codes of 12 or more letters and digits, and about half of the ones with 8 to 11
+
+It misses some private text. A number of 6 digits or fewer after any other word is sent, such as `/find/482133`. So is a person's name, such as `/users/jane-smith`. Check that your company is fine with that.
 
 Small bursts, with under 50 requests and no safe rule or limit, are not sent.
 

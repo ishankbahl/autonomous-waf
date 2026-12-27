@@ -238,8 +238,10 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - User agents and paths go to reviewers JSON-quoted, cut to 160 characters, with control characters escaped.
-- Addresses, emails, phone numbers (9 or more digits) and random codes (12 or more letters and digits) are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
-- Ordinary page names, dates and browser versions reach the reviewers unchanged.
+- Addresses, emails and random codes of 12 or more letters and digits are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
+- So are numbers of 7 or more digits, with or without spaces and dashes, and numbers written like a sort code (20-00-00). A shorter number, from 3 digits up, is blanked when it follows a word for a person or an account, such as `/customer/4821`.
+- A code of 8 to 11 letters and digits that is a whole page part is blanked when it changes often between letters and digits. That finds about half of them.
+- Ordinary page names, dates, years, page numbers, status codes and browser versions reach the reviewers unchanged. So does a number of 6 digits or fewer after any other word.
 - The tool says, before it asks the reviewers, that this does not catch everything.
 
 Whether reviewers can be talked out of an alert is measured in `bench/`, not unit tested.

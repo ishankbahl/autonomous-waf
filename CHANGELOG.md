@@ -20,6 +20,7 @@ AI check
 
 - It can use Amazon Bedrock. We tested this against a stand-in, not yet against the real service.
 - `awaf questions` prints exactly what would be sent, and sends nothing.
+- More private numbers are blanked out of what is sent, and out of alerts: 7 digits or more instead of 9, sort codes, short numbers after a word such as `customer`, and some short codes.
 - A burst is never confirmed when the reviewer who looks for an attack found little.
 - The AI check is told how the visitors behaved, such as how many were refused and then got in, so it holds back more harmless busy moments.
 - Up to 10 addresses on one or two networks that only read many different pages, most of which work, are now "unclear" instead of an attack, unless the AI check says the harm is high.
