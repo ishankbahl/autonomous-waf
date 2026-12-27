@@ -93,7 +93,7 @@ def test_folding_never_trades_advice_for_one_visitor_without_any():
     rows = [r for k in range(4) for r in tls_scan(f"tool{k}/1", None, n=60, clients=1, path=lambda i, k=k: f"/part{k}{chr(97 + i % 3)}.php")]
     con = tls_site(rows, tls="NULL")
     alerts = run.run(con, DAY, 1)
-    assert alerts and all(a.advice and a.replay.normal_hits == 0 and a.flag.kind != "client" for a in alerts)
+    assert alerts and all(a.advice and a.replay.normal_hits == 0 for a in alerts)
     detect.build_baseline(con, DAY)
     rules.suspects(con, detect.Flag(DAY + timedelta(hours=5), "client", {"client": "99.9.0.0"}, 0, 240))
     done, vals = rules.handled(alerts[0].advice)

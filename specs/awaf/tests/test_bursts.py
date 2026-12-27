@@ -65,6 +65,15 @@ def test_one_visitor_who_asks_often_for_a_few_missing_pages_is_one_alert():
     assert [a.flag.kind for a in found] == ["client"]
 
 
+# Traces: AWAF-FLAG
+@pytest.mark.parametrize("n, told", [(140, 1), (90, 0)])
+def test_one_visitor_who_loads_one_page_all_the_time_is_flagged(n, told):
+    # Others read more than that in ten minutes, but every page once.
+    readers = [(DAY - timedelta(days=d) + h * HOUR + timedelta(seconds=i), f"10.3.0.{h}", USUAL, "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(6) for i in range(150)]
+    found = alerts([*readers, *tls_scan(USUAL, None, n=n, clients=1, path=lambda i: "/search", status=200)])
+    assert len(found) == told and all(a.advice for a in found)
+
+
 # Traces: AWAF-REPLAY
 def test_requests_without_a_browser_name_do_not_count_as_covered():
     cond, vals = rules.Rule(ua="tool/1").sql()
@@ -74,6 +83,17 @@ def test_requests_without_a_browser_name_do_not_count_as_covered():
 def forms(n, clients, day=0):
     """A burst of forms from visitors who send one or two each, on a page where people sign in every hour."""
     return [(ts, client, ua, "POST", "/signin", 200, None) for ts, client, ua, *_ in tls_scan(USUAL, None, n=n, clients=clients, at=DAY + day * 24 * HOUR + 5 * HOUR)]
+
+
+# Traces: AWAF-SPREAD
+def test_one_visitor_who_fills_a_cart_is_left_alone():
+    carts = [(DAY + timedelta(seconds=30 * i), f"10.2.0.{i % 200}", USUAL, "POST", "/cart", 200, None) for d in range(-7, 1) for i in range(d * 2880 + 600, d * 2880 + 720)]
+    shopper = [(ts, client, ua, "POST", "/cart", 200, None) for ts, client, ua, *_ in tls_scan(USUAL, None, n=30, clients=1)]
+    assert alerts([*carts, *shopper]) == []
+    # The same page with 90 forms more is still flagged, whoever sends them.
+    for clients in (1, 45):
+        more = [(ts, client, ua, "POST", "/cart", 200, None) for ts, client, ua, *_ in tls_scan(USUAL, None, n=90, clients=clients)]
+        assert len(alerts([*carts, *more])) == 1
 
 
 # Traces: AWAF-ONE-ALERT

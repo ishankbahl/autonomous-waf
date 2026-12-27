@@ -34,6 +34,8 @@ DEFAULTS = {
     "posts_from": 30,
     "posts_over": 3,
     "day_from": 100,
+    # One page every six seconds for ten minutes is more than a person at work loads or sends.
+    "one_from": 100,
 }
 
 GROUPS = {
@@ -235,8 +237,8 @@ def score_range(con, start, end, base, params=None, events="events"):
             LEFT JOIN b_peak r ON r.kind = 'refused' AND r.a = known.tmpl
             LEFT JOIN update_ja4 u ON u.w = g.w AND u.ja4 = g.ja4),
         v AS (SELECT * EXCLUDE (before), (kind = 'method_tmpl' AND method NOT IN ('GET', 'HEAD') AND n >= {p['posts_from']}
-                AND (greatest(n / (before + 1), one / (one_before + 1)) >= {p['posts_over']} OR (clients >= {p['crowd_from']} AND usual > 0 AND n > before AND n >= {p['fails_over']} * (usual + 1)))) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
-        SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), least(2, coalesce(refusals, 0)), CASE WHEN kind = 'method_tmpl' THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
+                AND (n >= {p['posts_over']} * (before + 1) OR (clients >= {p['crowd_from']} AND usual > 0 AND n > before AND n >= {p['fails_over']} * (usual + 1)))) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
+        SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), least(2, coalesce(refusals, 0)), CASE WHEN kind = 'method_tmpl' AND one >= {p['one_from']} THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
         FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd OR refusals IS NOT NULL""")
     flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_longer(con, start, end, base, p, events)
     return sorted(flags, key=lambda f: (f.window, *strongest(f)))
