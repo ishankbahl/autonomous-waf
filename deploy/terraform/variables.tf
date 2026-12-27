@@ -122,7 +122,7 @@ variable "cpu" {
 }
 
 variable "memory" {
-  description = "Memory for the task in MiB. A busy site needs 8192 with cpu 1024, as awaf may use up to 6 GB while it reads the first week."
+  description = "Memory for the task in MiB. awaf gives its database half of this, and at most 4 GB. A busy site needs 8192 with cpu 1024 while awaf reads the first week."
   type        = number
   default     = 4096
   validation {
@@ -138,6 +138,16 @@ variable "cpu_architecture" {
   validation {
     condition     = contains(["X86_64", "ARM64"], var.cpu_architecture)
     error_message = "Pick X86_64 or ARM64."
+  }
+}
+
+variable "log_form" {
+  description = "json: one JSON object per line, and each finding with its whole rule. text: plain lines, without findings."
+  type        = string
+  default     = "json"
+  validation {
+    condition     = contains(["json", "text"], var.log_form)
+    error_message = "Pick json or text."
   }
 }
 

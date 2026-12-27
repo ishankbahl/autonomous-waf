@@ -53,6 +53,8 @@ It finds your firewall and its logs, and says how much it would copy and the mos
 | `awaf rules` | About a week after you add a rule, once `awaf start` has copied the new logs: says what the rule has counted and [what to do next](docs/RULES.md) |
 | `awaf alerts` | Sets up where messages go: Slack, PagerDuty, email or any https address |
 | `awaf watch` | Checks the newest logs every 5 minutes and sends a message when a burst starts |
+| `awaf settings FILE` | Checks a [settings file](docs/SETTINGS.md), which lets one `awaf watch` look after several firewalls |
+| `awaf health` | Says if `awaf watch` is still running and reading the logs, for a monitor |
 | `awaf questions` | Prints, word for word, what the AI check would send about the first burst in the sample, and sends nothing. [Other bursts and your own logs](docs/AI.md#what-it-sends) |
 | `awaf permissions` | Prints the AWS policy it needs |
 
@@ -88,6 +90,7 @@ The code is plain Python in the `awaf` folder, so your team can read it first.
 - [From a suggested rule to one that stops an attack](docs/RULES.md)
 - [Keep it watching](docs/WATCH.md): the messages, and the `AWAF_` settings for a server
 - [Run it in a container](docs/CONTAINER.md), with Docker or Terraform
+- [Run it for months, over several firewalls](docs/SETTINGS.md), and [findings as JSON lines](docs/FINDINGS.md)
 - [The AI check](docs/AI.md)
 - [Common questions](docs/QUESTIONS.md), and how to remove it
 - [How it differs from Cloudflare's Autonomous WAF](docs/CLOUDFLARE.md)

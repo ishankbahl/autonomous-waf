@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from botocore import exceptions as problems
+from botocore.parsers import QueryParser
 from conftest import BROWSER_TLS, CHROME, TOOL_TLS
 from fake_aws import ACCESS_BUCKET, ACCOUNT, ACL, BALANCER, DIST, FIREWALL_BUCKET, FakeAws, acl_arn
 
@@ -325,6 +326,10 @@ def two_firewalls(cloud):
     cloud.firewall(S3, "eu-west-1", "regional", "second-acl")
 
 
+def two_with_one_name(cloud):
+    cloud.firewall(S3, "eu-west-1", "regional")
+
+
 def no_firewalls(cloud):
     cloud.acls.clear()
 
@@ -349,6 +354,14 @@ def refuse(name, code="AccessDeniedException"):
     return lambda cloud: cloud.denied.update({name: code})
 
 
+def answer_with(body):
+    def setup(cloud):
+        def odd(region, **sent):
+            raise problems.ClientError(QueryParser().parse({"body": body, "headers": {}, "status_code": 403}, None), "GetCallerIdentity")
+        cloud.GetCallerIdentity = odd
+    return setup
+
+
 def full_disk(cloud):
     aws_setup.shutil.disk_usage = lambda _: type("Disk", (), {"free": 1000})()
 
@@ -357,6 +370,8 @@ def full_disk(cloud):
     ("no_firewall", no_firewalls, (), aws_files.ACCOUNT),
     ("no_such_firewall", None, ("--firewall", "nope"), "shop-acl"),
     ("many_firewalls", two_firewalls, (), "shop-acl (CloudFront), second-acl (eu-west-1)"),
+    ("same_name", two_with_one_name, ("--firewall", "shop-acl", "--yes"), acl_arn()),
+    ("same_name", two_with_one_name, ("--firewall", "shop-acl"), acl_arn("eu-west-1", "regional")),
     ("logging_off", logging_off, (), "shop-acl"),
     ("firehose", to_firehose, (), "aws-waf-logs-x"),
     ("no_logs_in_bucket", empty_bucket, (), f"s3://{FIREWALL_BUCKET}/AWSLogs/123456789012/WAFLogs/cloudfront/shop-acl/"),
@@ -369,6 +384,8 @@ def full_disk(cloud):
     ("gone", bucket_gone, (), f"s3://{FIREWALL_BUCKET}"),
     ("sign_in_expired", refuse("GetCallerIdentity", "ExpiredToken"), (), "sign in"),
     ("aws_error", refuse("ListWebACLs", "WAFInternalErrorException"), (), "WAFInternalErrorException"),
+    ("sign_in_expired", answer_with(b"<Error><Code>ExpiredToken</Code><Message>The token has expired.</Message></Error>"), (), "sign in"),
+    ("aws_error", answer_with(b"<html><body>Blocked by the company proxy</body></html>"), (), "an unknown error"),
     ("disk_full", full_disk, ("--yes",), "GB"),
     ("too_few_days", None, ("--yes", "--days", "4"), "days"),
 ])

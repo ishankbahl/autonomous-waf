@@ -41,7 +41,7 @@ def checked(said):
     return [f"The AI reviewers say: {said['label']}{level}."] + ([unlinked(said["words"])] if said["words"] else []) + [f"- {unlinked(r)}" for r in said["reasons"][:3]]
 
 
-def rule(item, folder):
+def rule(item, folder, logged=None):
     a = item["alert"]
     if not a.advice:
         return f"The {'limit' if a.older and a.older.limit else 'rule'} from burst {item['older']} counts this too." if item["older"] else f"No safe rule or limit. {report.no_advice(a)}"
@@ -50,7 +50,8 @@ def rule(item, folder):
     else:
         on = report.spoken(a.limit.on, seen)
         what = " ".join(filter(None, [f"A limit that would count this traffic: {report.most(a.limit)}{', only where ' + '; '.join(on) if on else ''}.", report.outside(a.limit, seen)]))
-    return f"{what} {report.tried(a)} To paste it into AWS WAF: {folder / 'rules' / item['name']}.json"
+    where = f"The rule to paste into AWS WAF is in the log of awaf, in the finding {logged}, and in the file" if logged else "To paste it into AWS WAF:"
+    return f"{what} {report.tried(a)} {where} {folder / 'rules' / item['name']}.json"
 
 
 # A burst that belongs to a longer attack says so first, with the newest parts.
@@ -65,7 +66,7 @@ def continues(alert):
     ]
 
 
-def burst(item, site, folder, now):
+def burst(item, site, folder, now, logged=None):
     f, said, words = item["alert"].flag, item["review"], item["summary"]["visitor_text"]
     sure = bool(said) and said["label"] == "likely attack"
     start, end, span = report.begins(f), report.ends(f), report.length(review.lasted(f))
@@ -74,7 +75,7 @@ def burst(item, site, folder, now):
         f"{start:%A %d %B, %H:%M} to {end:%H:%M}{f' on {end:%A}' if f.since and end.date() != start.date() else ''} UTC, {report.count(f.facts['clients'], 'visitor')}. What stood out: {about(f)}.",
         *continues(item["alert"]), *report.reasons(f), *checked(said),
         f"Pages asked for most: {most(words['pages'][:3])}", f"Browser name used most: {most(words['browser_names'][:1])}",
-        rule(item, folder), f"Nothing was blocked. The full report: {folder / 'report.html'} (burst {item['n']})",
+        rule(item, folder, logged), f"Nothing was blocked. The full report: {folder / 'report.html'} (burst {item['n']})",
     ]
     return message("burst", item["name"], title, lines, site, now, said["severity"] if sure else "medium", sure)
 

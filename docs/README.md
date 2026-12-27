@@ -9,6 +9,8 @@ Using it:
 3. [From a suggested rule to one that stops an attack](RULES.md)
 4. [Keep it watching](WATCH.md)
 5. [Run it in a container](CONTAINER.md)
+6. [Run it for months, over several firewalls](SETTINGS.md)
+7. [Findings as JSON lines](FINDINGS.md)
 
 Before you trust it:
 

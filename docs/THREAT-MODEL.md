@@ -20,7 +20,8 @@ If you read only one part, read this one.
 
 | What | Where | Why it matters |
 |---|---|---|
-| Copied logs | `awaf-data` | Visitor addresses, page names, browser names |
+| Copied logs | `awaf-data`, also a file with `damaged` in its name | Visitor addresses, page names, browser names |
+| Findings, the JSON log and `told.json`, if you turned them on or watch | The file or log you named, and `awaf-data` | What was attacked and how the rules work. No visitor addresses |
 | The report | `awaf-report`, `awaf-live` | Attack details. The `requests` files hold visitor addresses. |
 | Addresses and passwords for messages | `.awaf/alerts.json` in your home folder, or the environment | Anybody who has them can send messages to your channel, or use your mail account |
 | The right to read your logs | Your own AWS sign-in | awaf uses it through Amazon's library. It does not save a copy. |
@@ -112,6 +113,16 @@ Private text can also reach the AI. Addresses, emails, long numbers and random c
 **Checked by:** AWAF-ALERT, AWAF-ALERT-SECRETS, AWAF-NO-IP, `test_text_from_visitors_makes_no_link_mention_or_format`, `test_no_visitor_address_is_in_any_message`, `test_an_unsafe_address_is_refused_without_repeating_it`.
 
 **Not covered:** no message has gone to a real Slack, PagerDuty or mail server yet. We tested with stand-ins on our own computer. Their real programs may show a text in a way we did not expect.
+
+### The findings and the log
+
+**Could try:** a line break in a browser name, so that a made-up line appears in your log tool. A link, or an instruction to an AI that reads the log. A name that breaks the metrics file.
+
+**What stops it:** each finding and, with `--log json`, each line of the log is one JSON object. Everything outside plain ASCII is written as a code, so no text can start a new line. Addresses are taken out and links are broken up. The part of a page address after the `?` is never there. The metrics hold no text from visitors at all.
+
+**Checked by:** AWAF-FINDINGS, AWAF-JSON-LOG, AWAF-METRICS, `test_text_from_visitors_stays_inside_its_line_and_is_never_a_link`, `test_no_address_query_or_secret_leaves_in_any_output`, `test_the_metrics_file_has_plain_numbers_for_each_firewall`.
+
+**Not covered:** the `rule` in a finding holds a page or browser name exactly as it was sent, because AWS must match it exactly. A tool that shows it without escaping it, or an AI that follows what it reads, can still be fooled. We tried no log tool. Somebody who can read your log can also see which rules you were told to add.
 
 ### File names
 
@@ -213,6 +224,16 @@ So bursts that awaf told you about still count as normal later. Act on the first
 **Checked by:** AWAF-ALERT-SECRETS, `test_only_the_user_can_read_the_settings_file`, `test_the_command_sets_up_goes_on_and_forgets`.
 
 **Not covered:** the three data folders are made like any other folder. On many Linux systems other accounts can read them. awaf does not encrypt them, and `awaf start` does not delete them by itself. Run awaf in a folder only you can open, on a disk that is encrypted, and delete the folders when you are done.
+
+### Damaged or changed saved state
+
+**Could try:** filling the disk or breaking the saved file, so that awaf stops, or tells you the same old bursts all night.
+
+**What stops it:** awaf moves a damaged file aside, says so in a message, and reads the past week of logs again. What it told before is in a second small file, so old bursts are not sent again. It mends once a day at most. A full disk is not taken for damage. Two runs cannot use one folder. `awaf health` says when the logs are no longer read.
+
+**Checked by:** AWAF-MEND, AWAF-STOP, AWAF-HEALTH, `test_a_damaged_file_is_set_aside_and_nothing_is_told_twice`, `test_a_file_that_breaks_twice_in_a_day_is_left_alone_until_the_next_day`, `test_a_full_disk_is_not_damage`, `test_a_second_run_on_the_same_folder_is_refused_from_the_first_moment`.
+
+**Not covered:** damage that the database does not notice. We broke 150 copies of a real file. In 35 of them nothing noticed it, probably because that part of the file was not in use. Somebody who can write to the folder can also change the state on purpose, for instance so that a burst counts as told. awaf does not sign its files.
 
 ### The code you install
 

@@ -35,6 +35,7 @@ On a server nobody is there to answer questions:
 
 - `awaf watch --yes` copies the logs without asking.
 - `awaf watch --once` checks one time and stops, for use with a scheduler. It ends with exit code 1 if something was wrong, and 0 if not.
+- For several firewalls or AWS accounts, a health check for your monitoring and logs as JSON, use [a settings file](SETTINGS.md).
 - For the AI check, add `--ai` and use the Claude API with a key. Claude plans are meant for one person's normal use.
 
 Set the places for messages in the environment, so that no password is typed or saved:
@@ -50,7 +51,7 @@ Set the places for messages in the environment, so that no password is typed or 
 
 ## What it keeps
 
-awaf keeps a week of logs in `awaf-data`, with your visitors' addresses in them. `awaf watch --forget` deletes them. Run it from the folder where you started `awaf watch`. If awaf says that the kept logs are damaged, delete them the same way and start again.
+awaf keeps a week of logs in `awaf-data`, with your visitors' addresses in them. `awaf watch --forget` deletes them. Run it from the folder where you started `awaf watch`. If that file is ever damaged, awaf puts it aside, tells you, and reads the week again.
 
 The messages hold the same kind of summary that the AI check gets. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them. Anyone who can read that Slack channel or mailbox can read the rest.
 

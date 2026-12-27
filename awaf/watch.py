@@ -6,8 +6,8 @@ import time
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 
-from . import alerts, aws_logs, aws_rules, aws_setup, detect, places, report, review, rules, run
-from .kept import ITEM_DAYS, TEN, midnight
+from . import alerts, aws_logs, aws_rules, aws_setup, detect, findings, output, places, report, review, rules, run, stopping
+from .kept import ITEM_DAYS, TEN, damaged, midnight
 from .messages import Stop
 
 EVERY, HOUR, LATE = timedelta(minutes=5), timedelta(hours=1), timedelta(days=1)
@@ -132,16 +132,21 @@ def longest_gap(con):
 
 
 class Watcher:
-    def __init__(self, open_kept, login, folder, out, find_places, ai=None, now=utc_now, clock=time.monotonic, sleep=time.sleep, say=print, on_error=lambda e: None):
+    def __init__(self, open_kept, login, folder, out, find_places, ai=None, now=utc_now, clock=time.monotonic, sleep=stopping.sleep, say=print, on_error=lambda e: None,
+                 label=None, log=None, passed_on=None, told=lambda kept: None, count=lambda name, by=1: None, mends=False):
         self.open_kept, self.login, self.new, self.out = open_kept, login, pathlib.Path(folder) / "new", pathlib.Path(out).resolve()
         self.find_places, self.ai, self.now, self.clock, self.sleep, self.say, self.on_error = find_places, ai, now, clock, sleep, quietly(say), quietly(on_error)
+        self.label, self.log, self.passed_on, self.told, self.count, self.mends = label, log or output.Log(self.say), passed_on, told, count, mends
         self.places, self.kept, self.shouted = find_places(), open_kept(), None
+        self.base_day: datetime | None = None
+        self.base_made: datetime | None = None
         self.load()
 
     def load(self):
         k, self.seen = self.kept, {}
         start = k.time("start")
-        self.site = review.clean(report.site_name(k.get("site")))
+        self.site = review.clean(self.label or report.site_name(k.get("site")))
+        self.who = self.passed_on.who if self.passed_on else findings.who(k)
         logs = aws_logs.Logs(k.con, k.get("site"), midnight(start), 1, k.get("notes", []), k.get("facts"))
         self.page = report.Report(logs, self.out, ai=self.careful if self.ai else None, live=start)
         self.saved = dict(k.con.execute("SELECT n, value FROM alerts ORDER BY n").fetchall())
@@ -152,7 +157,14 @@ class Watcher:
             item["alert"].older = by_number.get(item["older"])
             if item["aws"] and not (self.out / "rules" / f"{item['name']}.json").exists():
                 self.page.save_rule(item["name"], item["aws"])
-        self.number, self.base_day, self.base_made = k.get("number", 0), None, start
+        self.number = k.get("number", 0)
+        if not (self.base_day and self.base_made and k.put_back(self.base_day, self.base_made)):
+            self.base_day, self.base_made = None, start
+
+    # For a run that closes the database between two checks. What is normal takes minutes to work out on a busy site.
+    def put_by(self):
+        if self.base_day and self.kept.time("normal_made") != self.base_made:
+            self.kept.put_by(self.base_day, self.base_made)
 
     def loop(self):
         while True:
@@ -166,6 +178,7 @@ class Watcher:
         try:
             self.check(now)
         except Exception as error:  # noqa: BLE001 - the watching must go on, and people are told
+            stopping.check()
             self.recover(error, now)
         return not any(self.seen.values())
 
@@ -176,6 +189,7 @@ class Watcher:
             self.kept.together(self.hello, now)
         self.time_off(now)
         read = self.fetch(now)
+        self.count("read", read)
         found = self.score(now)
         self.more(now)
         self.silence(now)
@@ -186,7 +200,9 @@ class Watcher:
         self.kept.together(self.settle, now)
         self.deliver(now)
         if not any(self.seen.values()):
-            self.say(f"{now:%d %b %H:%M} UTC: read {read:,} new requests. {report.count(found, 'new burst') if found else 'Nothing new'}.")
+            self.log("check", f"{now:%d %b %H:%M} UTC: read {read:,} new requests. {report.count(found, 'new burst') if found else 'Nothing new'}.", read=read, bursts=found, newest_log=self.kept.get("newest_firewall"))
+        elif self.log.lines:
+            self.log("check", "This check ran into a problem: " + " ".join(p.what for p in self.seen.values() if p), "warning", read=read, bursts=found, newest_log=self.kept.get("newest_firewall"))
 
     def settings(self):
         try:
@@ -205,7 +221,7 @@ class Watcher:
         self.kept.set(last_check=now)
 
     def tell(self, m, but=None):
-        self.say(f"\n{m['title']}\n{places.text(m)}\n")
+        self.log("message", f"\n{m['title']}\n{places.text(m)}\n", kind=m["kind"], severity=m["severity"])
         for place in self.places:
             if place != but and places.wants(place, m["kind"]):
                 self.kept.post(place, m, self.at)
@@ -222,7 +238,7 @@ class Watcher:
         shutil.rmtree(self.new, ignore_errors=True)
         try:
             aws, account, firewall = self.login(now)
-            no_firewall, self.closed = aws_setup.fetch_new(aws, account, firewall, aws_logs.short_site(k.get("site")), days, now.replace(tzinfo=UTC), self.new, k.loaded())
+            no_firewall, self.closed, left_out = aws_setup.fetch_new(aws, account, firewall, aws_logs.short_site(k.get("site")), days, now.replace(tzinfo=UTC), self.new, k.loaded())
         except Stop as stop:
             self.cannot_read(stop)
             return 0
@@ -233,6 +249,9 @@ class Watcher:
         shutil.rmtree(self.new, ignore_errors=True)
         if bad:
             self.bump("damaged", len(bad))
+        if k.unread:
+            self.bump("lines", k.unread)
+        self.unread(len(bad), k.unread, left_out, now)
         k.set(fetched=now)
         return k.get("read", 0) - before
 
@@ -240,6 +259,20 @@ class Watcher:
         self.login.drop()
         then = SIGN_IN if stop.name in NEEDS_SIGN_IN else PERMISSIONS if stop.name == "no_permission" else RETRY
         self.seen["disk" if stop.name == "disk_full" else "aws"] = Problem(stop.name, stop.what, then)
+
+    def unread(self, files, lines, left_out, now):
+        self.count("files", files)
+        self.count("lines", lines)
+        if files or lines:
+            what = " and ".join(report.count(n, word) for n, word in ((files, "log file"), (lines, "log line")) if n)
+            self.log("unread", f"{now:%d %b %H:%M} UTC: awaf could not read {what}. {'It was' if files + lines == 1 else 'They were'} left out.", "warning", files=files, lines=lines)
+        notes = self.page.logs.notes
+        new = [n for n in left_out if n not in notes]
+        for n in new:
+            self.log("left_out", f"{n['what']} {n['next']}", "warning")
+        if new or not left_out and any(n["name"] == "access_parquet" for n in notes):
+            notes[:] = [n for n in notes if n["name"] != "access_parquet"] + left_out
+            self.kept.set(notes=notes)
 
     def score(self, now):
         k, before = self.kept, self.number
@@ -251,11 +284,15 @@ class Watcher:
             if w >= oldest:
                 try:
                     self.block(w, now)
-                except Exception as error:  # noqa: BLE001
+                except Exception as error:
+                    stopping.check()
+                    if self.mends and damaged(error):
+                        raise
                     # One block that cannot be checked must not hide the attacks after it.
                     problem = self.unexpected(error)
                     self.reopen()
                     self.seen["unexpected"] = problem
+        self.count("bursts", self.number - before)
         return self.number - before
 
     def skip(self, blocks, oldest, done, now):
@@ -356,6 +393,17 @@ class Watcher:
             if self.saved.get(item["n"]) != text:
                 self.kept.con.execute("INSERT OR REPLACE INTO alerts VALUES (?, ?, ?)", [item["n"], item["alert"].flag.window, text])
                 self.saved[item["n"]] = text
+                self.pass_on(item)
+
+    def pass_on(self, item):
+        if not self.passed_on:
+            return
+        found = findings.made(item, self.who, way(item))
+        marks, key, mark = self.kept.get("findings", {}), str(item["n"]), findings.mark(found)
+        update, last = marks.get(key, [0, None])
+        if mark != last:
+            self.kept.set(findings=marks | {key: [update + 1, mark]})
+            self.kept.post(findings.PLACE, {"kind": "finding"} | findings.whole(found, update + 1, self.at), self.at)
 
     def announce(self, items, now):
         k = self.kept
@@ -364,7 +412,8 @@ class Watcher:
         for item in items:
             if len(sent) < BURSTS_AN_HOUR:
                 sent.append(now.isoformat())
-                self.tell(alerts.burst(item, self.site, self.out, now))
+                found = findings.whole(findings.made(item, self.who, "told"), 1, now)
+                self.tell(alerts.burst(item, self.site, self.out, now, found["id"] if self.log.lines else None) | {"finding": found})
             else:
                 waiting["numbers"].append(item["n"])
         k.set(burst_times=sent, more=waiting if waiting["numbers"] else None)
@@ -430,6 +479,9 @@ class Watcher:
             lines.append(f"Newer logs made a rule or a limit possible for burst {', '.join(found)}. It is in the report.")
         if stats.get("damaged"):
             lines.append(f"Skipped {report.count(stats['damaged'], 'damaged log file')}.")
+        if stats.get("lines"):
+            lines.append(f"Could not read {report.count(stats['lines'], 'log line')}. They were left out.")
+        lines += [n["what"] for n in self.page.logs.notes if n["name"] == "access_parquet"]
         if stats.get("off"):
             lines.append(f"The watcher was off for {report.length(stats['off'])} in total.")
         while due <= now:
@@ -441,48 +493,70 @@ class Watcher:
         k.together(tell)
 
     def deliver(self, now):
+        self.keep_told()
         waiting = {}
         for n, place, m, tries, added in self.kept.due(now):
-            if place not in self.places:
+            if place not in self.places and not (place == findings.PLACE and self.passed_on):
                 self.kept.sent(n)
                 continue
+            name = places.NAMES.get(place, "The findings file")
             if place not in waiting:
                 try:
-                    places.send(place, self.places[place], m)
+                    if place == findings.PLACE:
+                        self.passed_on.send(m)
+                    else:
+                        places.send(place, self.places[place], m)
+                        self.count(f"sent:{place}")
                     self.kept.sent(n)
                     self.seen.setdefault(f"send:{place}", None)
                     continue
                 except places.Failed as failed:
+                    self.count(f"failed:{place}")
                     if failed.arrived:
                         self.kept.sent(n)
-                        self.seen[f"send:{place}"] = Problem("partly", f"{places.NAMES[place]}: {failed}.", "Check the addresses with `awaf alerts`.")
+                        self.seen[f"send:{place}"] = Problem("partly", f"{name}: {str(failed).rstrip('.')}.", "Check the addresses with `awaf alerts`.")
                         continue
                     waiting[place] = timedelta(seconds=failed.wait) if failed.wait else min(EVERY * 2 ** min(tries, 5), HOUR)
-                    self.seen[f"send:{place}"] = Problem("send", f"{places.NAMES[place]} did not take a message: {failed}", "It keeps trying for a day. The bursts are in the report too.")
+                    self.seen[f"send:{place}"] = Problem("send", f"{name} did not take a message: {str(failed).rstrip('.')}.", "It keeps trying for a day. The bursts are in the report too.")
             if now - added >= GIVE_UP:
                 self.kept.sent(n)
             else:
                 self.kept.again(n, now + waiting[place])
+        self.keep_told()
+
+    def keep_told(self):
+        try:
+            self.told(self.kept)
+        except OSError as e:
+            self.seen["saved"] = Problem("saved", f"awaf cannot write its small files in {self.new.parent} ({e.strerror}).", "Check the free space and who may write there. Watching goes on.")
+        else:
+            self.seen.setdefault("saved", None)
 
     # One bad check is often over by itself, so a problem is told the second time in a row.
     def settle(self, now):
-        gone = {f"send:{p}" for p in places.NAMES if p not in self.places} | (set() if self.ai else {"ai"})
+        gone = {f"send:{p}" for p in places.NAMES if p not in self.places} | (set() if self.passed_on else {f"send:{findings.PLACE}"}) | (set() if self.ai else {"ai"})
         troubles = {kind: old for kind, old in self.kept.get("troubles", {}).items() if kind not in gone}
         for kind, problem in self.seen.items():
             old, but = troubles.get(kind) or {"name": None, "times": 0, "told": None, "what": None}, kind.partition(":")[2]
+            site = old.get("site") or self.site
             if not problem:
                 if old["told"]:
-                    self.tell(alerts.fixed(kind, old["what"], self.site, now))
+                    self.tell(alerts.fixed(kind, old["what"], site, now))
                 troubles.pop(kind, None)
                 continue
             times, told, what = old["times"] + 1 if old["name"] == problem.name else 1, old["told"], old["what"]
             if times >= 2 and told != problem.name:
-                self.tell(alerts.trouble(kind, problem.what, problem.then, self.site, now), but=None if problem.name == "partly" else but)
+                self.tell(alerts.trouble(kind, problem.what, problem.then, site, now), but=None if problem.name == "partly" else but)
                 told, what = problem.name, problem.what
             elif times == 1:
-                self.say(f"{now:%d %b %H:%M} UTC: {problem.what} {problem.then}")
-            troubles[kind] = {"name": problem.name, "times": times, "told": told, "what": what}
+                self.log("problem", f"{now:%d %b %H:%M} UTC: {problem.what} {problem.then}", "warning", kind=kind, name=problem.name)
+            # The site stays the one the message was sent with, because an incident is closed by its name.
+            troubles[kind] = {"name": problem.name, "times": times, "told": told, "what": what, "now": problem.what, "since": old.get("since") or f"{now:%Y-%m-%dT%H:%M:%S}"} | ({"site": site} if told else {})
         self.kept.set(troubles=troubles)
+
+    def unsent(self):
+        """What went wrong at each place that took no message since, and when that began."""
+        return [(x["now"], x["since"]) for kind, x in self.kept.get("troubles", {}).items() if kind.startswith("send:") and x.get("since")]
 
     def tidy(self, now):
         k, today = self.kept, now.date().isoformat()
@@ -496,9 +570,11 @@ class Watcher:
         k.forget_old(now)
         if k.con.execute("SELECT count(asn) FROM events").fetchone()[0]:
             self.page.logs.notes[:] = [n for n in self.page.logs.notes if n["name"] != "no_networks"]
-        k.set(tidied=today, longest_gap=longest_gap(k.con), notes=self.page.logs.notes)
+        gone = {str(i["n"]) for i in old}
+        k.set(tidied=today, longest_gap=longest_gap(k.con), notes=self.page.logs.notes, findings={n: mark for n, mark in k.get("findings", {}).items() if n not in gone})
 
     def unexpected(self, error):
+        self.count("errors")
         file = self.on_error(error)
         return Problem(type(error).__name__, f"Something went wrong inside awaf ({type(error).__name__}).", (f"The details are in {file}. " if file else "") + RETRY)
 
@@ -510,13 +586,18 @@ class Watcher:
         self.seen = seen
 
     def recover(self, error, now):
+        if self.mends and damaged(error):
+            raise Stop("kept_damaged", folder=self.new.parent) from error
         problem = self.unexpected(error)
         try:
             self.reopen()
             self.at, self.seen = now, {"unexpected": problem}
             self.kept.together(self.settle, now)
             self.deliver(now)
-        except Exception as worse:  # noqa: BLE001 - the message must go out even when the saved state is broken
+        except Exception as worse:
+            stopping.check()
+            if self.mends and damaged(worse):
+                raise Stop("kept_damaged", folder=self.new.parent) from worse
             if isinstance(worse, Stop):
                 problem = Problem(worse.name, worse.what, worse.next)
             self.seen = {"unexpected": problem}
@@ -527,9 +608,11 @@ class Watcher:
         if self.shouted and now - self.shouted < HOUR:
             return
         self.shouted, m = now, alerts.trouble("unexpected", problem.what, problem.then, self.site, now)
-        self.say(f"\n{m['title']}\n{places.text(m)}\n")
+        self.log("message", f"\n{m['title']}\n{places.text(m)}\n", kind=m["kind"], severity=m["severity"])
         for place, x in self.places.items():
             try:
                 places.send(place, x, m)
+                self.count(f"sent:{place}")
             except places.Failed as failed:
-                self.say(f"{places.NAMES[place]} did not take the message: {failed}")
+                self.count(f"failed:{place}")
+                self.log("problem", f"{places.NAMES[place]} did not take the message: {failed}", "warning")

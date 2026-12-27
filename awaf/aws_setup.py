@@ -6,7 +6,7 @@ import pathlib
 import re
 import shutil
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
@@ -68,8 +68,10 @@ def only_reads(model, **_):
 
 def explain(error, action, bucket=""):
     if isinstance(error, problems.ClientError):
-        code = error.response["Error"].get("Code", "")
-        if code.startswith("KMS.") or code in DENIED and "kms:" in error.response["Error"].get("Message", "").lower():
+        # A proxy on the way can answer in a form that has no Error part.
+        said = error.response.get("Error") or error.response
+        code = said.get("Code") or ""
+        if code.startswith("KMS.") or code in DENIED and "kms:" in (said.get("Message") or "").lower():
             return Stop("no_key", place=f"s3://{bucket}" if bucket else action)
         if code in ("NoSuchKey", "NoSuchBucket"):
             return Stop("gone", place=f"s3://{bucket}")
@@ -188,6 +190,8 @@ def pick_firewall(found, name, ask):
         raise Stop("logging_off", acl=found[0].name if len(found) == 1 else f"{found[0].name} (and {len(found) - 1} more)")
     if len(logged) == 1:
         return logged[0]
+    if name:
+        raise Stop("same_name", name=name, names=", ".join(map(str, logged)), arns=", ".join(f.arn for f in logged))
     return logged[ask("Several web ACLs save their logs. Which one?", [str(f) for f in logged], Stop("many_firewalls", names=", ".join(str(f) for f in logged)))]
 
 
@@ -447,7 +451,7 @@ def clear_old(folder, plan):
                 path.unlink()
 
 
-def copy(aws, plan, folder, say=lambda *_: None):
+def copy(aws, plan, folder, say=lambda *_: None, meanwhile=None):
     folder = pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     clear_old(folder, plan)
@@ -476,6 +480,8 @@ def copy(aws, plan, folder, say=lambda *_: None):
         jobs = [pool.submit(*job) for job in [*rest, *((work.period, *h) for h in hours)]]
         try:
             for job in jobs:
+                while meanwhile and not wait([job], 1).done:
+                    meanwhile()
                 job.result()
         except (Stop, OSError, *OFFLINE, KeyboardInterrupt) as e:
             work.stopped.set()
@@ -529,8 +535,12 @@ def fetch_new(aws, account, fw, site, days, now, folder, loaded):
         for s, job in jobs:
             try:
                 job.result()
+            except KeyboardInterrupt:
+                work.stopped.set()
+                pool.shutdown(cancel_futures=True)
+                raise
             except Stop as e:
                 if not refused(e):
                     raise
                 no_firewall, no_access = (e, no_access) if s is sources[0] else (no_firewall, e.what)
-    return no_firewall, no_access
+    return no_firewall, no_access, [n for n in notes if n["name"] == "access_parquet"]

@@ -134,7 +134,7 @@ def pagerduty(m, key):
 
 
 def webhook(m):
-    return {"type": m["kind"], "name": m["key"], "site": m["site"], "title": m["title"], "text": text(m), "severity": m["severity"], "confirmed": m["confirmed"], "time": m["time"]}
+    return {"type": m["kind"], "name": m["key"], "site": m["site"], "title": m["title"], "text": text(m), "severity": m["severity"], "confirmed": m["confirmed"], "time": m["time"]} | ({"finding": m["finding"]} if "finding" in m else {})
 
 
 def email(m, x):
