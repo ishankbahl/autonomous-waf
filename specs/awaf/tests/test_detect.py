@@ -118,7 +118,7 @@ def test_guessing_that_goes_on_slowly_for_days_is_one_alert():
 
 # Traces: AWAF-SLOW, AWAF-ONE-ALERT
 def test_slow_guessing_does_not_hide_behind_a_fast_tool_on_the_same_page():
-    tool = [(ts, "77" + client[2:], "tool/1", *rest) for ts, client, _, *rest in signing_in(300, 30, at=DAY + 2 * HOUR)[len(signing_in(0, 1)) :]]
+    tool = [(ts, "77" + client[2:], "tool/1", method, path, 401, tls) for ts, client, _, method, path, _, tls in signing_in(300, 30, at=DAY + 2 * HOUR)[len(signing_in(0, 1)) :]]
     alone = run.run(tls_site([*slowly(0, 1, 60), *tool], tls="NULL"), DAY, 3)
     both = run.run(tls_site([*slowly(1500, 6, 3 * 1440, DAY), *tool], tls="NULL"), DAY, 3)
     assert [a.flag.since is None for a in alone] == [True] and alone[0].advice
@@ -159,10 +159,10 @@ def test_a_tool_that_loads_the_form_before_and_a_page_after_each_try_is_still_gu
     assert flags(forms + around(forms[len(signing_in(0, 1)):], 1, 1)) != []
 
 
-def on_a_busy_page(ua, n, clients, hours=4, days=1):
+def on_a_busy_page(ua, n, clients, hours=4, days=1, status=200):
     """A sign-in page that gets a form a minute every day, and a tool that sends n forms to it over some hours."""
     usual = [(DAY - timedelta(days=7) + timedelta(minutes=m), f"10.1.0.{m % 250}", CHROME.format(140), "POST", "/signin", 200, None) for m in range(8 * 1440)]
-    return usual + [(DAY - timedelta(days=d) + 5 * HOUR + timedelta(hours=hours) * (i / n), f"99.9.0.{i % clients}", ua, "POST", "/signin", 200, None) for d in range(days) for i in range(n)]
+    return usual + [(DAY - timedelta(days=d) + 5 * HOUR + timedelta(hours=hours) * (i / n), f"99.9.0.{i % clients}", ua, "POST", "/signin", status, None) for d in range(days) for i in range(n)]
 
 
 # Traces: AWAF-SLOW
@@ -179,10 +179,11 @@ def test_a_tool_that_sends_as_many_forms_every_day_is_not_flagged():
 
 
 # Traces: AWAF-SLOW, AWAF-ONE-ALERT
-def test_slow_guessing_under_an_own_name_is_one_alert_with_a_safe_rule():
-    found = run.run(tls_site(on_a_busy_page("Collector/2.0", 400, 40), tls="NULL"), DAY, 1)
-    assert len(found) == 1 and len(found[0].again) > 15
-    assert found[0].advice and found[0].replay.normal_hits == 0
+def test_slow_guessing_under_an_own_name_is_one_alert_with_a_safe_rule_when_the_forms_fail():
+    for status in (401, 200):
+        found = run.run(tls_site(on_a_busy_page("Collector/2.0", 400, 40, status=status), tls="NULL"), DAY, 1)
+        assert len(found) == 1 and len(found[0].again) > 15
+        assert (found[0].rule == rules.Rule(ua="Collector/2.0") and found[0].replay.normal_hits == 0) if status == 401 else found[0].rule is None
 
 
 # Traces: AWAF-SLOW

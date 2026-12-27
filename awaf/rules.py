@@ -8,7 +8,7 @@ from importlib.resources import files
 from itertools import combinations
 
 from awaf.detect import DEFAULTS, inside, newer_sql
-from awaf.store import browser_sql, family_sql
+from awaf.store import family_sql
 
 MAX_HIT_SHARE = 0.0001
 MIN_COVER = 0.8
@@ -24,6 +24,9 @@ STEPS = (1000, 500, 300, 200, 100, 50, 30, 20, 15, 10)
 # Names that many real visitors share, or that a crawler gives itself: not enough for a rule of their own.
 CRAWLER = "regexp_matches({0}, '(?i)bot|crawl|spider|slurp|scrap|https?://|[(]\\+')"
 SHARED_NAME = "regexp_matches(coalesce({0}, '-'), '^Mozilla/|^Opera/|^-?$') OR " + CRAWLER
+# Programs that open web pages all begin like a browser. Only a tool that says "compatible" and names no browser or engine is told apart.
+BROWSER = ("regexp_matches({0}, '^(Mozilla|Opera)/') AND NOT (regexp_matches({0}, '^Mozilla/[0-9.]+ [(]compatible;') "
+    "AND NOT regexp_matches({0}, '(?i)MSIE|Trident|Chrom|Safari|Firefox|Edg|WebKit|Gecko|KHTML|Opera|Presto|Konqueror|Android|iPhone|iPad|Mobile'))")
 # On a site with fewer requests a week than this, a replay without a single hit still doesn't prove that a rule is safe.
 QUIET = 3 / MAX_HIT_SHARE
 QUIET_LEAST = 20
@@ -31,6 +34,11 @@ QUIET_WIDE = 100
 # A visitor who sends this many requests in a burst can be slowed down, which harms normal visitors less than a rule on a shared name.
 MANY_EACH = 20
 SWARM = 12
+# How often a name was used in the past week before we say what it is used for, and how much of that use may look like the burst.
+KNOWN_USES = 10
+# With no answers in the log, this many pages nobody read last week count as failing. One new page can be the site's own.
+NEW_PAGES = 8
+OWN_SHARE = 0.01
 # Someone who also read this many pages in the week is a reader, so a name they ask for may be a broken link of the site.
 READER = 3
 HALF = 0.5
@@ -213,18 +221,26 @@ def one_tool(con, ua):
     """Whether many visitors at once share a name this site never saw and do what readers don't; it is neither a browser nor a crawler that says who it is."""
     if ua in (None, "", "-") or known_name(con, ua):
         return False
-    visitors, total, broken = con.execute("SELECT count(DISTINCT client), count(*), avg((unseen OR coalesce(status >= 400, FALSE))::INT) FROM suspects").fetchone()
-    # Visitors who read a few pages each may be the site's own new app.
-    return visitors >= SWARM and (total < 2 * visitors or broken >= MIN_BROKEN or only_sends(con, total)) and tool_name(con, ua)
+    visitors, total, asked, new, failed = con.execute("""SELECT count(DISTINCT client), count(*), count(DISTINCT path), count(DISTINCT tmpl) FILTER (unseen),
+        avg(coalesce(status >= 400, unseen)::INT) FROM suspects""").fetchone()
+    known = con.execute("SELECT coalesce(avg((status IS NOT NULL)::INT), 0) >= 0.5 FROM suspects").fetchone()[0]
+    # Visitors who get what they ask for, all from the same few pages, may be using the site's own new app.
+    failing = failed >= MIN_BROKEN and (known or new >= NEW_PAGES)
+    return visitors >= SWARM and (failing or (total < 2 * visitors and asked >= SWARM)) and tool_name(con, ua)
 
 
 def tool_name(con, ua):
-    return not con.execute(f"SELECT {browser_sql('x')} OR {CRAWLER.format('x')} FROM (SELECT ?::VARCHAR AS x)", [ua]).fetchone()[0]
+    return not con.execute(f"SELECT {BROWSER.format('x')} OR {CRAWLER.format('x')} FROM (SELECT ?::VARCHAR AS x)", [ua]).fetchone()[0]
 
 
 def tool_sends(con, ua, visitors, total):
-    """Whether many visitors at once use one tool's name to send forms to one page. The name alone may have good uses, so a rule needs the page or the method too."""
-    return ua not in (None, "", "-") and visitors >= SWARM and only_sends(con, total) and tool_name(con, ua)
+    """Whether many visitors at once use one tool's name to send forms to one page, which that name was not used for last week.
+    The name alone may have good uses, so a rule needs the page or the method too."""
+    if ua in (None, "", "-") or visitors < SWARM or not only_sends(con, total) or not tool_name(con, ua):
+        return False
+    cond, vals = Rule(ua=ua).sql(family=True)
+    uses, sent = con.execute(f"SELECT sum(n), sum(n) FILTER (method NOT IN ('GET', 'HEAD') AND tmpl IN (SELECT tmpl FROM pages)) FROM hist WHERE {cond}", vals).fetchone()
+    return (uses or 0) >= KNOWN_USES and (sent or 0) <= OWN_SHARE * uses
 
 
 @cache
@@ -298,6 +314,8 @@ def candidates(con, total):
     # A browser or crawler name comes back next week, so it may only be stopped on pages this site does not have.
     used = [p for p in parts if pages & set(p) and in_use(con, Rule(**p))]
     few = broken < MIN_BROKEN and total < 10 * visitors and not swarm
+    # Many visitors who share a name and get good answers may use the site's own app: only a page nobody reads makes that name safe to stop.
+    own = visitors >= SWARM and not swarm
     for k in range(1, len(parts) + 1):
         for combo in combinations(parts, k):
             keys = [a for d in combo for a in d]
@@ -310,6 +328,8 @@ def candidates(con, total):
             if "ua" in merged and "ja4" not in merged and shared and (not pages & set(merged) or any(p in used for p in combo)):
                 continue
             if few and "ja4" not in merged and (set(merged) <= {"ua", "method"} or any(p in used for p in combo)):
+                continue
+            if own and "ua" in merged and "ja4" not in merged and not any(pages & set(p) and p not in used for p in combo):
                 continue
             if broken >= MIN_BROKEN or not set(merged) <= {"ja4", "asn", "method"}:
                 out.append(Rule(**merged))

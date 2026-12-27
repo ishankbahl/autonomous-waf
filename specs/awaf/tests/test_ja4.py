@@ -20,6 +20,8 @@ def test_attack_behind_a_common_browser_name_gets_a_fingerprint_rule():
 def test_same_attack_without_fingerprints_has_no_safe_rule():
     alerts = run.run(tls_site(tls_scan(CHROME.format(140), None, n=240, clients=120, path=lambda i: f"/item/{i}"), tls="NULL"), DAY, 1)
     assert alerts and all(a.rule is None for a in alerts)
+    scan = run.run(tls_site(tls_scan(CHROME.format(140), None), tls="NULL"), DAY, 1)
+    assert scan and all(a.rule is None or a.rule.ja4 is None for a in scan)
 
 
 # Traces: AWAF-PIECES
@@ -33,6 +35,14 @@ def test_an_attack_that_looks_like_a_browser_is_told_apart_by_the_pages_only_it_
 def test_browser_fingerprint_is_never_a_rule():
     alerts = run.run(tls_site(tls_scan(CHROME.format(140), BROWSER_TLS, n=240, clients=120, path=lambda i: f"/item/{i}")), DAY, 1)
     assert alerts and all(a.rule is None for a in alerts)
+    scan = run.run(tls_site(tls_scan(CHROME.format(140), BROWSER_TLS)), DAY, 1)
+    assert scan and all(a.rule is None or a.rule.ja4 is None for a in scan)
+
+
+# Traces: AWAF-FLAG
+def test_a_burst_with_one_name_and_one_fingerprint_is_told_by_its_name():
+    alerts = run.run(tls_site(tls_scan("probe/2.0", TOOL_TLS)), DAY, 1)
+    assert [(a.flag.kind, a.flag.keys) for a in alerts] == [("ua", {"ua": "probe/2.0"})]
 
 
 # Traces: AWAF-JA4

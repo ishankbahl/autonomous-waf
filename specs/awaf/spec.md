@@ -29,6 +29,7 @@ A window is flagged by plain arithmetic. If nothing is flagged, no reviewer is c
 - One user agent spread over many clients, one request each, is flagged.
 - A quiet window gives no flags.
 - A new version of a browser the site already sees is compared with that browser, not treated as new.
+- When a name and a fingerprint fit a burst equally well, the burst is told by its name.
 - One visitor who fails again and again on a few pages is flagged, even if there are too few pages for a scan.
 - A big file fetched in pieces counts as one request, so watching a film is not flagged. For the same reason a flood made only of pieces of one file is not seen.
 
@@ -42,9 +43,10 @@ An attack can come from hundreds of addresses, each with one or two requests. No
 - A new version of a known browser on many visitors is not flagged for that, and neither is its new fingerprint.
 - A name seen on fewer than half of the past days, and never in such numbers, is still new.
 - 30 or more forms sent to one page in ten minutes are flagged when that is 3 times as many as at any time in the past week.
-- A new name on many visitors can be a rule of its own when they do what readers don't: about one request each, mostly missing or failing pages, or only forms. When they read normal pages it can be the site's own new app, so it gets no such rule.
-- A tool's name that was used before gets a rule only together with the page or the method of its forms, and only when 12 or more visitors send nearly nothing but forms to one page.
-- A name that belongs to a browser, or that says it is a crawler, never gets such a rule.
+- A new name on many visitors can be a rule of its own when at least half of their requests fail, or when they send about one request each to 12 or more different pages. In a log without answers, 8 or more pages that nobody asked for in the past week count as failing.
+- When most of their requests get a normal answer, it can be the site's own new app, also when they only send forms. The name then gets a rule only together with pages that nobody read in the past week.
+- A tool's name that was used before gets a rule only together with the page or the method of its forms. That takes 12 or more visitors who send nearly nothing but forms to one page, and a name that was used at least 10 times in the past week, hardly ever for that page.
+- A name that belongs to a browser, or that says it is a crawler, never gets such a rule. Every name that starts with Mozilla/ or Opera/ belongs to a browser, except one like "Mozilla/5.0 (compatible; Name/1.2)" that names no browser or engine.
 
 Known limits: many visitors with a common browser name who send only a few forms each, no more than the page gets on a busy day, look like normal visitors. A fingerprint that a trained attacker showed on an earlier day is not new, because real browser updates reach people over several days.
 

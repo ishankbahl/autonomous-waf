@@ -137,18 +137,20 @@ def test_listed_names_match_the_letters_aws_would_match():
         assert con.execute(f"SELECT path FROM events WHERE ua = 'x' AND {cond}", vals).fetchall() == [("/.KuBe/config",)]
 
 
-def crowd(ua, method="POST", n=240, clients=40, before=()):
+def crowd(ua, method="POST", n=240, clients=40, before=(), status=200):
     pages = (lambda i: "/signin") if method == "POST" else (lambda i: ("/", "/search")[i % 2])
     usual = [(DAY - timedelta(hours=h), f"10.1.{h}", CHROME, "POST", "/signin", 200) for h in range(1, 168)]
-    sent = [(ts, client, name, method, path, status) for ts, client, name, _, path, status in scan(ua, n, clients, pages, status=200)]
+    sent = [(ts, client, name, method, path, status) for ts, client, name, _, path, status in scan(ua, n, clients, pages, status=status)]
     return run.run(site([*usual, *before, *sent]), DAY, 1)
 
 
 # Traces: AWAF-SPREAD
-def test_a_name_this_site_never_saw_on_many_visitors_who_only_send_forms_is_a_rule_of_its_own():
+def test_a_name_this_site_never_saw_on_many_visitors_is_a_rule_of_its_own_only_when_their_forms_fail():
     for ua in ("collector/2.0", "Mozilla/5.0 (compatible; Gather/8.7)"):
-        alerts = crowd(ua)
+        alerts = crowd(ua, status=401)
         assert [a.rule for a in alerts] == [rules.Rule(ua=ua)] and alerts[0].replay.normal_hits == 0
+        accepted = crowd(ua)
+        assert accepted and all(a.rule is None for a in accepted)
 
 
 # Traces: AWAF-SPREAD

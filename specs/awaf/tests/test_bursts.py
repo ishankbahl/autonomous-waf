@@ -2,6 +2,7 @@
 from datetime import timedelta
 
 import duckdb
+import pytest
 from conftest import CHROME, DAY, tls_scan, tls_site
 
 from awaf import rules, run
@@ -152,3 +153,45 @@ def test_the_name_of_a_browser_is_no_rule_even_when_nobody_used_it_this_week():
         assert found
         for rule in (a.rule for a in found if a.rule):
             assert rule.ua is None or rule.paths or rule.prefix or rule.parts or rule.listed
+
+
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+
+
+# Traces: AWAF-SPREAD
+@pytest.mark.parametrize("name", [
+    f"{IPHONE} Instagram 384.0.0.31.94 (iPhone15,2; iOS 18_5; en_US; en; scale=3.00; 1179x2556; 737227112)", IPHONE,
+    "Mozilla/5.0 (Windows NT 10.0; WOW64; Trident/7.0; rv:11.0) like Gecko", "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1; Trident/4.0)", "Opera/9.80 (Android; Opera Mini/7.5; U; en) Presto/2.12 Version/12.16"])
+def test_readers_who_open_a_link_in_an_app_or_an_old_browser_get_no_rule_on_its_name(name):
+    found = alerts(tls_scan(name, None, n=60, clients=45, path=lambda i: "/search", status=200))
+    assert len(found) == 1 and found[0].flag.kind == "ua" and found[0].rule is None
+
+
+APP = "MyShop/1.0 CFNetwork/1494.0.7 Darwin/23.4.0"
+GRAPHQL = [(DAY + timedelta(minutes=2 * i - 7 * 1440), f"10.1.0.{i % 200}", USUAL, "POST", "/graphql", 200, None) for i in range(7 * 720)]
+
+
+def app(n, clients, at=DAY + 5 * HOUR, status=200, path="/graphql"):
+    return [(ts, *row[:2], "POST", *row[3:]) for ts, *row in tls_scan(APP, None, n=n, clients=clients, path=lambda i: path, status=status, at=at)]
+
+
+# Traces: AWAF-SPREAD
+@pytest.mark.parametrize("each", [1, 2, 5, 15])
+@pytest.mark.parametrize("known", ["never", "page", "page and name"])
+@pytest.mark.parametrize("status", [200, None])
+def test_the_sites_own_new_app_gets_no_rule_on_its_name(each, known, status):
+    tested = [r for d in range(2, 5) for r in app(1, 1, at=DAY - d * 24 * HOUR)] if known == "page and name" else []
+    found = alerts([*(GRAPHQL if known != "never" else []), *tested, *app(40 * each, 40, status=status)])
+    assert all(a.rule is None or known == "never" and (a.rule.paths or a.rule.parts) for a in found)
+
+
+# Traces: AWAF-SPREAD
+def test_a_new_name_on_many_visitors_whose_forms_mostly_fail_gets_a_rule_on_its_name():
+    assert [a.rule for a in alerts([*GRAPHQL, *app(200, 40, status=401)])] == [rules.Rule(ua=APP)]
+
+
+# Traces: AWAF-SPREAD
+def test_a_tool_that_says_it_is_not_a_browser_can_get_a_rule_on_its_name():
+    name = "Mozilla/5.0 (compatible; Gather/8.7)"
+    found = alerts(tls_scan(name, None, n=60, clients=45, path=lambda i: f"/item/{i}", status=200))
+    assert [a.rule for a in found] == [rules.Rule(ua=name)]

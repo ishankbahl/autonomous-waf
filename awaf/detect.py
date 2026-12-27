@@ -189,6 +189,11 @@ def keys_of(kind):
 FACTS = ("clients", "nets", "paths", "uas", "unseen", "errors", "peak", "volume", "focus", "newagent", "breadth", "probes")
 
 
+def strongest(f):
+    """The order in which bursts are taken. A name says more to a person than a fingerprint, so it wins a tie."""
+    return -f.score, -f.n, f.kind.startswith("ja4"), f.kind, str(f.keys)
+
+
 def score_range(con, start, end, base, params=None, events="events"):
     p = {**DEFAULTS, **(params or {})}
     names(con, events, f"ts >= {at(start)} AND ts < {at(end)}")
@@ -234,7 +239,7 @@ def score_range(con, start, end, base, params=None, events="events"):
         SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), least(2, coalesce(refusals, 0)), CASE WHEN kind = 'method_tmpl' THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
         FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd OR refusals IS NOT NULL""")
     flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_longer(con, start, end, base, p, events)
-    return sorted(flags, key=lambda f: (f.window, -f.score, -f.n, f.kind, str(f.keys)))
+    return sorted(flags, key=lambda f: (f.window, *strongest(f)))
 
 
 def over_longer(con, start, end, base, p, events):
@@ -333,7 +338,7 @@ def merge(con, flags):
         by_window.setdefault(f.window, []).append(f)
     for w, both in by_window.items():
         group, taken = [f for f in both if not f.since], []  # type: tuple[list, list]
-        for f in sorted(group, key=lambda f: (-f.score, -f.n, f.kind, str(f.keys))):
+        for f in sorted(group, key=strongest):
             cond, vals = where(f.keys)
             if taken:
                 seen = " OR ".join(f"({where(t.keys)[0]})" for t in taken)
@@ -345,7 +350,7 @@ def merge(con, flags):
         taken = fold(con, w, group, taken)
         kept.extend(taken)
         # What this window already shows by itself needs no second alert for the hour.
-        for f in sorted((f for f in both if f.since), key=lambda f: (-f.score, -f.n, f.kind, str(f.keys))):
+        for f in sorted((f for f in both if f.since), key=strongest):
             if not told(con, w, f, taken):
                 taken.append(f)
                 kept.append(f)
