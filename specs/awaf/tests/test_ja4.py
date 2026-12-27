@@ -18,13 +18,20 @@ def test_attack_behind_a_common_browser_name_gets_a_fingerprint_rule():
 
 # Traces: AWAF-JA4
 def test_same_attack_without_fingerprints_has_no_safe_rule():
-    alerts = run.run(tls_site(tls_scan(CHROME.format(140), None), tls="NULL"), DAY, 1)
+    alerts = run.run(tls_site(tls_scan(CHROME.format(140), None, n=240, clients=120, path=lambda i: f"/item/{i}"), tls="NULL"), DAY, 1)
     assert alerts and all(a.rule is None for a in alerts)
+
+
+# Traces: AWAF-PIECES
+def test_an_attack_that_looks_like_a_browser_is_told_apart_by_the_pages_only_it_asks_for():
+    for tls, usual in ((None, "NULL"), (BROWSER_TLS, f"'{BROWSER_TLS}'")):
+        alerts = run.run(tls_site(tls_scan(CHROME.format(140), tls), tls=usual), DAY, 1)
+        assert [a.rule for a in alerts] == [rules.Rule(parts=(("ends", ".php"),))] and alerts[0].replay.normal_hits == 0
 
 
 # Traces: AWAF-JA4
 def test_browser_fingerprint_is_never_a_rule():
-    alerts = run.run(tls_site(tls_scan(CHROME.format(140), BROWSER_TLS)), DAY, 1)
+    alerts = run.run(tls_site(tls_scan(CHROME.format(140), BROWSER_TLS, n=240, clients=120, path=lambda i: f"/item/{i}")), DAY, 1)
     assert alerts and all(a.rule is None for a in alerts)
 
 
@@ -38,7 +45,7 @@ def test_new_browser_version_with_a_new_fingerprint_is_left_alone():
 # Traces: AWAF-JA4
 def test_claiming_a_new_browser_version_blocks_the_fingerprint_rule_only():
     alerts = run.run(tls_site(tls_scan(CHROME.format(141), TOOL_TLS, path=lambda i: "/.git/config")), DAY, 1)
-    assert alerts[0].rule.paths == ("/.git/config",) and alerts[0].rule.ja4 is None
+    assert alerts[0].rule == rules.Rule(listed=alerts[0].rule.listed) and ".git/" in alerts[0].rule.listed
 
 
 # Traces: AWAF-JA4
@@ -72,11 +79,15 @@ def test_a_scan_over_many_new_pages_is_one_alert():
 
 
 # Traces: AWAF-ONE-ALERT
-def test_folding_never_trades_rules_for_one_visitor_without_a_rule():
+def test_folding_never_trades_advice_for_one_visitor_without_any():
     rows = [r for k in range(4) for r in tls_scan(f"tool{k}/1", None, n=60, clients=1, path=lambda i, k=k: f"/part{k}{chr(97 + i % 3)}.php")]
     con = tls_site(rows, tls="NULL")
     alerts = run.run(con, DAY, 1)
-    assert alerts and any(a.rule for a in alerts) and all(a.rule for a in alerts if a.flag.kind != "client")
+    assert alerts and all(a.advice and a.replay.normal_hits == 0 and a.flag.kind != "client" for a in alerts)
+    detect.build_baseline(con, DAY)
+    rules.suspects(con, detect.Flag(DAY + timedelta(hours=5), "client", {"client": "99.9.0.0"}, 0, 240))
+    done, vals = rules.handled(alerts[0].advice)
+    assert con.execute(f"SELECT count(*) FROM suspects WHERE {done}", vals).fetchone()[0] == 240
 
 
 # Traces: AWAF-JA4

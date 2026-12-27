@@ -22,6 +22,11 @@ def site(extra, history_days=7):
     return con
 
 
+def only_git(rule):
+    """A rule on this one page, or on the listed names with it, and on nothing about the visitor."""
+    return rule in (rules.Rule(paths=("/.git/config",)), rules.Rule(listed=rule.listed)) and (rule.paths or ".git/" in rule.listed)
+
+
 def scan(ua, n, clients, path, at=DAY + timedelta(hours=5), status=404):
     return [(at + timedelta(seconds=i), f"99.9.{i % clients}", ua, "GET", path(i), status) for i in range(n)]
 
@@ -49,13 +54,13 @@ def test_scan_spread_over_many_clients_is_flagged():
 def test_same_day_traffic_is_not_in_its_own_baseline():
     con = site(scan("late/1", 50, 1, lambda i: f"/y{i}"))
     detect.build_baseline(con, DAY)
-    assert con.execute("SELECT count(*) FROM hist WHERE ua = 'late/1' OR ts >= ?", [DAY]).fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM hist WHERE ua = 'late/1' OR day >= ?", [DAY]).fetchone()[0] == 0
 
 
 # Traces: AWAF-REPLAY
 def test_common_browser_name_alone_is_never_a_rule():
     alerts = run.run(site(scan(CHROME, 60, 60, lambda i: "/.git/config")), DAY, 1)
-    assert alerts and all(a.rule is None or a.rule.paths == ("/.git/config",) for a in alerts)
+    assert alerts and all(only_git(a.rule) and a.replay.normal_hits == 0 for a in alerts)
 
 
 # Traces: AWAF-REPLAY
@@ -103,8 +108,7 @@ def test_new_version_of_a_common_browser_is_replayed_as_that_browser():
 # Traces: AWAF-REPLAY
 def test_new_browser_version_can_be_blocked_on_a_page_nobody_else_uses():
     alerts = run.run(site(scan("Mozilla/5.0 Chrome/141", 60, 60, lambda i: "/.git/config")), DAY, 1)
-    assert alerts[0].rule is not None
-    assert alerts[0].rule.paths == ("/.git/config",)
+    assert only_git(alerts[0].rule) and alerts[0].replay.normal_hits == 0
 
 
 # Traces: AWAF-NETWORK
