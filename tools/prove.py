@@ -13,7 +13,7 @@ import evidence
 
 REPO = "ishankbahl/autonomous-waf"
 SYSTEMS = ("Linux, Python 3.12", "Windows, Python 3.12", "Mac, Python 3.12")
-DETECTOR = tuple("awaf/" + n for n in ("detect.py", "run.py", "stages.py", "rules.py", "store.py", "model.py", "models.json", "sensitive_names.txt"))
+DETECTOR = tuple("awaf/" + n for n in ("detect.py", "run.py", "rules.py", "store.py", "model.py", "models.json", "sensitive_names.txt"))
 REVIEWERS = ("awaf/review.py", *DETECTOR)
 SCORER = tuple("bench/" + n for n in ("measure.py", "locked.py", "simple.py", "simple.json", "marks.json", "parts.py", "stages.py", "attacks.py", "sources/attack_common.py", "browsers/fingerprints.json"))
 PROGRAM = ("awaf/*.py", "awaf/*.json", "awaf/*.txt", "awaf/page/*", "awaf/sample/*")

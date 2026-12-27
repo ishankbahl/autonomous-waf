@@ -745,6 +745,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 **Acceptance criteria:**
 - A result measured on older code is refused, and the command to run again is named.
 - Code counts as older when any file the result depends on has changed, data files too.
+- A result is also refused when one of the files it must cover isn't in the repository, and that file is named.
 - For the detection result that includes the scorer: `bench/measure.py`, the simple methods and their settings, the scripts that build the parts, the marks and the saved fingerprints of the parts.
 - Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
 - False alarms are shown two ways: the ones that send a message, and those plus the small bursts that are only listed. The mark is held against the higher number.

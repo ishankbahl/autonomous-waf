@@ -246,6 +246,18 @@ def test_a_change_to_any_file_a_result_depends_on_makes_it_old(part, modules):
     assert sorted(p.name for p in needed(*modules) - held) == []
 
 
+def test_a_result_is_refused_when_a_file_it_must_cover_is_missing(repo):
+    (repo / "awaf" / "detect.py").unlink()
+    evidence.save("detection", COVERS, "score", found())
+    with pytest.raises(LookupError, match=r"awaf/detect\.py isn't there"):
+        b()
+
+
+def test_every_file_the_proof_names_is_in_the_repo():
+    names = {n for part in (prove.REVIEWERS, prove.SCORER, prove.PROGRAM) for n in part if "*" not in n}
+    assert sorted(n for n in names if not (evidence.ROOT / n).is_file()) == []
+
+
 # Traces: AWAF-PROOF, AWAF-BENCH
 def test_a_change_to_any_file_of_the_scorer_makes_a_result_old():
     root, held = evidence.ROOT, set(evidence.files(prove.SCORER))
