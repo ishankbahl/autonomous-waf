@@ -502,7 +502,8 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - There are at least 60 final moments, at least 6 of each kind, and each kind says why it is hard. Practice moments are separate, on other days.
 - The final moments are locked by their hash. A changed file is refused.
 - A moment that is never flagged is counted apart from one the reviewers held back.
-- Every old burst is rebuilt from its data. One that is not found again stops the comparison.
+- Every old burst is built again from what was saved: its time, its numbers and its texts. The detector is not asked to find it again, and the output says so. Saved numbers stay, and only new facts are added.
+- An old burst that can't be built again, or could be two different ones, stops the comparison.
 - Old and new answers are turned into a label the same way. The lower of the two old counts is the one to beat.
 - Nothing is asked twice for the same question, and a changed instruction is asked again. A stopped run carries on later, and a result is saved only when every answer is in.
 - `bench/busy.py` asks nothing unless told to.
