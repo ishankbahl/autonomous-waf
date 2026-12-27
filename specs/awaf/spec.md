@@ -42,14 +42,15 @@ A window is flagged by plain arithmetic. If nothing is flagged, no reviewer is c
 An attack can come from hundreds of addresses, each with one or two requests. No address stands out then, but the crowd does.
 
 **Acceptance criteria:**
-- 12 or more visitors in ten minutes who share a name or a fingerprint that the site has not seen in the past week, with 30 or more requests together, are flagged as one tool.
+- 12 or more visitors in ten minutes who share a name or a fingerprint that the site has not seen in the past week are flagged as one tool. 30 requests together are enough when they go to at most about 10 pages that people use. About 42 are needed when each of them is for another such page, because that looks more like readers.
 - A new version of a known browser on many visitors is not flagged for that, and neither is its new fingerprint.
 - A name seen on fewer than half of the past days, and never in such numbers, is still new.
 - 30 or more forms sent to one page in ten minutes are flagged when that is 3 times as many as at any time in the past week.
 - A new name on many visitors can be a rule of its own when at least half of their requests fail, or when they send about one request each to 12 or more different pages. In a log without answers, 8 or more pages that nobody asked for in the past week count as failing.
 - When most of their requests get a normal answer, it can be the site's own new app, also when they only send forms. The name then gets a rule only together with pages that nobody read in the past week.
 - A tool's name that was used before gets a rule only together with the page or the method of its forms. That takes 12 or more visitors who send nearly nothing but forms to one page, and a name that was used at least 10 times in the past week, hardly ever for that page.
-- 12 or more visitors with fewer than 10 requests each, of which at least 90% got a normal answer, get no rule and no limit: they behave like people who open a new page, form or app. The alert stays, with a note (AWAF-NOTES). A list of file names that attackers are known to ask for can still be a rule.
+- 12 or more visitors with fewer than 10 requests each get no rule and no limit when at least 90% of the requests came from a browser's name and got a normal answer: they behave like people who open a new page or form. The alert stays, with a note (AWAF-NOTES). A list of file names that attackers are known to ask for can still be a rule.
+- When their name is no browser's name, a safe rule stays and the same note is next to it: real attacks look like that, and so does a new app of the site itself.
 - A name that belongs to a browser, or that says it is a crawler, never gets such a rule. Every name that starts with Mozilla/ or Opera/ belongs to a browser, except one like "Mozilla/5.0 (compatible; Name/1.2)" that names no browser or engine.
 
 Known limits: many visitors with a common browser name who send only a few forms each, no more than the page gets on a busy day, look like normal visitors. A fingerprint that a trained attacker showed on an earlier day is not new, because real browser updates reach people over several days.

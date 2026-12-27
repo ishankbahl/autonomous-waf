@@ -468,8 +468,8 @@ def slow_down(con, flag, base, events="events", fits=None):
 
 
 def like_readers(con, p):
-    """Whether many visitors each asked for a little and nearly all of it was answered fine, as with a new page or app of the site itself."""
-    fine, visitors, total = con.execute(f"SELECT avg(coalesce({ANSWER} < 400, FALSE)::INT), count(DISTINCT client), count(*) FROM suspects").fetchone()
+    """Whether many visitors with a browser each asked for a little and nearly all of it was answered fine, as with a new page of the site itself."""
+    fine, visitors, total = con.execute(f"SELECT avg(coalesce({ANSWER} < 400 AND {BROWSER.format('ua')}, FALSE)::INT), count(DISTINCT client), count(*) FROM suspects").fetchone()
     return fine >= FINE and visitors >= p["crowd_from"] and total < FEW_EACH * visitors
 
 

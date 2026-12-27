@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import duckdb
 import pytest
-from conftest import CHROME, DAY, tls_scan, tls_site
+from conftest import CHROME, DAY, TOOL_TLS, tls_scan, tls_site
 
 from awaf import detect, rules, run
 
@@ -243,10 +243,10 @@ def test_a_new_name_on_many_visitors_whose_forms_mostly_fail_gets_a_rule_on_its_
 
 
 # Traces: AWAF-SPREAD
-@pytest.mark.parametrize("unknown", [None, 0])
-def test_a_tool_that_says_it_is_not_a_browser_can_get_a_rule_on_its_name(unknown):
+@pytest.mark.parametrize("status", [200, None, 0])
+def test_a_tool_that_says_it_is_not_a_browser_can_get_a_rule_on_its_name(status):
     name = "Mozilla/5.0 (compatible; Gather/8.7)"
-    found = alerts(tls_scan(name, None, n=60, clients=45, path=lambda i: f"/item/{i}", status=unknown))
+    found = alerts(tls_scan(name, None, n=60, clients=45, path=lambda i: f"/item/{i}", status=status))
     assert [a.rule for a in found] == [rules.Rule(ua=name)]
 
 
@@ -262,12 +262,19 @@ def crowd(n, clients, path, ua=USUAL, method="GET", tls=None, status=200):
     crowd(120, 40, lambda i: f"/item/{i % 40}", tls="t13d1516h2_8daaf6152771_ffffffffffff"),
     crowd(45, 45, lambda i: "/survey", method="POST"),
     crowd(200, 180, lambda i: "/survey", method="POST"),
-    crowd(200, 40, lambda i: "/graphql", ua=APP, method="POST"),
     crowd(200, 40, lambda i: f"/item/{i % 40}", ua=APP),
-], ids=["browser", "form", "bigger form", "app", "reading app"])
+], ids=["browser", "form", "bigger form", "reading app"])
 def test_many_visitors_who_get_what_they_ask_for_get_no_rule(launch):
     found = run.run(tls_site(launch), DAY, 1)
     assert found and all(a.advice is None and any(OWN in s for s in a.notes) for a in found)
+
+
+# Traces: AWAF-NOTES, AWAF-SPREAD
+@pytest.mark.parametrize("name", [APP, "Mozilla/5.0 (compatible; Gather/8.7)"])
+@pytest.mark.parametrize("path, tls", [(lambda i: "/graphql", None), (lambda i: f"/item/{i % 40}", TOOL_TLS)], ids=["new page", "new fingerprint"])
+def test_a_new_name_that_is_no_browser_keeps_its_rule_with_a_note(name, path, tls):
+    found = run.run(tls_site(crowd(200, 40, path, ua=name, tls=tls)), DAY, 1)
+    assert found and all(a.rule not in (None, rules.Rule(ua=name)) and a.replay.normal_hits == 0 and any(OWN in s for s in a.notes) for a in found)
 
 
 # Traces: AWAF-NOTES

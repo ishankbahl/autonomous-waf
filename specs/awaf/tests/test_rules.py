@@ -157,9 +157,10 @@ def test_a_name_this_site_never_saw_on_many_visitors_is_a_rule_of_its_own_only_w
 def test_a_tool_name_used_before_is_a_rule_only_together_with_the_forms_it_sends():
     for ua in ("python-requests/2.31.0", "Mozilla/5.0 (compatible; Gather/8.7)"):
         feed = [(DAY - timedelta(hours=8 * h), "10.1.200.1", ua, "GET", "/search", 200) for h in range(1, 20)]
-        found = crowd(ua, before=feed, status=401)
-        assert len(found) == 1 and found[0].rule.ua == ua and (found[0].rule.method or found[0].rule.paths) and found[0].replay.normal_hits == 0
-        assert all(a.rule is None for a in [*crowd(ua, "GET", before=feed), *crowd(ua, before=feed)])
+        for status in (200, 401):
+            found = crowd(ua, before=feed, status=status)
+            assert len(found) == 1 and found[0].rule.ua == ua and (found[0].rule.method or found[0].rule.paths) and found[0].replay.normal_hits == 0
+        assert all(a.rule is None for a in crowd(ua, "GET", before=feed))
     assert all(a.rule is None for a in crowd(CHROME))
 
 
