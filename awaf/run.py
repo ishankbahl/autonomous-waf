@@ -10,6 +10,8 @@ REPEAT_QUIET = timedelta(hours=24)
 BIGGER = 5
 # A burst under this many requests with no safe advice is listed, and nobody is woken for it.
 SMALL = 50
+# A longer burst says nothing new when earlier alerts have this share of its requests.
+TOLD = 0.9
 
 
 @dataclass
@@ -79,7 +81,10 @@ def fastest(flag):
 def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
     alerts_that_count = [a for a in alerts if not a.held or covers(a, f)]
     drafted = [a for a in alerts_that_count if a.advice and f.window - a.flag.window <= timedelta(days=detect.BASE_DAYS)]
-    earlier = covering(con, f, drafted, events) or going_on(con, f, alerts_that_count, events) or repeated(f, alerts_that_count)
+    went_on, told = going_on(con, f, alerts_that_count, events)
+    if told >= TOLD:
+        return None
+    earlier = covering(con, f, drafted, events) or went_on or repeated(f, alerts_that_count)
     advice = rep = None
     if not earlier:
         advice, rep = rules.suggest(con, f, base, [a.rule for a in drafted if a.rule], fits, events)
@@ -113,18 +118,18 @@ def covering(con, flag, drafted, events):
     return drafted[shares.index(max(shares))] if share >= rules.MIN_COVER else None
 
 
-# The alert that already has most of the requests of a longer burst.
+# The alert that already has most of the requests of a longer burst, and the share that is in any alert.
 def going_on(con, flag, alerts, events):
     if not flag.since:
-        return None
+        return None, 0
     near = [(a, g) for a in alerts for g in (a.flag, *a.again) if (g.since or g.window) <= flag.window and g.window >= flag.since]
     if not near:
-        return None
-    rules.suspects(con, flag, events)
+        return None, 0
+    n = rules.suspects(con, flag, events)
     parts = [(f"(w BETWEEN ? AND ? AND {g.sql()[0]})", [g.since or g.window, g.window, *g.sql()[1]]) for _, g in near]
     seen = ", ".join(f"avg(coalesce({s}, false)::INT)" for s in (" OR ".join(s for s, _ in parts), *(s for s, _ in parts)))
     share, *shares = con.execute(f"SELECT {seen} FROM suspects", [v for _, vs in parts for v in vs] * 2).fetchone()
-    return near[shares.index(max(shares))][0] if share >= 0.5 else None
+    return near[shares.index(max(shares))][0] if share >= 0.5 else None, share * n / flag.n
 
 
 # An alert without advice for the same visitor or name, from the past day, or the past week for a small one. A small one never stands in for a burst worth a message.

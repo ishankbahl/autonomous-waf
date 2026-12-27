@@ -10,7 +10,7 @@ Names like `AWAF-HOSTILE-FILES` are promises in [the spec](../specs/awaf/spec.md
 
 If you read only one part, read this one.
 
-1. **awaf misses attacks.** It looks for sudden bursts. An attacker who stays small, or grows slowly, is not seen. On recorded attacks it had not seen before, it caught 24 of 60 (`bench/RESULT.md`). Do not use it as your only defence.
+1. **awaf misses attacks.** It looks for sudden bursts. An attacker who stays small, or grows slowly, is mostly not seen. On recorded attacks it had not seen before, it caught 24 of 60 (`bench/RESULT.md`). Do not use it as your only defence.
 2. **An attacker who looks like your visitors and grows slowly teaches awaf that it is normal.** We measured this. See [A poisoned week](#a-poisoned-week).
 3. **An attacker who pretends to be some search engines, from the right network, is not looked at.** See [Fake crawlers](#fake-crawlers).
 4. **The saved logs are not encrypted by awaf**, and other people on the same computer may be able to read them. See [The saved data folders](#the-saved-data-folders).

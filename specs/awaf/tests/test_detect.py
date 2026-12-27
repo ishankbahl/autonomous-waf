@@ -102,6 +102,35 @@ def test_guessing_that_stays_small_in_every_ten_minutes_is_flagged_by_the_hour()
     assert flags(slowly(24, 20, 60)) == []
 
 
+# Traces: AWAF-SLOW
+def test_guessing_that_stays_small_in_every_hour_is_flagged_by_the_day():
+    found = flags(slowly(500, 6, 1440, DAY))
+    assert found and all(f.keys == {"method": "POST", "tmpl": "/signin"} and f.window - f.since == timedelta(hours=23, minutes=50) for f in found)
+    assert found[0].window == DAY + 17 * HOUR + timedelta(minutes=50) and max(f.n for f in found) == 500
+    assert flags(slowly(300, 6, 1440, DAY)) == []
+
+
+# Traces: AWAF-SLOW, AWAF-ONE-ALERT
+def test_guessing_that_goes_on_slowly_for_days_is_one_alert():
+    found = run.run(tls_site(slowly(1500, 6, 3 * 1440, DAY), tls="NULL"), DAY, 4)
+    assert len(found) == 1 and 8 <= len(found[0].again) <= 24 and found[0].again[-1].window >= DAY + timedelta(hours=60)
+
+
+# Traces: AWAF-SLOW
+def test_a_long_job_of_one_person_on_a_page_nobody_used_is_not_guessing():
+    job = lambda clients: [(ts, client, ua, method, "/archive/save", *rest) for ts, client, ua, method, _, *rest in slowly(200, clients, 1440, DAY)[len(signing_in(0, 1)):]]
+    assert flags(job(1)) == []
+    assert flags(job(6)) != []
+
+
+# Traces: AWAF-SLOW, AWAF-BASELINE
+def test_a_day_of_forms_says_nothing_before_three_days_are_known():
+    forms = slowly(500, 6, 1440, DAY)[len(signing_in(0, 1)):]
+    for days, some in ((2, False), (4, True)):
+        con = tls_site(forms, history_days=days, tls="NULL")
+        assert bool(detect.score_range(con, DAY, DAY + timedelta(days=1), detect.build_baseline(con, DAY))) == some
+
+
 def around(forms, before, after=0):
     """Pages the same visitor loads just before and after each form."""
     return [(ts + timedelta(seconds=k), client, ua, "GET", f"/item/{i * 10 + k}", 200, tls) for i, (ts, client, ua, _, _, _, tls) in enumerate(forms) for k in (*range(-before, 0), *range(1, after + 1))]
@@ -186,7 +215,7 @@ def test_a_few_forms_in_the_hour_after_a_fast_burst_are_not_a_new_one():
 def test_a_fast_burst_that_goes_on_slowly_is_one_alert():
     after = slowly(60, 20, 60, DAY + 5 * HOUR + timedelta(minutes=10))[len(signing_in(0, 1)):]
     found = run.run(tls_site(signing_in(60, 20) + after, tls="NULL"), DAY, 1)
-    assert [(a.flag.since, len(a.again)) for a in found] == [(None, 6)]
+    assert [(a.flag.since, a.again[-1].window - DAY) for a in found] == [(None, 6 * HOUR)]
 
 
 # Traces: AWAF-SLOW, AWAF-BASELINE
