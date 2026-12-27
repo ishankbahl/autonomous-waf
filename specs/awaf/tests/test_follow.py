@@ -314,6 +314,17 @@ def test_the_command_prints_every_rule_and_no_address(tmp_path, monkeypatch, cap
     assert "several firewalls" in "".join(capsys.readouterr())
 
 
+@pytest.mark.parametrize("shape", [None, "alb"])
+def test_a_small_page_that_a_rule_closes_is_found_in_the_log_files(tmp_path, capsys, shape):
+    rows = visits(days=9)
+    rows += [{"i": f"s{i}", "ts": START + timedelta(days=7, hours=9, minutes=i), "ip": f"99.9.0.{i % 5}", "ua": CHROME.format(140), "method": "GET", "path": "/staff/login", "status": 200, "ja4": BROWSER_TLS,
+              "counted": [RULE] if i < 3 else []} for i in range(10)]
+    write(tmp_path, rows, shape=shape)
+    assert cli.main(["rules", str(tmp_path)]) == 0
+    said = capsys.readouterr().out
+    assert "3 requests from 3 visitors" in said and "that is 30% of the answered requests" in said and "Narrow it or remove it" in said
+
+
 def test_logs_without_our_rules_say_what_that_can_mean(tmp_path, capsys):
     write(tmp_path / "waf", visits(days=5), shape=None)
     assert cli.main(["rules", str(tmp_path / "waf")]) == 0
