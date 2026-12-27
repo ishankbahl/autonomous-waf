@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 
 import duckdb
 import pytest
-from test_watch import BEGAN, FIRST, SECOND, Cloud, made  # noqa: F401 - made is a fixture
+from fake_aws import acl_arn
+from test_watch import BEGAN, FIRST, S3, SECOND, Cloud, made  # noqa: F401 - made is a fixture
 
 from awaf import aws_setup, cli, detect, health, kept, lock, metrics, places, service, store, told, watch
 from awaf.messages import Stop
@@ -285,6 +286,45 @@ def test_a_firewall_name_that_now_means_another_web_acl_or_account_is_refused(of
     assert office.go(BEGAN + timedelta(hours=1)) == 1
     out = capsys.readouterr().out
     assert "other-acl" in out and "999999999999" in out and all(office.state(name).is_file() for name in BLOCKS)
+
+
+# Traces: AWAF-SETTINGS
+@pytest.mark.parametrize("words", [("--settings", "awaf.toml", "--firewall", "shop"), ("--yes", "--firewall", "shop-acl"), ("--yes",)])
+def test_awaf_never_guesses_which_of_two_web_acls_it_has_to_watch(office, capsys, words):
+    (office.folder / "awaf.toml").write_text(SETTINGS.format(more=""), "utf-8")
+    office.clouds["shop"].fake.firewall(S3, "eu-west-1", "regional")
+    office.at(BEGAN)
+    assert cli.main(["watch", "--once", *words]) == 1
+    out = "".join(capsys.readouterr())
+    assert all(one in out for one in ([acl_arn(), acl_arn("eu-west-1", "regional")] if "--firewall" in words else ["shop-acl (CloudFront)", "shop-acl (eu-west-1)"]))
+    assert ("Say which one with its ARN" if "--firewall" in words else "Run it again with `--firewall`") in out and not list(office.folder.rglob("*.duckdb"))
+
+
+# Traces: AWAF-SETTINGS
+def test_awaf_never_guesses_which_aws_profile_it_has_to_use(office, capsys):
+    class NoSignIn:
+        available_profiles = ["prod", "test"]
+
+        def get_credentials(self):
+            return None
+    office.patch.setattr(aws_setup.boto3, "Session", lambda profile_name=None: pytest.fail(f"it took {profile_name}") if profile_name else NoSignIn())
+    assert cli.main(["watch", "--once", "--yes"]) == 1
+    assert "There are several AWS profiles on this computer." in "".join(capsys.readouterr())
+
+
+# Traces: AWAF-SETTINGS
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_profile_that_was_taken_out_of_the_file_is_not_used_any_more(office, damaged):
+    office.ready()
+    used, real = [], office.session
+    office.patch.setattr(aws_setup.boto3, "Session", lambda profile_name=None: (used.append(profile_name), real(profile_name))[1])
+    assert office.go(BEGAN, "--once", "--firewall", "shop") == 0 and set(used) == {"shop"}
+    used.clear()
+    if damaged:
+        spoil(office.state("shop"))
+    office.patch.setattr("test_service.SETTINGS", SETTINGS.replace('profile = "shop"\n', ""))
+    office.go(BEGAN + timedelta(minutes=5), "--once", "--firewall", "shop", start=BEGAN + timedelta(minutes=5))
+    assert used and set(used) == {None}
 
 
 # Traces: AWAF-SETTINGS

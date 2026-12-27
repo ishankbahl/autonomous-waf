@@ -190,6 +190,8 @@ def pick_firewall(found, name, ask):
         raise Stop("logging_off", acl=found[0].name if len(found) == 1 else f"{found[0].name} (and {len(found) - 1} more)")
     if len(logged) == 1:
         return logged[0]
+    if name:
+        raise Stop("same_name", name=name, names=", ".join(f.arn for f in logged))
     return logged[ask("Several web ACLs save their logs. Which one?", [str(f) for f in logged], Stop("many_firewalls", names=", ".join(str(f) for f in logged)))]
 
 

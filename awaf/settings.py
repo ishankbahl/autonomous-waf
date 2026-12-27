@@ -251,6 +251,11 @@ def folders(s, named):
 
 def variables(s, env, only):
     wrong = []
+    for n, f in enumerate(s.firewalls, 1):
+        if only in (None, f.name, f.web_acl) and "pagerduty_host" in (names := s.messages | f.messages) and "pagerduty" not in names and "pagerduty" not in places.chosen():
+            where = f"{spot(n, f)}, messages" if "pagerduty_host" in f.messages else "[messages]"
+            wrong.append(f"{where}, pagerduty_host: there is no PagerDuty key to use it with. Add pagerduty = \"NAME\" with the name of the variable that holds the key, or set AWAF_PAGERDUTY_KEY.")
+    wrong = list(dict.fromkeys(wrong))
     for where, names in [("[messages]", s.messages), *((f"{spot(n, f)}, messages", f.messages) for n, f in enumerate(s.firewalls, 1) if only in (None, f.name, f.web_acl))]:
         for place in (p for p in SECRETS if p in names):
             if not env.get(names[place], "").strip():
@@ -277,7 +282,17 @@ def find_places(*tables, env=None):
             there[SECRETS[place][0]] = one_place(place, names, env)
         except (KeyError, ValueError) as why:
             raise Stop("bad_alert_setting", names=names[place], why=why if isinstance(why, ValueError) else "it is not set") from None
+    if "pagerduty" in there and names.get("pagerduty_host"):
+        there["pagerduty"]["host"] = names["pagerduty_host"]
     return there
+
+
+def sources(names, env):
+    """Each place messages go to, and where its address or key comes from."""
+    here = {SECRETS[p][0]: names[p] for p in SECRETS if p in names}
+    for place in (p for p in places.NAMES if p in here or p in places.chosen()):
+        given = [v for v in places.FROM_ENVIRONMENT[place].values() if env.get(v)]
+        yield f"{places.NAMES[place]} ({here.get(place) or 'not in this file: ' + (' and '.join(given) or 'saved by `awaf alerts`')})"
 
 
 def option(check):
@@ -320,5 +335,6 @@ def described(s, env):
     for f in s.firewalls:
         yield f"  {f.label}: web ACL {f.web_acl}" + (f", site {f.site}" if f.site else "") + (f", signed in with the profile {f.profile}" if f.profile else "")
         yield f"    saved logs: {(pathlib.Path(s.data) / f.folder).resolve()}\n    report: {(pathlib.Path(s.out) / f.folder).resolve()}"
+        yield f"    messages go to: {', '.join(sources(s.messages | f.messages, env)) or 'no place yet'}"
     if names := s.variables():
         yield "These variables must be set where awaf runs: " + ", ".join(f"{n} ({'set' if env.get(n) else 'not set'} here)" for n in names)

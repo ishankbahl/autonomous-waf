@@ -56,7 +56,9 @@ You can also name the file in the variable `AWAF_SETTINGS`. awaf never looks for
 
 ### `[messages]`
 
-Each line has the name of an environment variable, never the address or key itself: `slack`, `webhook` and `pagerduty`. For a PagerDuty account in the EU, add `pagerduty_host = "events.eu.pagerduty.com"`. Email is set up with the `AWAF_SMTP_...` variables from the README.
+Each line has the name of an environment variable, never the address or key itself: `slack`, `webhook` and `pagerduty`. For a PagerDuty account in the EU, add `pagerduty_host = "events.eu.pagerduty.com"`.
+
+**Places that are not in the file are used too.** awaf also sends to every place from the `AWAF_...` variables in the README, and to every place that `awaf alerts` saved for this user on this computer. That is how email is set up. For the same kind of place the file wins. `awaf settings awaf.toml` shows each place messages go to and where it comes from. Run it where awaf runs, because a build machine has other variables.
 
 A firewall can have its own `[firewall.messages]` below its block. What stands there wins over `[messages]`.
 
@@ -65,11 +67,11 @@ A firewall can have its own `[firewall.messages]` below its block. What stands t
 | Setting | What it is |
 |---|---|
 | `name` | Needed. A short name of your choice. It is in every message, and names the folders. With a new name awaf starts a new week. |
-| `web_acl` | Needed. The name or the ARN of the web ACL. The ARN is safer, because a name can exist twice. |
+| `web_acl` | Needed. The name or the ARN of the web ACL. If two web ACLs with this name save their logs, awaf stops and shows the ARN of each. Then use the ARN. |
 | `account_name` | What you call the AWS account. It is in every message. |
 | `account` | The 12 digits of the AWS account. awaf stops if the sign-in is for another one. An ARN has them already. |
-| `profile` | The AWS profile to sign in with. |
-| `site` | The site to watch, if the web ACL protects several. |
+| `profile` | The AWS profile to sign in with. Without it awaf uses the sign-in that other AWS tools find there: variables, the role of the container, or the default profile. If that finds none and there are several profiles, awaf stops and lists them. |
+| `site` | The site to watch, if the web ACL protects several. awaf keeps the site it began with, so for another one use a new `name`. |
 
 ## Several AWS accounts
 
@@ -116,6 +118,8 @@ It prints one plain line for each firewall. It reads small files that `awaf watc
 With several problems, the highest number counts. The code 1 means that the command itself failed, for example over a mistake in the settings file, and 2 that a word was mistyped.
 
 `awaf health --running` only asks if the program still goes round, and ends with 0, 4 or 6. Use this one where a wrong answer restarts awaf: a restart does not mend an AWS sign-in that ran out.
+
+**The disk needs file locks.** That is how `awaf health` sees that awaf runs, and how a second run on the same folder is refused. Some network disks have none. There `awaf health` always says "not running", with exit code 6, also when all is well. Keep the `data` folder on another disk then, or watch the metrics file or the daily message in place of `awaf health`.
 
 Also have something outside this computer look, because a computer that is off can't say so. The daily message is made for that: if it doesn't come, awaf isn't running.
 

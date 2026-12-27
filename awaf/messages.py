@@ -28,6 +28,7 @@ STOPS = {
     "no_such_firewall": ("There is no web ACL called {name}.", "Run it again with `--firewall` and one of these: {names}."),
     "many_profiles": ("There are several AWS profiles on this computer.", "Run it again with `--profile` and one of these: {names}."),
     "many_firewalls": ("Several web ACLs save their logs.", "Run it again with `--firewall` and one of these: {names}."),
+    "same_name": ("Several web ACLs are called {name}, and each saves its logs.", "Say which one with its ARN, after `--firewall` or as `web_acl` in the settings file: {names}."),
     "no_connection": ("This computer could not reach AWS.", "Check the internet connection, and the company VPN or proxy if there is one. Then run the same command again."),
     "aws_error": ("AWS answered {action} with an error: {code}.", "Run the same command again. If it keeps happening, copy the logs to a folder yourself and run `awaf start FOLDER`."),
     "logging_off": ("The web ACL {acl} does not save its logs, so there is nothing to read yet.",

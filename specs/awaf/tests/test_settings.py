@@ -177,6 +177,54 @@ def test_the_checking_command_needs_no_aws_and_no_secrets(file, monkeypatch, cap
     assert "shop in Production" in out and "awaf-data" not in out
 
 
+PAGER = "a1" * 16
+
+
+# Traces: AWAF-SETTINGS, AWAF-ALERT
+@pytest.mark.parametrize("key_from", ["the file", "AWAF_PAGERDUTY_KEY", "awaf alerts"])
+def test_the_pagerduty_host_in_the_file_counts_wherever_the_key_comes_from(file, tmp_path, monkeypatch, key_from):
+    monkeypatch.setattr(places, "file", lambda: tmp_path / "alerts.json")
+    text = GOOD.replace('slack = "TEAM_SLACK"', 'pagerduty_host = "events.eu.pagerduty.com"' + ('\npagerduty = "PAGER"' if key_from == "the file" else "")).replace('webhook = "BLOG_HOOK"', "")
+    if key_from == "awaf alerts":
+        places.save({"pagerduty": {"key": PAGER, "host": places.PAGERDUTY[0]}})
+    elif key_from == "the file":
+        monkeypatch.setenv("PAGER", PAGER)
+    else:
+        monkeypatch.setenv(key_from, PAGER)
+    for one in settings.jobs(typed(), settings.load(file(text), settings.os.environ)):
+        assert settings.find_places(*one.tables) == {"pagerduty": {"key": PAGER, "host": "events.eu.pagerduty.com"}}
+
+
+# Traces: AWAF-SETTINGS
+def test_a_pagerduty_host_without_any_key_is_a_mistake(file, tmp_path, monkeypatch):
+    monkeypatch.setattr(places, "file", lambda: tmp_path / "alerts.json")
+    text = GOOD.replace('webhook = "BLOG_HOOK"', 'pagerduty_host = "events.eu.pagerduty.com"')
+    [said] = mistakes(file(text), {"TEAM_SLACK": SECRET})
+    assert said.startswith("firewall 2 (blog), messages, pagerduty_host: there is no PagerDuty key") and "AWAF_PAGERDUTY_KEY" in said
+    assert settings.load(file(text)).firewalls[1].messages == {"pagerduty_host": "events.eu.pagerduty.com"}
+    assert settings.load(file(text), {"TEAM_SLACK": SECRET}, "shop").firewalls[0].name == "shop"
+
+
+# Traces: AWAF-SETTINGS, AWAF-ALERT-SECRETS
+def test_the_checking_command_shows_every_place_messages_go_to_and_where_it_comes_from(file, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(places, "file", lambda: tmp_path / "alerts.json")
+    for name, value in [("TEAM_SLACK", SECRET), ("AWAF_SLACK_URL", SECRET + "-2"), ("AWAF_WEBHOOK_URL", "https://alerts.example/planted-secret")]:
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("BLOG_HOOK", raising=False)
+    places.save({"pagerduty": {"key": PAGER, "host": places.PAGERDUTY[0]}})
+    assert cli.main(["settings", file(GOOD)]) == 0
+    out = capsys.readouterr().out
+    shop, blog = [line.strip() for line in out.splitlines() if "messages go to" in line]
+    assert shop == "messages go to: Slack (TEAM_SLACK), PagerDuty (not in this file: saved by `awaf alerts`), Your https address (not in this file: AWAF_WEBHOOK_URL)"
+    assert blog == "messages go to: Slack (TEAM_SLACK), PagerDuty (not in this file: saved by `awaf alerts`), Your https address (BLOG_HOOK)"
+    assert "planted-secret" not in out and PAGER not in out
+    monkeypatch.delenv("AWAF_WEBHOOK_URL")
+    monkeypatch.delenv("AWAF_SLACK_URL")
+    (tmp_path / "alerts.json").unlink()
+    assert cli.main(["settings", file(GOOD.replace('slack = "TEAM_SLACK"', ""))]) == 0
+    assert "messages go to: no place yet" in capsys.readouterr().out
+
+
 # Traces: AWAF-SETTINGS
 def test_watching_stops_at_a_wrong_file_before_any_aws_call(file, monkeypatch, capsys):
     monkeypatch.setattr(aws_setup.boto3, "Session", lambda *a, **k: pytest.fail("awaf asked AWS"))

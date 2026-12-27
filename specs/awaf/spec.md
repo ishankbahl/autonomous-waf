@@ -218,7 +218,9 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - It is checked whole before the first AWS call. All mistakes are shown at once, each with its place in the file and what to do.
 - An unknown word, a value of the wrong kind, a firewall listed twice, two firewalls that share a folder, and a variable that is not set are such mistakes.
 - It never holds a secret. It names the variable that holds a Slack or webhook address or a PagerDuty key. An address typed in its place is refused, and the text does not repeat it.
-- `awaf settings FILE` only checks the file, for a build pipeline. It ends with exit code 0 or 1, needs no AWS sign-in and no secrets, and lists the variables that must be set where awaf runs.
+- `awaf settings FILE` only checks the file, for a build pipeline. It ends with exit code 0 or 1, needs no AWS sign-in and no secrets, and lists the variables that must be set where awaf runs. For each firewall it shows every place messages go to and where that place comes from, also those from `AWAF_...` variables and from `awaf alerts`, which are used as well.
+- Nothing in the file is ignored in silence. The PagerDuty host counts wherever the key comes from, and is a mistake without a key. A profile that was taken out of the file is not used any more.
+- What is watched is never a guess, with a file or with `--yes`: when two web ACLs have the name, or several web ACLs or profiles fit, awaf stops and lists them.
 - Words on the command line win over the file. With `--firewall`, only the variables of that firewall must be set. Without a file everything works as before.
 - The example in `docs/SETTINGS.md` is a file awaf takes, and the page names every word a file can have.
 

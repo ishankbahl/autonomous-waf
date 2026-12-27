@@ -64,6 +64,7 @@ docker cp awaf:/data/awaf-live ./awaf-live
 
 - The log says `read ... new requests` every five minutes.
 - The health is `healthy` while awaf goes round. It turns `unhealthy` about 45 minutes after that stops. Docker shows this but doesn't restart the container for it. ECS does. An AWS sign-in that ran out does not make it `unhealthy`, because a restart can't mend that. awaf sends a message about it.
+- Keep the volume on a disk that has file locks. On a network disk without them the health is always `unhealthy`, and ECS would start awaf again and again.
 - `awaf health` says for each firewall if its logs are still read, with [an exit code](SETTINGS.md#is-it-still-working) for your monitoring.
 - The last line copies the report and the rule files to your computer.
 - awaf sends one message a day even when nothing happens. If it doesn't come, awaf isn't running.

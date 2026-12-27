@@ -326,6 +326,10 @@ def two_firewalls(cloud):
     cloud.firewall(S3, "eu-west-1", "regional", "second-acl")
 
 
+def two_with_one_name(cloud):
+    cloud.firewall(S3, "eu-west-1", "regional")
+
+
 def no_firewalls(cloud):
     cloud.acls.clear()
 
@@ -366,6 +370,8 @@ def full_disk(cloud):
     ("no_firewall", no_firewalls, (), aws_files.ACCOUNT),
     ("no_such_firewall", None, ("--firewall", "nope"), "shop-acl"),
     ("many_firewalls", two_firewalls, (), "shop-acl (CloudFront), second-acl (eu-west-1)"),
+    ("same_name", two_with_one_name, ("--firewall", "shop-acl", "--yes"), acl_arn()),
+    ("same_name", two_with_one_name, ("--firewall", "shop-acl"), acl_arn("eu-west-1", "regional")),
     ("logging_off", logging_off, (), "shop-acl"),
     ("firehose", to_firehose, (), "aws-waf-logs-x"),
     ("no_logs_in_bucket", empty_bucket, (), f"s3://{FIREWALL_BUCKET}/AWSLogs/123456789012/WAFLogs/cloudfront/shop-acl/"),

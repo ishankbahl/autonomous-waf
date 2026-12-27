@@ -308,7 +308,8 @@ def set_up(args, keep=None):
     from awaf import aws_logs, aws_setup, kept, limits
     from awaf import watch as live
     again = bool(keep and keep.old)
-    ai, ask, began = None if again else choose_ai(args), asker(args.yes), live.utc_now()
+    # What is watched for months is never a guess, so --yes only answers the question about copying.
+    ai, ask, began = None if again else choose_ai(args), live.never if args.yes or args.settings else asker(False), live.utc_now()
     say("Looking at your AWS account. This only reads.")
     aws, account = aws_setup.sign_in(args.profile, ask)
     firewall = aws_setup.pick_firewall(aws_setup.firewalls(aws, account), args.firewall, ask)
@@ -362,7 +363,7 @@ def set_up(args, keep=None):
 
 def prepare(args, keep):
     """Everything one firewall needs before its first check. Gives back its watcher."""
-    from awaf import aws_logs, places
+    from awaf import aws_logs, places, service
     from awaf import watch as live
     there = keep.places()
     path = watched(args)
@@ -371,7 +372,7 @@ def prepare(args, keep):
     k = keep.open(path) if path and path.is_file() else None
     if k:
         # The questions stay in the account this watcher was set up with.
-        args.profile, args.bedrock_account = args.profile or k.get("profile"), k.get("account")
+        args.profile, args.bedrock_account = service.profile(args, k.get("profile")), k.get("account")
         try:
             check_same(args, k)
             ai = ai_reviewer(args)
@@ -398,7 +399,7 @@ def prepare(args, keep):
         way = chosen_ai(args) or k.get("ai")
         out = pathlib.Path(args.out or k.get("out") or "awaf-live").resolve()
         asked = [args.bedrock, args.bedrock_model, args.bedrock_account] if args.bedrock else k.get("bedrock", [None] * 3)
-        k.set(ai=way, bedrock=asked, out=str(out), profile=args.profile or k.get("profile"))
+        k.set(ai=way, bedrock=asked, out=str(out), profile=service.profile(args, k.get("profile")))
         login, hooks = live.Login(k.get("profile"), k.get("account"), k.get("firewall")), keep.hooks(k)
     finally:
         k.con.close()

@@ -19,6 +19,11 @@ LONGEST = 1800
 clock = time.monotonic
 
 
+# With a settings file its word counts, also when it no longer names a profile.
+def profile(args, kept):
+    return args.profile if args.settings else args.profile or kept
+
+
 class Keeper:
     """One firewall: its folder, its lock, its watcher, and what the outside may know about it."""
 
@@ -93,7 +98,7 @@ class Keeper:
         have = (self.old or {}).get("settings")
         if not have:
             return args
-        return argparse.Namespace(**vars(args) | {"firewall": have["firewall"], "site": args.site or have.get("asked"), "profile": args.profile or have.get("profile"), "yes": True})
+        return argparse.Namespace(**vars(args) | {"firewall": have["firewall"], "site": args.site or have.get("asked"), "profile": profile(args, have.get("profile")), "yes": True})
 
     def recall(self):
         if self.old:
