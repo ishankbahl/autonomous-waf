@@ -183,6 +183,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 **Acceptance criteria:**
 - A rule that hits a known good bot in the past 7 days is rejected.
 - A machine that anybody can rent at Amazon or Yandex Cloud does not count as DuckDuckGo's or Yandex's crawler, whatever name it uses.
+- A crawler's name counts only from addresses its owner publishes, or from blocks registered to that company. A name with neither, such as Baiduspider or DotBot, is treated like any visitor.
 - A rule that hits more than 0.01% of normal requests in the past 7 days is rejected.
 - A rule on a user agent is replayed against every version of that browser, so a newly released version of a common browser is rejected.
 - With under 7 days of logs, the result says how many days were used.

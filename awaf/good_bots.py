@@ -1,8 +1,6 @@
 # Address ranges that search engines and AI crawlers publish for their own robots (read 2026-12-25)
 import ipaddress
 
-from awaf import store
-
 # https://www.bing.com/toolbox/bingbot.json
 BING = """157.55.39.0/24 207.46.13.0/24 40.77.167.0/24 13.66.139.0/24 13.66.144.0/24 52.167.144.0/24 13.67.10.16/28 13.69.66.240/28 13.71.172.224/28
 139.217.52.0/28 52.130.224.112/28 191.233.204.224/28 20.36.108.32/28 20.43.120.16/28 40.79.131.208/28 40.79.186.176/28 52.231.148.0/28 20.79.107.240/28
@@ -76,24 +74,30 @@ DUCKDUCK = """4.144.148.23/32 4.144.182.50/32 4.144.227.142/32 4.144.251.39/32 4
 # Without the parts Yandex rents out to anybody: https://yandex.cloud/en/docs/overview/concepts/public-ips (read 2026-12-27)
 YANDEX = """5.255.0.0/16 77.88.0.0/16 87.250.0.0/16 95.108.0.0/16 141.8.0.0/16 178.154.0.0/17 178.154.128.0/18 213.180.0.0/16 37.9.0.0/16 100.43.0.0/16 93.158.0.0/16
 199.21.0.0/16 5.45.0.0/16 37.140.0.0/16 130.193.0.0/19 130.193.64.0/18 130.193.128.0/17"""
-RANGES = {"Googlebot": GOOGLE, "bingbot": BING, "BingPreview": BING, "GPTBot": GPTBOT, "OAI-SearchBot": SEARCHBOT, "DuckDuck": DUCKDUCK, "YandexBot": YANDEX}
+# https://search.seznam.cz/ipranges/seznambot.json is all inside these (read 2026-12-27)
+SEZNAM = "77.75.72.0/23 77.75.76.0/22"
+# Blocks registered to the company itself at ARIN and RIPE, because it publishes no list (read 2026-12-27)
+META = "31.13.24.0/21 31.13.64.0/18 66.220.144.0/20 69.63.176.0/20 69.171.224.0/19 173.252.64.0/18"
+TURNITIN = "199.47.80.0/21"
+# https://search.developer.apple.com/applebot.json is all inside Apple's own block (read 2026-12-27)
+APPLE = "17.0.0.0/8"
+# Baiduspider and DotBot are left out: they publish no list and use blocks where anybody can rent a machine.
+RANGES = {"Googlebot": GOOGLE, "bingbot": BING, "BingPreview": BING, "GPTBot": GPTBOT, "OAI-SearchBot": SEARCHBOT, "DuckDuck": DUCKDUCK, "YandexBot": YANDEX,
+          "SeznamBot": SEZNAM, "facebookexternalhit": META, "TurnitinBot": TURNITIN, "Applebot": APPLE}
 V6 = {"Googlebot": ["2001:4860"], "facebookexternalhit": ["2a03:2880"]}
-KEEP = {n: nets for n, nets in store.GOOD_BOTS if n not in (*RANGES, "Google", "msnbot")}
 
 
 def sql():
     number = " + ".join(f"coalesce(try_cast(split_part(client, '.', {i + 1}) AS BIGINT), 0) * {256 ** (3 - i)}" for i in range(4))
     parts = []
-    for name in [*RANGES, *KEEP, *(n for n in V6 if n not in RANGES and n not in KEEP)]:
-        nets = [ipaddress.ip_network(cidr) for cidr in RANGES.get(name, "").split()]
+    for name, ranges in RANGES.items():
+        nets = [ipaddress.ip_network(cidr) for cidr in ranges.split()]
         inside = " OR ".join(f"x BETWEEN {int(n[0])} AND {int(n[-1])}" for n in nets if n.num_addresses > 1)
         # One look in a list is many times faster than a test for each address.
         if single := [int(n[0]) for n in nets if n.num_addresses == 1]:
             inside = " OR ".join(filter(None, [inside, f"list_contains({single}, x)"]))
         # The lambda works the number out once per request, not once per range.
-        tests = [f"list_transform([{number}], lambda x: {inside})[1]"] if nets else []
-        tests += [f"(net || '.') LIKE '{n.rstrip('.')}.%'" for n in KEEP.get(name, [])]
-        tests = [f"(NOT contains(client, ':') AND ({' OR '.join(tests)}))"] if tests else []
+        tests = [f"(NOT contains(client, ':') AND list_transform([{number}], lambda x: {inside})[1])"]
         tests += [f"net = '{n}'" for n in V6.get(name, [])]
         parts.append(f"WHEN contains(ua, '{name}') THEN {' OR '.join(tests)}")
     return f"CASE {' '.join(parts)} ELSE FALSE END"

@@ -147,11 +147,11 @@ So bursts that awaf told you about still count as normal later. Act on the first
 
 **Could try:** using the name of a search engine. awaf leaves real search engines out, because they ask for many pages.
 
-**What stops it:** the name counts only from the search engine's own addresses. For Google, Bing, OpenAI and DuckDuckGo these come from lists that they publish. For Yandex, the parts that it rents out to customers are taken off.
+**What stops it:** the name counts only from the search engine's own addresses. For Google, Bing, OpenAI, DuckDuckGo, Seznam and Apple these come from lists that they publish. Meta and Turnitin publish no list that we could read, so awaf uses the address blocks registered to them. For Yandex, the parts that it rents out to customers are taken off. Baidu and Moz (DotBot) publish no list and use networks where anybody can rent a machine, so their names count for nothing.
 
 **Checked by:** AWAF-REPLAY, `test_a_crawler_name_counts_only_from_its_owners_addresses`, `test_a_rented_machine_is_not_a_crawler_whatever_name_it_uses`, `test_rule_that_hits_a_good_crawler_is_rejected`.
 
-**Not covered:** for Yandex, Baidu, Seznam, Turnitin, DotBot and Facebook, awaf looks only at the first two numbers of the address. Such a block may hold machines of other companies. We have not checked each one. An attacker who gets one there and uses the right name is **not looked at**, and no rule may hit them. The published lists are also copies from the day we read them. They get old.
+**Not covered:** the lists are copies from the day we read them, and they get old. A block registered to a company can hold more than its crawler. An attacker who gets a machine inside one and uses the right name is **not looked at**, and no rule may hit them. The other way round, Baidu's and Moz's real crawlers are treated like any visitor, so a rule may count them.
 
 ### Hiding one attack behind many
 
