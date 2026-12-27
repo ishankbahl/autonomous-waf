@@ -107,8 +107,13 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - Only a confirmed attack is sent as an alert. The others are listed after the confirmed ones in the report, and in the daily message.
 - The reviewers are told that a page is new, and what share of the new pages worked. They are never told that the site lacks a page unless its status says so.
 - A status that has not arrived yet is given as "unknown", never as zero failures. The shares count only the requests whose status is known, and that share is given too.
+- The reviewers are told how the visitors behaved, in numbers and shares only: how many there are when told apart by address and browser name, how many browser names they used, how many requests each sent, what share of the requests came with a browser name seen in the days before, what share of everything they asked for was a page's own images, styles and scripts, how many were refused (401 or 403), and what share of those then got in to the same page.
+- A file counts as a page's own only when it worked, because scanners ask for made-up names that end the same way.
+- Each of these is "unknown" when it can't be known: no status has arrived, or there are no days before. The share that got in needs at least 5 refused visitors, because one guesser who gets in looks like one person who mistyped.
+- The reviewers are told what a strong, fair or weak case means, that any of these numbers can be faked, and that no single one settles it.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
 - When the attack reviewer itself finds the case for an attack weak or missing, the burst is never confirmed. At most it is "unclear".
+- A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
 - With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.

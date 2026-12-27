@@ -32,8 +32,8 @@ def pair(saved, today):
     return pairs
 
 
-def decide(first, answers):
-    decided = model.decide(first, answers)
+def decide(case, answers):
+    decided = model.decide(case["first"], answers, case["data"])
     return review.LABELS[decided[1]] if decided else review.NOT_REVIEWED
 
 
@@ -52,7 +52,7 @@ def compare(pairs, before, ask):
                 break
             continue
         then = {role: before[f"{i} {role}"] for role in review.ROLES}
-        rows.append({"burst": i, "part": old["part"], "attack": old["attack"], "before": decide(new["first"], then), "before_by_plain_vote": ai_review.label(then), "now": decide(new["first"], now), "answers": now})
+        rows.append({"burst": i, "part": old["part"], "attack": old["attack"], "before": decide(new, then), "before_by_plain_vote": ai_review.label(then), "now": decide(new, now), "answers": now})
         print(f"burst {i:3} {'attack' if old['attack'] else 'false alarm':12} before {rows[-1]['before']:14} now {rows[-1]['now']}", flush=True)
     return rows
 
