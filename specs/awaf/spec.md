@@ -189,6 +189,17 @@ One visitor must not be able to stop the tool with an odd request, and nobody sh
 - `awaf demo` and `awaf start FOLDER` work with the network cut off.
 - `awaf watch` sends messages only to the places the person set up.
 
+### AWAF-CONNECTIONS: Every connection is on one page
+**Verification:** test
+
+`docs/NETWORK.md` lists every place awaf can connect to and every program it can start: when, what for, what is sent, and how to avoid it.
+
+**Acceptance criteria:**
+- Each command is run with every connection stopped and written down. A place or program that is not on the page fails the test, and so does a place on the page that was never tried.
+- The page names each source file that can open a connection or start a program.
+- The database cannot fetch a web address or an add-on, and nothing in a log can switch that back on.
+- `python tools/network_calls.py` runs the same check and prints what each command tried to reach.
+
 ### AWAF-APPROVE: A person puts the rule in
 **Verification:** manual
 
