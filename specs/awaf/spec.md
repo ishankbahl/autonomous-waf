@@ -148,6 +148,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - Only a confirmed attack is sent as an alert. The others are listed after the confirmed ones in the report, and in the daily message.
 - The reviewers are told that a page is new, and what share of the new pages worked. They are never told that the site lacks a page unless its status says so.
 - A status that has not arrived yet is given as "unknown", never as zero failures. The shares count only the requests whose status is known, and that share is given too.
+- A burst over a longer time than ten minutes is compared with the most in as long a time last week, and the reviewers are told so. They never get the peak of an hour as the peak of ten minutes.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
 - With the AI check off, every burst is sent, marked "not confirmed".

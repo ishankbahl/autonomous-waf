@@ -1,9 +1,10 @@
 import json
 import pathlib
 import sys
+from datetime import timedelta
 
 sys.path[:0] = [str(pathlib.Path(__file__).resolve().parents[k]) for k in (0, 3)]
-from test_rules import DAY, scan, site
+from test_rules import CHROME, DAY, scan, site
 
 from awaf import review, run
 
@@ -58,6 +59,15 @@ def test_only_the_known_statuses_count_as_failed_or_not():
     data = told(scan("scanner/1", 200, 1, path) + scan("scanner/1", 100, 1, path, status=0))
     assert data["share_that_failed"] == data["share_answered_page_not_found"] == 1
     assert data["share_with_a_known_status"] == 0.667
+
+
+# Traces: AWAF-CONFIRM
+def test_a_slow_burst_is_not_compared_with_ten_minutes():
+    # 5 sign-ins every ten minutes all week, then 20 more in each of six.
+    sent = lambda at, n, step, who: [(at + i * step, f"{who}.{i % 90}", CHROME, "POST", "/signin", 200) for i in range(n)]
+    data = told(sent(DAY - timedelta(days=7), 5040, timedelta(minutes=2), "10.2") + sent(DAY + timedelta(hours=5), 120, timedelta(seconds=30), "99.9"))
+    assert "most_in_any_10_minutes_last_week" not in data
+    assert data["most_in_as_many_minutes_last_week"] == 30
 
 
 # Traces: AWAF-HOSTILE-TEXT

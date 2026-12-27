@@ -125,7 +125,7 @@ def summary(con, alert):
         "share_that_failed": share(failed),
         "share_answered_page_not_found": share(missing),
         "pages_nobody_asked_for_in_the_days_before": pages,
-        "most_in_any_10_minutes_last_week": round(f.facts["peak"]),
+        "most_in_as_many_minutes_last_week" if f.since else "most_in_any_10_minutes_last_week": round(f.facts["peak"]),
         "days_of_history": alert.history_days,
         "status_codes": top("CASE WHEN status > 0 THEN status::VARCHAR ELSE 'unknown' END", 5),
         "visitor_text": {"browser_names": top("ua", 5), "methods": top("method", 5), "pages": top("path", 10)},
