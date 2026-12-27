@@ -23,6 +23,20 @@ def trace_id(i):
     return f"Root=1-{h[:8]}-{h[8:32]}"
 
 
+# What the rules did with a request: `counted` and `passed` hold rule names, `ended` a rule name and its action, `group` the rule group they are in, `limits` the limits AWS looked at, and `fields` anything else to write as it is.
+def ruled(out, r):
+    ended = {"ruleId": r["ended"][0], "action": r["ended"][1], "ruleMatchDetails": None} if r.get("ended") else None
+    also = [{"ruleId": n, "action": a, "ruleMatchDetails": []} for a, names in (("COUNT", r.get("counted", ())), ("CHALLENGE", r.get("passed", ()))) for n in names]
+    out["rateBasedRuleList"] = [{"rateBasedRuleId": f"id_{n}", "rateBasedRuleName": n, "limitKey": "IP", "limitValue": r["ip"], "maxRateAllowed": 100, "evaluationWindowSec": 300} for n in r.get("limits", ())]
+    if ended:
+        out |= {"action": ended["action"], "terminatingRuleId": r.get("group") or ended["ruleId"], "terminatingRuleType": "GROUP" if r.get("group") else "REGULAR"}
+    if r.get("group"):
+        out["ruleGroupList"] = [{"ruleGroupId": f"arn:aws:wafv2:us-east-1:{ACCOUNT}:global/rulegroup/{r['group']}/2222", "terminatingRule": ended, "nonTerminatingMatchingRules": also, "excludedRules": None, "customerConfig": None}]
+    else:
+        out["nonTerminatingMatchingRules"] = also
+    out |= r.get("fields", {})
+
+
 def waf(r, source="CF", site="123456789012:EDFDVBD6EXAMPLE", headers=(), action="ALLOW", labels=(), agent="User-Agent"):
     heads = [{"name": "Host", "value": "shop.example.com"}, {"name": "Cookie", "value": f"session={SECRET}"}, *({"name": k, "value": v} for k, v in headers)]
     if r["ua"] not in (None, "", "-"):
@@ -34,6 +48,7 @@ def waf(r, source="CF", site="123456789012:EDFDVBD6EXAMPLE", headers=(), action=
                            "requestId": trace_id(r["i"]) if source == "ALB" else request_id(r["i"])}, "labels": [{"name": n} for n in labels]}
     if r.get("ja4"):
         out["ja4Fingerprint"] = r["ja4"]
+    ruled(out, r)
     return json.dumps(out, separators=(",", ":"))
 
 

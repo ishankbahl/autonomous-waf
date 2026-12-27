@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 from botocore import exceptions as problems
+from botocore.parsers import QueryParser
 from conftest import BROWSER_TLS, CHROME, TOOL_TLS
-from fake_aws import ACCESS_BUCKET, BALANCER, DIST, FIREWALL_BUCKET, FakeAws, acl_arn
+from fake_aws import ACCESS_BUCKET, ACCOUNT, ACL, BALANCER, DIST, FIREWALL_BUCKET, FakeAws, acl_arn
 
 from awaf import aws_setup, claude_code, cli, messages, review
 from bench import aws_files
@@ -97,6 +98,17 @@ def test_cloudfront_site_goes_from_nothing_to_a_report(cloud, monkeypatch, tmp_p
     only_read(cloud)
 
 
+# Traces: AWAF-SCORES
+def test_the_summary_has_counts_and_nothing_private(cloud, tmp_path, capsys):
+    assert start("--yes", "--no-ai", "--summary", "counts.json") == 0
+    text = (tmp_path / "counts.json").read_text(encoding="utf-8")
+    told = json.loads(text)
+    assert len(told["alerts"]) == 1 and told["run"]["files"] > 0 and told["run"]["megabytes"] > 0 and told["run"]["ai"] == {"asked": "nobody"}
+    private = [DIST, FIREWALL_BUCKET, ACCESS_BUCKET, "99.9.0.", "10.1.0.", "scanner", ".php", "/item", tmp_path.name, ACL, ACCOUNT]
+    assert [p for p in private if p in text] == []
+    assert "counts.json" in capsys.readouterr().out
+
+
 def test_load_balancer_site_goes_from_nothing_to_a_report(files, monkeypatch, tmp_path, capsys):
     fake = FakeAws()
     fake.firewall(S3 + "/team", "us-east-2", "regional")
@@ -140,7 +152,7 @@ def test_firewall_logs_in_cloudwatch(cloud, files, tmp_path, capsys):
 def test_saying_no_copies_nothing(cloud, monkeypatch, tmp_path, capsys, typed):
     answers(monkeypatch, *typed)
     assert start() == 1
-    assert messages.STOPS["copy_said_no"][0] in capsys.readouterr().out
+    assert messages.STOPS["copy_said_no"][0] + "\nNext: Run `awaf start` again" in capsys.readouterr().out
     assert "GetObject" not in {op for _, op, _ in cloud.calls}
     assert not (tmp_path / "awaf-data").exists()
 
@@ -170,6 +182,15 @@ def test_the_ai_question_is_asked_again_when_the_chosen_way_is_not_ready(cloud, 
     assert len(asked) == 1 and "confirmed 1 of them" in said
 
 
+# Traces: AWAF-MESSAGES
+def test_unfinished_ai_checks_say_what_to_do(cloud, monkeypatch, capsys):
+    def fails(role, data):
+        raise review.NoAnswer("Claude gave no usable answer")
+    monkeypatch.setattr(cli, "ai_reviewer", lambda args, told=False: review.Reviewers(fails))
+    assert start("--yes", "--claude-code") == 0
+    assert "did not finish 1 of them: Claude gave no usable answer.\nNext: Run the same command again, or use `--no-ai` to leave the AI out." in capsys.readouterr().out
+
+
 # Traces: AWAF-OFFLINE
 @pytest.mark.parametrize("args,typed", [(["--yes"], []), (["--no-ai"], ["y"]), ([], ["3", "y"])], ids=["yes", "no ai", "typed"])
 def test_no_ai_is_asked_unless_the_person_chose_it(cloud, monkeypatch, capsys, args, typed):
@@ -180,6 +201,20 @@ def test_no_ai_is_asked_unless_the_person_chose_it(cloud, monkeypatch, capsys, a
     answers(monkeypatch, *typed)
     assert start(*args) == 0
     assert cli.AI_OFF in capsys.readouterr().out
+
+
+# Traces: AWAF-EASY-START
+@pytest.mark.parametrize("gigabytes, files, group, says", [
+    (0.001, 12, None, "at most about $0.01"),
+    (200, 1_000_000, None, "at most about $18.40"),
+    (0, 0, "aws-waf-logs-shop", "The cost isn't known"),
+])
+def test_the_question_says_what_the_copy_can_cost(gigabytes, files, group, says):
+    day = datetime(2026, 12, 1, tzinfo=UTC).date()
+    each = aws_setup.File("logs", "k", int(gigabytes * 1024**3 / files) if files else 0, day, "n")
+    plan = aws_setup.Plan(None, [aws_setup.Source("Firewall logs", "somewhere", "us-east-1", [each] * files, group)], [day], [])
+    told = aws_setup.describe(plan, "awaf-data")
+    assert says in told and "$0.09 a GB" in told and "Nothing in AWS is changed" in told
 
 
 def test_a_second_run_copies_only_what_is_missing(cloud, tmp_path):
@@ -219,10 +254,11 @@ def test_a_broken_copy_says_how_far_it_got_and_goes_on_next_time(cloud, monkeypa
     assert start("--yes") == 0
 
 
+# Traces: AWAF-READONLY, AWAF-MESSAGES
 def test_writing_to_aws_is_refused():
     aws = aws_setup.Aws(FakeAws().session())
     for service, call, sent in (("s3", "put_object", {"Bucket": "b", "Key": "k", "Body": b""}), ("wafv2", "delete_logging_configuration", {"ResourceArn": acl_arn()}), ("wafv2", "get_web_acl", {"Name": "a", "Scope": "REGIONAL", "Id": "1"})):
-        with pytest.raises(RuntimeError, match="this tool only reads"):
+        with pytest.raises(RuntimeError, match="this tool only reads.*bug in awaf.*https://github.com/.*/issues"):
             getattr(aws.client(service, "us-east-1"), call)(**sent)
 
 
@@ -230,6 +266,45 @@ def test_the_policy_covers_every_call_and_nothing_else():
     allowed = {a for s in aws_setup.policy()["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])}
     assert allowed == {a for a in aws_setup.READS.values() if a}
     assert all(re.match(r"\w+:(List|Get|Describe|Filter)", a) for a in allowed)
+
+
+# Traces: AWAF-READONLY
+@pytest.mark.parametrize("named,opened", [
+    (["--bucket", "aws-waf-logs-shop", "--bucket", "shop-access-logs"], {
+        "s3:ListBucket": ["arn:aws:s3:::aws-waf-logs-shop", "arn:aws:s3:::shop-access-logs"],
+        "s3:GetObject": ["arn:aws:s3:::aws-waf-logs-shop/*", "arn:aws:s3:::shop-access-logs/*"]}),
+    (["--log-group", "aws-waf-logs-shop"], {"logs:FilterLogEvents": ["arn:aws:logs:*:*:log-group:aws-waf-logs-shop:*"]}),
+])
+def test_a_policy_for_named_logs_opens_no_others(named, opened, capsys):
+    assert cli.main(["permissions", *named]) == 0
+    printed = capsys.readouterr()
+    settings, *logs = json.loads(printed.out)["Statement"]
+    assert settings == aws_setup.policy()["Statement"][0]
+    assert {s["Action"]: s["Resource"] for s in logs} == opened
+    assert "YOUR-ACCESS-LOG-BUCKET" not in printed.out + printed.err
+
+
+# Traces: AWAF-READONLY
+@pytest.mark.parametrize("wrong", [("--bucket", "*"), ("--bucket", "aws-waf-logs-*"), ("--bucket", "s3://shop"), ("--log-group", "*"), ("--log-group", "shop")])
+def test_a_name_that_would_open_more_logs_is_refused(wrong, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["permissions", *wrong])
+    assert stop.value.code == 2 and "name" in capsys.readouterr().err
+
+
+# Traces: AWAF-EASY-START
+@pytest.mark.parametrize("hidden,asked", [
+    ([{"SingleHeader": {"Name": "cookie"}}, {"SingleHeader": {"Name": "authorization"}}, {"QueryString": {}}], ""),
+    ([{"SingleHeader": {"Name": "x-amz-cf-id"}}], ""),
+    ([{"SingleHeader": {"Name": "x-forwarded-for"}}, {"SingleHeader": {"Name": "cf-connecting-ip"}}], "The firewall hides x-forwarded-for, cf-connecting-ip in its logs"),
+    ([{"SingleHeader": {"Name": "Cookie"}}, {"SingleHeader": {"Name": "User-Agent"}}, {"QueryString": {}}, {"UriPath": {}}, {"Method": {}}], "The firewall hides User-Agent, UriPath, Method in its logs"),
+])
+def test_only_hidden_fields_that_awaf_reads_are_asked_for(cloud, tmp_path, capsys, hidden, asked):
+    cloud.logging[acl_arn()]["RedactedFields"] = hidden
+    assert start("--yes", "--no-ai") == 0
+    for text in (capsys.readouterr().out, (tmp_path / "awaf-report/report.html").read_text(encoding="utf-8")):
+        assert ("The firewall hides" in text) == bool(asked)
+        assert asked in text
 
 
 # Traces: AWAF-EASY-START
@@ -243,6 +318,15 @@ def test_the_question_says_why_access_logs_are_missing(cloud, monkeypatch, capsy
     assert start() == 1
     said = capsys.readouterr().out
     assert says in said.split("Copy them?")[0]
+
+
+# Traces: AWAF-READONLY
+def test_the_policy_says_which_permission_shows_secrets_and_can_be_left_out(capsys):
+    assert cli.main(["permissions"]) == 0
+    said = capsys.readouterr()
+    assert "cloudfront:GetDistributionConfig" in json.dumps(json.loads(said.out))
+    told = said.err.split("cloudfront:GetDistributionConfig")[1]
+    assert "secret headers" in told and "You can leave it out" in told and "skips the access logs" in told and "`awaf watch` reports" in told
 
 
 def test_access_logs_that_are_closed_to_us_are_skipped(cloud, tmp_path, capsys):
@@ -300,6 +384,10 @@ def two_firewalls(cloud):
     cloud.firewall(S3, "eu-west-1", "regional", "second-acl")
 
 
+def two_with_one_name(cloud):
+    cloud.firewall(S3, "eu-west-1", "regional")
+
+
 def no_firewalls(cloud):
     cloud.acls.clear()
 
@@ -324,14 +412,26 @@ def refuse(name, code="AccessDeniedException"):
     return lambda cloud: cloud.denied.update({name: code})
 
 
+def answer_with(body):
+    def setup(cloud):
+        def odd(region, **sent):
+            raise problems.ClientError(QueryParser().parse({"body": body, "headers": {}, "status_code": 403}, None), "GetCallerIdentity")
+        cloud.GetCallerIdentity = odd
+    return setup
+
+
 def full_disk(cloud):
     aws_setup.shutil.disk_usage = lambda _: type("Disk", (), {"free": 1000})()
 
 
 @pytest.mark.parametrize("name,setup,args,says", [
     ("no_firewall", no_firewalls, (), aws_files.ACCOUNT),
+    ("no_firewall", no_firewalls, (), "run the same command with `--profile NAME`"),
+    ("no_firewall", no_firewalls, (), "If you have none yet, make one in the AWS WAF console"),
     ("no_such_firewall", None, ("--firewall", "nope"), "shop-acl"),
     ("many_firewalls", two_firewalls, (), "shop-acl (CloudFront), second-acl (eu-west-1)"),
+    ("same_name", two_with_one_name, ("--firewall", "shop-acl", "--yes"), acl_arn()),
+    ("same_name", two_with_one_name, ("--firewall", "shop-acl"), acl_arn("eu-west-1", "regional")),
     ("logging_off", logging_off, (), "shop-acl"),
     ("firehose", to_firehose, (), "aws-waf-logs-x"),
     ("no_logs_in_bucket", empty_bucket, (), f"s3://{FIREWALL_BUCKET}/AWSLogs/123456789012/WAFLogs/cloudfront/shop-acl/"),
@@ -344,8 +444,10 @@ def full_disk(cloud):
     ("gone", bucket_gone, (), f"s3://{FIREWALL_BUCKET}"),
     ("sign_in_expired", refuse("GetCallerIdentity", "ExpiredToken"), (), "sign in"),
     ("aws_error", refuse("ListWebACLs", "WAFInternalErrorException"), (), "WAFInternalErrorException"),
+    ("sign_in_expired", answer_with(b"<Error><Code>ExpiredToken</Code><Message>The token has expired.</Message></Error>"), (), "sign in"),
+    ("aws_error", answer_with(b"<html><body>Blocked by the company proxy</body></html>"), (), "an unknown error"),
     ("disk_full", full_disk, ("--yes",), "GB"),
-    ("too_few_days", None, ("--yes", "--days", "4"), "days"),
+    ("too_few_days", None, ("--yes", "--days", "4"), "add `--days` to `awaf start`, or put their files in the folder you named"),
 ])
 def test_each_missing_piece_says_what_to_do(cloud, monkeypatch, tmp_path, capsys, name, setup, args, says):
     monkeypatch.setattr(aws_setup.shutil, "disk_usage", aws_setup.shutil.disk_usage)
@@ -378,10 +480,12 @@ def own_config(monkeypatch, tmp_path, text=""):
     ("", (), "no_sign_in", "awaf start FOLDER"),
     ("[profile a]\nregion=us-east-1\n[profile b]\nregion=us-east-1\n", (), "many_profiles", "a, b"),
     ("", ("--profile", "zz"), "no_profiles", "aws configure"),
-    ("[profile a]\nregion=us-east-1\n", ("--profile", "zz"), "no_profile", "one of these: a"),
+    ("[profile a]\nregion=us-east-1\n", ("--profile", "zz"), "no_profile", "`--profile` and one of these: a"),
     ("[profile a]\nregion=us-east-1\nsso_start_url=https://x.awsapps.com/start\nsso_region=us-east-1\nsso_account_id=123456789012\nsso_role_name=r\n", ("--profile", "a"), "sign_in_expired", "sign in"),
     ("[profile a]\nregion=us-east-1\ncredential_process=not-a-program-here\n", (), "bad_sign_in_setting", "credential_process"),
     ("[profile a]\nregion=us-east-1\ncredential_process=not-a-program-here\n", ("--profile", "a"), "bad_sign_in_setting", "credential_process"),
+    ("[profile a]\nregion=us-east-1\ncredential_process=\"C:/x/y.exe --a\n", ("--profile", "a"), "bad_sign_in_setting", "credential_process"),
+    ("[default]\nregion=us-east-1\ncredential_process=\"C:/x/y.exe --a\n", (), "bad_sign_in_setting", "credential_process"),
     ("[profile a]\nregion=us-east-1\ncredential_process=PYTHON -c print(1+)\n", ("--profile", "a"), "sign_in_expired", "sign in"),
     ("[profile a]\nregion=us-east-1\ncredential_process=PYTHON -c \"print('no')\"\n", ("--profile", "a"), "bad_sign_in_setting", "credential_process"),
     ("[profile a]\nregion=us-east-1\nrole_arn=arn:aws:iam::123456789012:role/r\nweb_identity_token_file=gone.txt\n", ("--profile", "a"), "bad_sign_in_setting", "web_identity_token_file"),
@@ -430,13 +534,31 @@ def test_an_unknown_option_shows_the_options_of_that_command(capsys):
     with pytest.raises(SystemExit):
         start("--nope")
     said = capsys.readouterr().err
-    assert "--firewall" in said and "--nope" in said
+    assert "--firewall" in said and "--nope" in said and "run `awaf start --help`" in said
+
+
+# Traces: AWAF-MESSAGES
+@pytest.mark.parametrize("words,says", [(["--nope"], "`awaf --help`"), (["demo", "extra"], "`awaf demo --help`"), (["watch", "extra"], "`awaf watch --help`")])
+def test_words_that_no_command_takes_point_to_the_help(capsys, words, says):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(words)
+    assert stop.value.code == 2 and f"run {says}" in capsys.readouterr().err
+
+
+# Traces: AWAF-MESSAGES
+@pytest.mark.parametrize("command", ["start", "rules", "questions"])
+def test_a_file_in_place_of_a_folder_names_the_command_that_was_run(tmp_path, monkeypatch, capsys, command):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "one.log").write_text("{}", encoding="utf-8")
+    assert cli.main([command, "one.log", *(["--no-ai"] if command == "start" else [])]) == 1
+    assert f"Put the log files in a folder, and run `awaf {command}` with the name of that folder." in capsys.readouterr().out
 
 
 # Traces: AWAF-EASY-START
-def test_a_failed_run_leaves_no_database(cloud, monkeypatch, tmp_path):
+def test_a_failed_run_leaves_no_database(cloud, monkeypatch, tmp_path, capsys):
     def stopped(*_, **__):
         raise KeyboardInterrupt
     monkeypatch.setattr(cli, "finish", stopped)
     assert start("--yes") == 1
+    assert "Stopped. Nothing was changed in AWS. Run the same command to start again." in capsys.readouterr().out
     assert list(tmp_path.glob("awaf-data/*/logs")) and not list(tmp_path.glob("awaf-data/**/awaf.duckdb*"))

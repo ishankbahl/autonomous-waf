@@ -7,10 +7,11 @@ import json
 import os
 import pathlib
 import re
+from dataclasses import replace
 from datetime import timedelta
 from importlib import resources
 
-from . import __version__, aws_logs, aws_rules, compare, detect, model, review
+from . import __version__, aws_logs, aws_rules, compare, detect, model, proxies, review, rules, run, terraform
 
 KINDS = {
     "client": "one visitor", "ua": "one browser name", "tmpl": "one kind of page", "ua_tmpl": "one browser name on one kind of page",
@@ -18,6 +19,7 @@ KINDS = {
 }
 RISKY_START = ("=", "+", "-", "@", "\t", "\r")
 CSV_ROWS = 2000
+FEW = 5
 
 
 def escape(text):
@@ -39,11 +41,56 @@ def count(n, one, many=None):
     return f"{n:,} {one if n == 1 else many or one + 's'}"
 
 
+def kind(flag):
+    return KINDS.get(flag.kind, "requests that belong together")
+
+
+def begins(flag):
+    return flag.since or flag.window
+
+
+def ends(flag):
+    return flag.window + detect.TEN
+
+
+def length(minutes):
+    return count(round(minutes / 60), "hour") if minutes >= 90 else count(minutes, "minute")
+
+
+# Only the owner can say whose tool this was. A burst saved by an older version lacks these numbers.
+def yours(item):
+    said, data = item["review"], item["summary"]
+    return bool(said) and said["label"] == "unclear" and "visitors" in data and model.only_reads(data)
+
+
+# The same, but its answer codes have not come yet.
+def yours_later(item):
+    said, data = item["review"], item["summary"]
+    return bool(said) and said["label"] == "unclear" and "visitors" in data and model.lacks_codes(data)
+
+
+def no_codes(item):
+    known = item["alert"].codes
+    if known is None or not item["review"]:
+        return []
+    came = f"only {known:.0%} of them came" if known >= 0.005 else "they did not come"
+    return [f"awaf waited for the answer codes (such as 200 or 404) from your access logs, but {came} in time for the AI check. So it was not known how many of these requests worked."]
+
+
+def copied(item, when=""):
+    data, flag = item["summary"], item["alert"].flag
+    return f"{count(data['different_visitors'], 'IP address', 'IP addresses')} read {data['different_pages']:,} different pages in {length(review.lasted(flag))}{when}, and most of them worked"
+
+
 def reasons(flag):
     f, out = flag.facts, []
-    if flag.n > 2 * f["peak"]:
+    if flag.since:
+        out.append(f"{flag.n:,} requests spread over {length(review.lasted(flag))}, too few at a time to stand out in any 10 minutes.")
+    elif flag.n > 2 * f["peak"]:
         before = f"The busiest 10 minutes like this in the days before had {round(f['peak']):,}." if f["peak"] >= 1 else "There was nothing like it in the days before."
         out.append(f"{flag.n:,} requests in 10 minutes. {before}")
+    if f.get("probes", 0) >= detect.DEFAULTS["probes"]:
+        out.append(f"{f['probes']:,.0f} different pages it asked for failed, and nobody asked for them in the days before.")
     if f["unseen"] >= 0.2:
         out.append(f"{f['unseen']:.0%} went to pages nobody asked for in the days before.")
     if f["errors"] >= 0.2:
@@ -57,7 +104,28 @@ def reasons(flag):
 def stood_out(flag):
     page = flag.keys.get("tmpl")
     star = " (* stands for a number or a long id)" if page and "*" in page else ""
-    return KINDS[flag.kind] + (f", <code>{escape(review.clean(page))}</code>{star}" if page else "")
+    return kind(flag) + (f", <code>{escape(review.clean(page))}</code>{star}" if page else "")
+
+
+# Listed in the report and the daily message, and nobody is sent a message for it. After a restart only the number of the older burst is left.
+def small(item):
+    return item["alert"].small and not item["older"]
+
+
+def stages(alert):
+    """Every part of a longer attack in order of time, this burst included."""
+    return sorted([alert.flag, *alert.stages], key=lambda f: (begins(f), f.window)) if alert.stages else []
+
+
+def stage_line(flag, alert, show):
+    """One part of a longer attack: when, what it did, how big it was, and why it belongs."""
+    day = "" if begins(flag).date() == begins(alert.flag).date() else f"{begins(flag):%d %b} "
+    what = review.DOING.get(flag.role, "another part") + (", this burst" if flag is alert.flag else "")
+    why = "; ".join(show(w.rstrip(".")) for w in flag.because)
+    return f"{day}{begins(flag):%H:%M} to {ends(flag):%H:%M}, {what}: {count(flag.n, 'request')}" + (f". Why it belongs: {why}" if why else "")
+
+
+LINK = "This is a likely link, not proof that it is one attacker."
 
 
 # AWS names a site by account number and id, which nobody recognizes.
@@ -69,21 +137,74 @@ def site_name(site):
     return f"load balancer {balancer[1]}" if balancer else name
 
 
-def spoken(rule):
+def some(values, show, last="or"):
+    shown = [show(v) for v in values[:FEW]]
+    if len(values) > FEW:
+        return ", ".join(shown) + f" {last} {len(values) - FEW} more"
+    return ", ".join(shown[:-1]) + (f" {last} " if len(shown) > 1 else "") + shown[-1]
+
+
+PIECE = {"starts": "starts with", "ends": "ends with", "has": "contains", "is": "is"}
+
+
+def spoken(rule, show):
+    """What a rule looks for, in words. `show` makes text from a visitor safe for where it goes."""
     parts = []
     if rule.ja4 is not None:
-        parts.append(("the connection fingerprint is", [rule.ja4]))
+        parts.append(f"the connection fingerprint is {show(rule.ja4)}")
     if rule.ua is not None:
-        parts.append(("the browser name is missing", []) if rule.ua == "-" else ("the browser name is exactly", [rule.ua]))
+        parts.append("the browser name is missing" if rule.ua == "-" else f"the browser name is exactly {show(rule.ua)}")
     if rule.method is not None:
-        parts.append(("the method is", [rule.method]))
+        parts.append(f"the method is {show(rule.method)}")
     if rule.paths:
-        parts.append(("the page is" if len(rule.paths) == 1 else "the page is one of", list(rule.paths)))
+        parts.append(f"the page is {some(rule.paths, show)}")
     if rule.prefix is not None:
-        parts.append(("the page starts with", [rule.prefix]))
+        parts.append(f"the page starts with {show(rule.prefix)}")
+    if rule.parts:
+        found = [(PIECE[how], [text for h, text in rule.parts if h == how]) for how in PIECE]
+        parts.append("the page " + ", or ".join(f"{words} {some(texts, show)}" for words, texts in found if texts))
+    if rule.listed:
+        names = f"one of {len(rule.listed)} well-known names" if len(rule.listed) > 1 else "a well-known name"
+        parts.append(f"the page has {names} of files that should never be public, such as {some(rule.listed[:3], show)}")
     if rule.asn is not None:
-        parts.append(("the visitor's network number (ASN) is", [str(rule.asn)]))
+        parts.append(f"the visitor's network number (ASN) is {show(str(rule.asn))}")
     return parts
+
+
+def starred(rule):
+    return any("*" in x for x in (*rule.paths, rule.prefix or "", *(text for _, text in rule.parts)))
+
+
+def most(limit):
+    return f"more than {limit.most:,} requests in {count(limit.minutes, 'minute')} from one address{f' in the {limit.header} header' if limit.header else ''}"
+
+
+def outside(limit, show):
+    return f"Pages under {some(limit.outside, show, 'and')} are not counted." if limit.outside else ""
+
+
+def tried(alert):
+    """How the suggested rule or limit did on the days before, and on this burst."""
+    r = alert.replay
+    before = f"On the {alert.history_days:.0f} days before, "
+    if alert.limit:
+        return (f"{before}{r.normal_hits:,} of {r.normal_requests:,} normal requests ({percent(r.share)}) would have been over it. "
+                f"The visitors who went over it sent {r.covers:.0%} of this burst{', so it slows down only a part of it' if r.covers < rules.MIN_COVER else ''}.")
+    return (f"{before}it would have hit {r.normal_hits:,} of {r.normal_requests:,} normal requests ({percent(r.share)}), and {r.covers:.0%} of this burst"
+            f"{', so it covers only a part of it' if r.covers < rules.MIN_COVER else ''}.")
+
+
+def no_advice(alert):
+    """Why there is nothing to paste: the figures of the closest rule or limit we tried."""
+    r = alert.replay
+    if not r:
+        return "Everything we tried would have missed most of this traffic, or could not be checked against enough normal traffic."
+    if not r.normal_requests:
+        return "There was no normal traffic in the days before to try one on."
+    if r.passed:
+        return f"The closest one we tried would have hit only {r.covers:.0%} of this burst."
+    bots = f", and {count(r.good_bot_hits, 'request')} from known good bots such as search engines" if r.good_bot_hits else ""
+    return f"The closest one we tried would have hit {r.covers:.0%} of this burst, but also {r.normal_hits:,} of {r.normal_requests:,} normal requests ({percent(r.share)}){bots}."
 
 
 class Report:
@@ -122,18 +243,20 @@ class Report:
             self.unsaved[path] = write
 
     def save_rule(self, name, text):
-        self.save(self.folder / "rules" / f"{name}.json", lambda path: path.write_text(text, encoding="utf-8", newline="\n"))
+        for end, words in (("json", text), ("tf", terraform.file_text(json.loads(text)))):
+            self.save(self.folder / "rules" / f"{name}.{end}", lambda path, words=words: path.write_text(words, encoding="utf-8", newline="\n"))
 
     def add(self, con, alert, n=None):
         f, n = alert.flag, n or len(self.items) + 1
         name = f"awaf-{f.window:%Y%m%d}-{n}"
-        item = {"n": n, "name": name, "alert": alert, "summary": review.summary(con, alert), "stopped": None, "aws": None, "tls_seen": None, "review": None, "older": None}
+        item = {"n": n, "name": name, "alert": alert, "summary": review.summary(con, alert), "stopped": None, "aws": None, "tls_seen": None, "review": None, "older": None, "no_limit": proxies.no_limit(self.logs.facts)}
         self.simple_limit(con, item)
         self.put_rule(con, item)
         if alert.older:
             item["older"] = next((i["n"] for i in self.items if i["alert"] is alert.older), None)
         self.save_requests(con, f, name)
-        if self.ai:
+        # Nobody is sent a small burst, so there is nothing for the AI to confirm.
+        if self.ai and not small(item):
             said = self.ai(con, alert)
             alert.held = said.held
             item["review"] = {"label": said.label, "severity": said.severity, "words": said.words, "reasons": said.reasons, "why": said.why}
@@ -145,17 +268,19 @@ class Report:
         if not self.can_compare:
             return
         if self.live:
-            start = f.window - timedelta(hours=compare.HOURS, minutes=compare.MINUTES)
-            compare.block(con, f"(SELECT * FROM events WHERE ts >= TIMESTAMP '{start}' AND ts < TIMESTAMP '{f.window + timedelta(minutes=10)}')")
+            start = begins(f) - timedelta(hours=compare.HOURS, minutes=compare.MINUTES)
+            compare.block(con, f"(SELECT * FROM events WHERE ts >= TIMESTAMP '{start}' AND ts < TIMESTAMP '{ends(f)}')")
         item["stopped"] = compare.stopped(con, f)
 
     def put_rule(self, con, item):
         alert, name = item["alert"], item["name"]
-        if not alert.rule:
+        if not alert.advice:
             return
-        item["aws"] = json.dumps(aws_rules.as_aws(alert.rule, name, item["n"]), indent=2)
+        if alert.limit and proxies.key(self.logs.facts) == proxies.HEADER:
+            alert.limit = replace(alert.limit, header=proxies.HEADER)
+        item["aws"] = json.dumps(aws_rules.as_aws(alert.advice, name, item["n"]), indent=2)
         self.save_rule(name, item["aws"])
-        if alert.rule.ja4:
+        if alert.rule and alert.rule.ja4:
             window = alert.flag.window
             item["tls_seen"] = con.execute("SELECT count(*) FROM events WHERE ja4 = ? AND ts >= ? AND ts < ?", [alert.rule.ja4, window - timedelta(days=detect.BASE_DAYS), window]).fetchone()[0]
 
@@ -169,17 +294,18 @@ class Report:
     def drop(self, items):
         self.items = [i for i in self.items if i not in items]
         for i in items:
-            for file in (self.folder / "rules" / f"{i['name']}.json", self.folder / "requests" / f"{i['name']}.csv"):
+            for file in (self.folder / "rules" / f"{i['name']}.json", self.folder / "rules" / f"{i['name']}.tf", self.folder / "requests" / f"{i['name']}.csv"):
                 self.unsaved.pop(file, None)
                 self.save(file, lambda path: path.unlink(missing_ok=True))
 
-    # Bursts to look at, then the ones the AI did not confirm.
+    # Bursts to look at, the ones the AI did not confirm, and the small ones.
     def sorted_out(self):
-        return [i for i in self.items if not i["alert"].held], [i for i in self.items if i["alert"].held]
+        little, held = [i for i in self.items if small(i)], [i for i in self.items if i["alert"].held]
+        return [i for i in self.items if i not in little and i not in held], held, little
 
     def save_requests(self, con, flag, name):
-        cond, vals = detect.where(flag.keys)
-        rows = con.execute(f"SELECT strftime(ts, '%Y-%m-%d %H:%M:%S'), client, method, path, status, ua, ja4 FROM cur WHERE w = ? AND {cond} ORDER BY ts LIMIT {CSV_ROWS}", [flag.window] + vals).fetchall()
+        table, cond, vals = detect.inside(flag)
+        rows = con.execute(f"SELECT strftime(ts, '%Y-%m-%d %H:%M:%S'), client, method, path, status, ua, ja4 FROM {table} WHERE {cond} ORDER BY ts LIMIT {CSV_ROWS}", vals).fetchall()
 
         def write(path):
             with open(path, "w", encoding="utf-8-sig", newline="") as out:
@@ -192,7 +318,7 @@ class Report:
     def scores(self):
         x = self.logs.facts
         out = {
-            "made_by": f"autonomous-waf {__version__}", "demo": self.demo, "days_checked": self.logs.days, "days_of_history": min(7, x["days_of_logs"] - 1),
+            "made_by": f"awaf {__version__}", "demo": self.demo, "days_checked": self.logs.days, "days_of_history": min(7, x["days_of_logs"] - 1),
             "requests_about": rough(x["requests"]), "firewall_logs": x["firewall_logs"], "share_with_status": round(x["status_share"], 2),
             "share_with_fingerprint": round(x["fingerprint_share"], 2), "behind_proxy": x["behind_proxy"], "joined_by_id": x["joined_by_id"],
             "notes": [n["name"] for n in self.logs.notes], "live": bool(self.live), "limit_only_visitors": self.limit_only[0] if self.can_compare and not self.live else None, "alerts": [],
@@ -200,11 +326,15 @@ class Report:
         for i in self.items:
             a, f = i["alert"], i["alert"].flag
             out["alerts"].append({
-                "number": i["n"], "day": (f.window - self.logs.first_day).days + 1, "about": KINDS[f.kind], "score": round(f.score, 2),
+                "number": i["n"], "day": (f.window - self.logs.first_day).days + 1, "about": kind(f), "minutes": review.lasted(f), "small": small(i), "score": round(f.score, 2),
                 "requests_about": rough(f.n), "came_back": len(a.again), "visitors_about": rough(f.facts["clients"]), "share_failed": round(f.facts["errors"], 2),
                 "share_limit_stops": None if i["stopped"] is None else round(i["stopped"] / f.n, 2),
                 "rule_uses": sorted(k for k, v in a.rule.as_dict().items() if v) if a.rule else None,
-                "rule_hits_normal": a.replay.normal_hits if a.rule else None, "normal_requests_about": rough(a.replay.normal_requests) if a.rule else None,
+                "limit_requests": a.limit.most if a.limit else None, "limit_minutes": a.limit.minutes if a.limit else None,
+                "limit_uses": sorted(a.limit.on.as_dict()) + ["outside"] * bool(a.limit.outside) if a.limit else None,
+                "share_rule_covers": round(a.replay.covers, 2) if a.advice else None,
+                "rule_hits_normal": a.replay.normal_hits if a.advice else None, "normal_requests_about": rough(a.replay.normal_requests) if a.advice else None,
+                "other_stages": len(a.stages), "stage": f.role or None,
                 "ai_says": i["review"]["label"] if i["review"] else None, "mark": None,
             })
         out["would_use"] = None
@@ -250,40 +380,51 @@ class Report:
         days, total, ruled = self.logs.days, len(self.items), sum(1 for i in self.items if i["aws"])
         first, last = self.logs.first_day, self.logs.first_day + timedelta(days=days - 1)
         when = f"{first:%d %b %Y}" if days == 1 else f"{first:%d %b} to {last:%d %b %Y}"
+        one = self.advice()
         site = "a university library (demo)" if self.demo else site_name(self.logs.site)
         learned = min(detect.BASE_DAYS, self.logs.facts["days_of_logs"] - days)
         learn = f"<p>The {count(learned, 'day')} before that {'was' if learned == 1 else 'were'} only used to learn what is normal here, so {'its' if learned == 1 else 'their'} bursts are not listed.</p>"
         back = sum(len(i["alert"].again) for i in self.items)
-        again = f"<p>{count(back, 'later burst')} {'is' if back == 1 else 'are'} not listed, because a rule below already counts {'it' if back == 1 else 'them'} or the same thing was reported less than a day before.</p>" if back else ""
-        said = "Nothing unusual was found." if not total else f"{count(total, 'unusual burst')} of traffic. " + ("None has a rule to try." if not ruled else f"{ruled} of them {'has' if ruled == 1 else 'have'} a rule to try." if ruled < total else "It has a rule to try." if total == 1 else "Each has a rule to try.")
+        again = f"<p>{count(back, 'later burst')} {'is' if back == 1 else 'are'} not listed, because {one} below already counts {'it' if back == 1 else 'them'} or the same thing was reported less than a day before.</p>" if back else ""
+        said = "Nothing unusual was found." if not total else f"{count(total, 'unusual burst')} of traffic. " + (f"None has {one} to try." if not ruled else f"{ruled} of them {'has' if ruled == 1 else 'have'} {one} to try." if ruled < total else f"It has {one} to try." if total == 1 else f"Each has {one} to try.")
         demo = '<p class="note">This is the demo. The traffic is a cut-down, changed copy of a real library\'s public web logs. The connection fingerprints and some of the attacks were added by us.</p>' if self.demo else ""
         ask = "" if not total else '<p>For each one, say if it was a real attack. Then press <a href="#send">Save scores</a> at the end.</p>'
         # Scores this close are a tie, so the bigger burst goes first.
-        top = sorted(self.sorted_out()[0], key=lambda i: (-round(i["alert"].flag.score), -i["alert"].flag.n))[:3] if len(self.sorted_out()[0]) > 5 else []
+        shown, held, _ = self.sorted_out()
+        top = sorted(shown, key=lambda i: (-round(i["alert"].flag.score), -i["alert"].flag.n))[:3] if len(shown) > 5 else []
         links = [f'<a href="#a{i["n"]}">{i["n"]}</a>' for i in sorted(top, key=lambda i: i["n"])]
-        first_ones = f"<p>They are in date order{', the confirmed ones first' if self.sorted_out()[1] else ''}. Short on time? Start with {', '.join(links[:-1])} and {links[-1]}, the biggest of those that stood out most.</p>" if top else ""
+        first_ones = f"<p>They are in date order{', the confirmed ones first' if held else ''}. Short on time? Start with {', '.join(links[:-1])} and {links[-1]}, the biggest of those that stood out most.</p>" if top else ""
         tls = "<p>A connection fingerprint shows which program made the secure connection. A script that pretends to be Chrome still has its own fingerprint.</p>" if any(i["alert"].rule and i["alert"].rule.ja4 for i in self.items) else ""
         return f"""<header><h1>{said}</h1>
 <p class="sub">{escape(site)}, {when} (UTC). The logs have {self.logs.facts['requests']:,} requests over {count(self.logs.facts['days_of_logs'], 'day')}.</p>{demo}{self.confirmed()}{learn}{again}
-<p>This tool cannot change anything in AWS. The rules below only count requests, they do not block them.</p>{tls}{ask}{first_ones}</header>"""
+<p>This tool cannot change anything in AWS. {self.counts_only()}</p>{tls}{ask}{first_ones}</header>"""
+
+    def advice(self):
+        return "a rule or a limit" if any(i["alert"].limit for i in self.items) else "a rule"
+
+    def counts_only(self):
+        return f"The rules {'and limits ' if any(i['alert'].limit for i in self.items) else ''}below only count requests, they do not block them."
 
     def live_top(self):
         total, ruled = len(self.items), sum(1 for i in self.items if i["aws"])
         past = f"the past {self.logs.days} days" if self.logs.days > 1 else "the past day"
-        said = f"{count(total, 'unusual burst')} in {past}, {ruled} with a rule to try." if total else "Nothing unusual so far."
+        said = f"{count(total, 'unusual burst')} in {past}, {ruled} with {self.advice()} to try." if total else "Nothing unusual so far."
         ask = "" if not total else '<p>The newest are first. For each one, say if it was a real attack. Your browser remembers your answers. To share them, press <a href="#send">Save scores</a> at the end.</p>'
         return f"""<header><h1>{said}</h1>
 <p class="sub">{escape(site_name(self.logs.site))}, watched since {self.live:%d %b %Y at %H:%M} (UTC). Last updated {self.updated:%d %b at %H:%M} (UTC). Reload the page to see what is new.</p>{self.confirmed()}
-<p>This tool cannot change anything in AWS. The rules below only count requests, they do not block them.</p>{ask}</header>"""
+<p>This tool cannot change anything in AWS. {self.counts_only()}</p>{ask}</header>"""
 
     def cards(self):
-        shown, held = self.sorted_out()
+        shown, held, little = self.sorted_out()
         if self.live:
-            shown, held = shown[::-1], held[::-1]
+            shown, held, little = shown[::-1], held[::-1], little[::-1]
         out = [self.card(i) for i in shown]
         if held:
             out.append(f'<section id="held"><h2>Not confirmed by the AI ({len(held)})</h2><p>The AI reviewers did not think {"this was an attack" if len(held) == 1 else "these were attacks"}. They can be wrong, so have a quick look.</p></section>')
-        return out + [self.card(i) for i in held]
+        out += [self.card(i) for i in held]
+        if little:
+            out.append(f'''<section id="small"><h2>Small bursts ({len(little)})</h2><p>Each has fewer than {run.SMALL} requests, and we found no safe rule or limit for {"it" if len(little) == 1 else "them"}. {"No message was sent, and no AI looked." if self.live else "No AI looked at these." if self.ai else ""} Open one to see what it asked for.</p></section>''')
+        return out + [self.card(i, little=True) for i in little]
 
     def confirmed(self):
         if not self.items:
@@ -291,12 +432,15 @@ class Report:
         if not self.ai:
             how = "Stop <code>awaf watch</code> and run it again with <code>--claude-code</code> to have the next ones checked." if self.live else "Run it again with <code>--claude-code</code> to have them checked."
             return f"<p><b>Not confirmed.</b> No AI looked at these, so some may be normal traffic. {how}</p>"
-        shown, held = self.sorted_out()
+        shown, held, little = self.sorted_out()
+        if not shown and not held:
+            return ""
         missed = sum(1 for i in shown if not i["review"] or i["review"]["label"] == review.NOT_REVIEWED)
         sure = len(shown) - missed
-        text = f"The AI reviewers confirmed {sure} of {len(self.items)} as {'an attack' if sure == 1 else 'attacks'}."
+        text = f"The AI reviewers confirmed {sure} of {len(shown) + len(held)} as {'an attack' if sure == 1 else 'attacks'}."
         text += f" {missed} could not be checked, so {'it is' if missed == 1 else 'they are'} listed with the confirmed ones." if missed else ""
         text += f' {"The other one is" if len(held) == 1 else f"The other {len(held)} are"} <a href="#held">further down</a>.' if held else ""
+        text += f' {count(len(little), "small burst")} {"was" if len(little) == 1 else "were"} not checked and {"is" if len(little) == 1 else "are"} <a href="#small">at the end</a>.' if little else ""
         return f"<p>{text}</p>"
 
     def noted(self):
@@ -311,7 +455,7 @@ class Report:
         cells += f"<tr><td><i>all others</i></td><td>{rest:,}</td></tr>" if rest else ""
         return f"<table><thead><tr><th>{title}</th><th>Requests</th></tr></thead><tbody>{cells}</tbody></table>"
 
-    def card(self, i):
+    def card(self, i, little=False):
         a, f, s = i["alert"], i["alert"].flag, i["summary"]
         why = "".join(f"<li>{escape(r)}</li>" for r in reasons(f))
         t = s["visitor_text"]
@@ -320,23 +464,38 @@ class Report:
             seen += self.table("Status", s["status_codes"], f.n)
         saved = f"The first {CSV_ROWS:,} of the {f.n:,} requests" if f.n > CSV_ROWS else "The requests themselves"
         marks = "".join(f'<label><input type="radio" name="mark-{i["n"]}" value="{v}"> {w}</label>' for v, w in (("real", "Real attack"), ("not_real", "Not an attack"), ("not_sure", "Not sure")))
-        return f"""<article id="a{i['n']}"><h2>{i['n']}. {f.window:%A %d %B, %H:%M} UTC</h2>
-<p class="sub">{count(f.n, 'request')} from {count(f.facts['clients'], 'visitor')} in 10 minutes. What stood out: {stood_out(f)}.</p>
-<ul>{why}</ul>{self.came_back(a)}{self.said(i)}
+        size = f"{count(f.n, 'request')} from {count(f.facts['clients'], 'visitor')} in {length(review.lasted(f))}."
+        head, foot = (f"<details><summary><b>{i['n']}. {begins(f):%A %d %B, %H:%M} UTC</b>, {count(f.n, 'request')}</summary>", "</details>") if little else (f"<h2>{i['n']}. {begins(f):%A %d %B, %H:%M} UTC</h2>", "")
+        return f"""<article id="a{i['n']}"{' class="small"' if little else ''}>{head}
+<p class="sub">{size} What stood out: {stood_out(f)}.</p>
+{self.timeline(a)}<ul>{why}</ul>{self.came_back(a)}{self.said(i)}
 <details><summary>What was asked for</summary><div class="tables">{seen}</div>
 <p>{saved}, with visitor addresses, are in <code>requests/{i['name']}.csv</code> next to this page. Keep that file to yourself.</p></details>
 {self.rule(i)}
-<fieldset><legend>Was this a real attack?</legend>{marks}</fieldset></article>"""
+<fieldset><legend>Was this a real attack?</legend>{marks}</fieldset>{foot}</article>"""
+
+    def timeline(self, a):
+        parts = stages(a)
+        if not parts:
+            return ""
+        rows = "".join(f"<li>{self.linked(f)}{stage_line(f, a, lambda text: escape(review.clean(text)))}.</li>" for f in parts)
+        return f"<h3>{len(parts)} parts of one longer attack</h3><ol class=\"parts\">{rows}</ol><p class=\"sub\">{LINK}</p>\n"
+
+    # A part that is on this page as a burst of its own gets a link to it.
+    def linked(self, flag):
+        n = next((i["n"] for i in self.items if (i["alert"].flag.window, i["alert"].flag.keys) == (flag.window, flag.keys)), None)
+        return f'<a href="#a{n}">Burst {n}</a>, ' if n else ""
 
     def came_back(self, a):
         if not a.again:
             return ""
-        if self.live:
-            n, last = len(a.again), max(f.window for f in a.again)
-            return f"<p>{'The rule below also counts' if a.rule else 'The same thing also came in'} {count(n, 'other burst')}, {'on' if n == 1 else 'the last on'} {last:%d %B at %H:%M}. You got no separate message about {'it' if n == 1 else 'them'}.</p>"
         n, last = len(a.again), max(f.window for f in a.again)
-        why = "The rule below would have counted" if a.rule else "The same thing came back in"
-        return f"<p>{why} {count(n, 'later burst')} too, {'on' if n == 1 else 'the last on'} {last:%d %B at %H:%M}. {'It is' if n == 1 else 'They are'} not listed.</p>"
+        one = "rule" if a.rule else "limit"
+        when = f"{'on' if n == 1 else 'the last on'} {last:%d %B at %H:%M}"
+        if self.live:
+            return f"<p>{f'The {one} below also counts' if a.advice else 'The same thing also came in'} {count(n, 'other burst')}, {when}. You got no separate message about {'it' if n == 1 else 'them'}.</p>"
+        why = f"The {one} below would have counted" if a.advice else "The same thing came back in"
+        return f"<p>{why} {count(n, 'later burst')} too, {when}. {'It is' if n == 1 else 'They are'} not listed.</p>"
 
     def said(self, i):
         out = ""
@@ -349,40 +508,60 @@ class Report:
             reasons_ = "".join(f"<li>{escape(r)}</li>" for r in i["review"]["reasons"])
             level = f", severity {i['review']['severity']}" if i["review"]["severity"] in model.ALERT else ""
             words = f"<p>{escape(i['review']['words'])}</p>" if i["review"]["words"] else ""
-            out = f"<p>The AI reviewers say: <b>{escape(i['review']['label'])}</b>{level}.</p>{words}<ul>{reasons_}</ul>" + out
+            out = f"<p>The AI reviewers say: <b>{escape(i['review']['label'])}</b>{level}.</p>{words}<ul>{reasons_}</ul>{''.join(f'<p>{x}</p>' for x in no_codes(i))}" + out
+        if yours(i):
+            out = f"<p><b>Is this yours?</b> {copied(i)}. If it isn't a tool that you or a partner runs, somebody may be copying your site.</p>" + out
         return out
 
     def rule(self, i):
         a = i["alert"]
         if not i["aws"] and i["older"]:
-            old = i["older"]
-            link = f'<a href="#a{old}">burst {old}</a>' if any(x["n"] == old for x in self.items) else f"burst {old}, which is no longer on this page,"
-            return f'<p><b>No new rule needed.</b> The rule from {link} counts this too. It is listed again because that was more than {detect.BASE_DAYS} days before.</p>'
+            old = next((x["alert"] for x in self.items if x["n"] == i["older"]), None)
+            link = f'<a href="#a{i["older"]}">burst {i["older"]}</a>' if old else f"burst {i['older']}, which is no longer on this page,"
+            why = ""
+            if old and a.flag.window - old.flag.window > timedelta(days=detect.BASE_DAYS):
+                why = f" It is listed again because that was more than {detect.BASE_DAYS} days before."
+            elif old and a.flag.n > run.BIGGER * old.flag.n:
+                why = f" It is listed again because it is more than {run.BIGGER} times as big."
+            word = "limit" if old and old.limit else "rule"
+            return f"<p><b>No new {word} needed.</b> The {word} from {link} counts this too.{why}</p>"
         if not i["aws"]:
             one = a.flag.facts["clients"] == 1
-            then = f"If this was an attack, you can block that one address in AWS WAF with an IP set. The address is in <code>requests/{i['name']}.csv</code>." if one else "If this was an attack, a rate limit in AWS WAF is the usual next step."
-            return f"<p><b>No rule.</b> Every rule we tried would also have hit normal visitors, or missed most of this traffic. {then}</p>"
-        parts = "".join(f"<li>{words}{': ' if values else ''}{', '.join(f'<code>{escape(v)}</code>' for v in values)}</li>" for words, values in spoken(a.rule))
-        star = "<p class=\"sub\">* stands for a number or a long id.</p>" if any("*" in v for w, vs in spoken(a.rule) if "page" in w for v in vs) else ""
-        r = a.replay
+            then = f"If this was an attack, you can block that one address in AWS WAF with an IP set. The address is in <code>requests/{i['name']}.csv</code>.{proxies.IP_SET.get(self.logs.facts.get('proxy'), '')}" if one else f"If this was an attack, we know of no step that would leave your normal visitors alone. The requests are in <code>requests/{i['name']}.csv</code>."
+            return f"<p><b>No safe rule or limit.</b> {' '.join(filter(None, [no_advice(a), i['no_limit'], then]))}</p>"
+
+        def show(text):
+            return f"<code>{escape(text)}</code>"
+        on = a.rule or a.limit.on
+        parts = "".join(f"<li>{words}</li>" for words in spoken(on, show))
+        star = "<p class=\"sub\">* stands for a number or a long id.</p>" if starred(on) else ""
         warn = ""
         if i["tls_seen"] == 0:
-            warn = '<p class="note">This connection fingerprint was never seen here in the days before. It is probably the attacker\'s program, but a brand new browser version or app would look the same.</p>'
-        if a.rule.ua == "-":
+            warn = '<p class="note">This connection fingerprint was never seen here in the days before. It can be an attacker\'s program, but a new browser version or a new app looks the same.</p>'
+        if on.ua == "-":
             warn += '<p class="note">AWS does not say how it treats a missing browser name. Check that the count goes up before you rely on this rule.</p>'
-        return f"""<h3>A rule that counts this traffic</h3><p>{'It counts a request when all of these are true' if parts.count('<li>') > 1 else 'It counts a request when'}:</p><ul>{parts}</ul>{star}
-<p>Tried on the {a.history_days:.0f} days before, it would have hit <b>{r.normal_hits:,}</b> of {r.normal_requests:,} normal requests ({percent(r.share)}), and {r.covers:.0%} of this burst.</p>{warn}
-<details><summary>Rule for AWS WAF</summary><p>It only counts. <a href="#try">How to try it</a> is below. It is also saved as <code>rules/{i['name']}.json</code>.</p>
+        if a.rule:
+            head = f"<h3>A rule that counts this traffic</h3><p>{'It counts a request when all of these are true' if parts.count('<li>') > 1 else 'It counts a request when'}:</p><ul>{parts}</ul>{star}"
+        else:
+            where = f"<p>It looks only at requests where:</p><ul>{parts}</ul>{star}" if parts else ""
+            warn += '<p class="note">People who share one address, such as an office or a school, are counted together. Watch the count for a few days before you do more with it.</p>'
+            if a.limit.header:
+                warn += f'<p class="note">Cloudflare puts the visitor\'s address in the {a.limit.header} header. Keep your site closed to everybody else, with Cloudflare Tunnel or with Authenticated Origin Pulls and your own certificate. Somebody who reaches it another way can make up that address.</p>'
+            head = f"<h3>A limit that counts this traffic</h3><p>It counts requests over the limit: <b>{most(a.limit)}</b>.</p>{where}<p>{outside(a.limit, show)}</p>"
+        word = "Rule" if a.rule else "Limit"
+        return f"""{head}
+<p>{tried(a)}</p>{warn}
+<details><summary>{word} for AWS WAF</summary><p>It only counts. <a href="#try">How to try it</a> is below. It is also saved as <code>rules/{i['name']}.json</code>, and as Terraform code in <code>rules/{i['name']}.tf</code>.</p>
 <button type="button" class="copy">Copy</button><pre>{escape(i['aws'])}</pre></details>"""
 
     def steps(self):
         if not any(i["aws"] for i in self.items):
             return ""
-        return """<section id="try"><h2>How to try a rule</h2><ol>
-<li>Copy the rule from its burst above.</li>
+        return """<section id="try"><h2>How to try a rule or a limit</h2><ol>
+<li>Copy the AWS rule from its burst above. AWS calls a limit a rate-based rule.</li>
 <li>In the AWS console, open AWS WAF and choose your web ACL. The newer console calls it a protection pack. Web ACLs for CloudFront are listed as global, in US East (N. Virginia).</li>
 <li>Go to its rules, add a custom rule, choose the JSON editor and paste the rule.</li>
-<li>Each rule in a web ACL needs its own <code>Priority</code> number, and AWS checks the lowest first. Pick a free number, if you can lower than your other rules, so that this one sees every request.</li>
+<li>Each rule in a web ACL needs its own <code>Priority</code> number, and AWS checks the lowest first. Pick a free number, if you can lower than your other rules, so that this one sees every request. A web ACL can hold 10 limits.</li>
 <li>Keep the action on Count and save. Nothing is blocked.</li>
 <li>Later, open the web ACL's sampled requests and choose the rule by name. It shows some of the requests from the last 3 hours that the rule counted. The full count is in CloudWatch, as <code>CountedRequests</code> under the rule's name.</li>
 <li>Look at the pages and browsers in there on a few different days. If you see pages that your real visitors use, or a service you know, delete the rule.</li>

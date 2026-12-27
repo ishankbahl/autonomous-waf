@@ -1,8 +1,12 @@
 # Traces: AWAF-PROOF
+import argparse
+import ast
 import json
 import pathlib
+import re
 import subprocess
 import sys
+import urllib.error
 
 import pytest
 
@@ -13,10 +17,10 @@ import prove
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
-    (tmp_path / "awaf").mkdir()
     (tmp_path / "bench" / "final").mkdir(parents=True)
-    for name in ("detect.py", "rules.py", "store.py", "model.py", "review.py", "models.json"):
-        (tmp_path / "awaf" / name).write_text("{}\n")
+    for name in (*prove.REVIEWERS, *prove.SCORER):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("{}\n")
     (tmp_path / "bench" / "final" / "lock.json").write_text("{}\n")
     (tmp_path / "bench" / "marks.json").write_text(json.dumps({"stages": {"stages joined": {"at_least": 0.5}, "wrongly joined": {"at_most": 0.1}}}))
     (tmp_path / "README.md").write_text("Finds bursts.\n")
@@ -27,27 +31,48 @@ def repo(tmp_path, monkeypatch):
     return tmp_path
 
 
-def found(ours=0.9, simple=0.3, hit=1, alarms=2, tools=40, joined=8, wrong=0):
-    rows = [{"site": "shop", "tool": f"t{i}", "kind": "fast", "attacks": 3, "ours": ours if i % 4 else simple, "simple": {"failed-request limit": simple, "request limit": 0.1}} for i in range(tools)]
-    sites = [{"site": s, "requests": 1_000_000, "hit": hit, "days": 10, "false_alarms": alarms} for s in ("shop", "library", "paper")]
+def found(ours=0.9, simple=0.3, hit=1, alarms=2, tools=40, joined=8, wrong=0, listed=0, helped=9):
+    rows = [{"site": "shop", "tool": f"t{i}", "kind": "fast", "attacks": 3, "ours": ours if i % 4 else simple, "simple": {"failed-request limit": simple, "request limit": 0.1}, "beside": {"two together": 0.5}} for i in range(tools)]
+    sites = [{"site": s, "requests": 1_000_000, "hit": hit, "days": 10, "false_alarms": alarms, "small_normal": listed, "scanner_alerts": 17} for s in ("shop", "library", "paper")]
     stages = {"stages joined": {"count": joined, "of": 10}, "wrongly joined": {"count": wrong, "of": 50}}
-    return {"tools_in_benchmark": 60, "tools": rows, "per_site": [dict(r) for r in rows], "sites": sites, "stages": stages}
+    beside = {s["site"]: {"two together": 0.0001} for s in sites}
+    return {"tools_in_benchmark": 60, "tools": rows, "per_site": [dict(r) for r in rows], "sites": sites, "stages": stages,
+            "stages_with_fingerprints": {**stages, "stages joined": {"count": helped, "of": 10}}, "beside_hits": beside}
 
 
 def b():
     return prove.b_detection(None)
 
 
-COVERS = [*prove.DETECTOR, "bench/final/*.json"]
+COVERS = [*prove.DETECTOR, *prove.SCORER, "bench/final/*.json"]
 
 
 def test_good_result_is_done_and_shows_every_tool_and_site(repo):
     evidence.save("detection", COVERS, "score", found())
     state, text, table = b()
-    assert state == "DONE" and "failed-request limit" in text
+    assert state == "DONE" and "failed-request limit" in text and "60 tools in the whole benchmark" in text
     assert sum(line.startswith("| shop | t") and "| fast |" in line for line in table) == 40
     assert "| shop | t1 | 3 | 0.90 | 0.30 |" in table
-    assert "| stages joined | 8 of 10 (80%) | at least 50% |" in table
+    assert "| stages joined | 8 of 10 (80%) | at least 50% | 9 of 10 (90%) |" in table
+    assert "| two together | 50% | shop 0.0100%, library 0.0100%, paper 0.0100% |" in table
+
+
+# Traces: AWAF-PROOF, AWAF-BENCH
+def test_the_marks_for_stages_hold_without_fingerprints(repo):
+    evidence.save("detection", COVERS, "score", found(joined=4, helped=10))
+    with pytest.raises(prove.NotYet, match="stages joined: 40%, the mark is at least 50%"):
+        b()
+    evidence.save("detection", COVERS, "score", found(joined=5, helped=0))
+    assert b()[0] == "DONE"
+
+
+# Traces: AWAF-PROOF, AWAF-BENCH
+def test_a_try_that_never_ended_is_not_passed_over(repo):
+    evidence.save("detection", COVERS, "score", found())
+    (repo / "bench" / "tries").mkdir()
+    (repo / "bench" / "tries" / "0.json").write_text(json.dumps({"idea": "idea 0", "locked_part": "part 0", "passed": None}))
+    with pytest.raises(prove.NotYet, match="started and never finished: part 0"):
+        b()
 
 
 def test_table_by_site_must_hold_the_same_attacks_as_the_table_by_tool(repo):
@@ -55,6 +80,14 @@ def test_table_by_site_must_hold_the_same_attacks_as_the_table_by_tool(repo):
     result["per_site"][0]["attacks"] = 2
     evidence.save("detection", COVERS, "score", result)
     with pytest.raises(prove.NotYet, match="doesn't add up"):
+        b()
+
+
+def test_false_alarms_that_are_only_listed_count_towards_the_mark(repo):
+    evidence.save("detection", COVERS, "score", found(alarms=6, listed=3))
+    assert "| shop | 1,000,000 | 0.0001% | 0.60 | 0.90 | 1.70 |" in b()[2]
+    evidence.save("detection", COVERS, "score", found(alarms=6, listed=5))
+    with pytest.raises(prove.NotYet, match="shop: 1.10 false alarms a day, the listed ones included"):
         b()
 
 
@@ -66,9 +99,10 @@ def test_a_line_with_nothing_to_measure_misses_its_mark(repo):
         b()
 
 
-def test_result_measured_on_older_code_is_refused(repo):
+@pytest.mark.parametrize("name", ["awaf/detect.py", "awaf/sensitive_names.txt", "bench/measure.py", "bench/locked.py", "bench/simple.py", "bench/simple.json", "bench/parts.py", "bench/stages.py", "bench/marks.json"])
+def test_result_measured_on_older_code_is_refused(repo, name):
     evidence.save("detection", COVERS, "python -m bench.score_final", found())
-    (repo / "awaf" / "detect.py").write_text("changed\n")
+    (repo / name).write_text("changed\n")
     with pytest.raises(LookupError, match=r"older code: run again: python -m bench\.score_final"):
         b()
 
@@ -79,8 +113,9 @@ def test_line_endings_alone_do_not_make_code_older(repo):
     assert b()[0] == "DONE"
 
 
-def test_result_that_leaves_out_part_of_the_detector_is_refused(repo):
-    evidence.save("detection", ["awaf/detect.py"], "score", found())
+@pytest.mark.parametrize("covers", [["awaf/detect.py"], [*prove.DETECTOR, "bench/final/*.json"], [*prove.DETECTOR, *prove.SCORER]])
+def test_result_that_leaves_out_part_of_the_code_is_refused(repo, covers):
+    evidence.save("detection", covers, "score", found())
     with pytest.raises(LookupError, match="doesn't cover"):
         b()
 
@@ -135,3 +170,77 @@ def test_one_planted_text_that_turns_an_attack_normal_fails(repo):
 def test_missing_evidence_is_never_done(repo, capsys):
     assert prove.main(["--only", "BCEHIJ"]) == 1
     assert capsys.readouterr().out.count("| NOT YET |") == 6
+
+
+def test_a_workflow_github_has_not_seen_says_what_to_do(repo, monkeypatch):
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / ".github" / "workflows" / "container.yml").write_text("on: push\n")
+
+    def unknown(url, timeout):
+        raise urllib.error.HTTPError(url.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(prove.urllib.request, "urlopen", unknown)
+    with pytest.raises(prove.NotYet, match="GitHub has not seen container.yml yet: push the branch first"):
+        prove.github_run("container.yml", "a" * 40)
+
+
+def test_a_draft_with_an_empty_gap_is_not_done(tmp_path):
+    for n in range(6):
+        (tmp_path / f"post-{n}.md").write_text("It read the logs.\n", encoding="utf-8")
+    (tmp_path / "facts.json").write_text('{"ours": [], "others": []}', encoding="utf-8")
+    args = argparse.Namespace(launch=str(tmp_path))
+    assert prove.i_launch(args)[0] == "DONE"
+    (tmp_path / "post-3.md").write_text("It caught {{caught}} of them.\n", encoding="utf-8")
+    with pytest.raises(prove.NotYet, match="post-3.md"):
+        prove.i_launch(args)
+
+
+def needed(*names):
+    """These awaf modules, with every awaf module they import and every packaged file they name."""
+    root = evidence.ROOT / "awaf"
+    files = {p.name: p for p in root.rglob("*.*") if "__pycache__" not in p.parts}
+    seen, todo = set(), [root / n for n in names]
+    while todo:
+        path = todo.pop()
+        if path in seen or not path.exists():
+            continue
+        seen.add(path)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if path.suffix == ".py" else ():
+            if isinstance(node, ast.ImportFrom) and node.module == "awaf":
+                todo += [root / f"{a.name}.py" for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("awaf."):
+                todo.append(root / (node.module[5:] + ".py"))
+            elif isinstance(node, ast.Constant) and re.fullmatch(r"[\w/-]+\.(json|txt|css|js|parquet)", str(node.value)):
+                todo += [files[n] for n in [node.value.split("/")[-1]] if n in files]
+    return seen
+
+
+@pytest.mark.parametrize(("part", "modules"), [("DETECTOR", ["run.py"]), ("REVIEWERS", ["review.py", "run.py"]), ("PROGRAM", ["cli.py"])])
+def test_a_change_to_any_file_a_result_depends_on_makes_it_old(part, modules):
+    held = set(evidence.files(getattr(prove, part)))
+    assert sorted(p.name for p in needed(*modules) - held) == []
+
+
+# Traces: AWAF-PROOF, AWAF-BENCH
+def test_a_change_to_any_file_of_the_scorer_makes_a_result_old():
+    root, held = evidence.ROOT, set(evidence.files(prove.SCORER))
+    seen, todo = set(), [root / "bench/measure.py"]
+    while todo:
+        path = todo.pop()
+        if path in seen or not path.exists():
+            continue
+        seen.add(path)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if path.suffix == ".py" else ():
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "bench":
+                todo += [root / node.module.replace(".", "/") / f"{a.name}.py" for a in node.names]
+            elif isinstance(node, ast.Constant) and re.fullmatch(r"(bench/)?[\w/-]+\.json", str(node.value)):
+                todo += [root / node.value, root / "bench" / node.value]
+    no_numbers = {root / "bench/data.py"}
+    assert sorted(p.name for p in seen - held - no_numbers) == [] and len(seen) >= 8
+
+
+@pytest.mark.parametrize(("script", "part"), [("bench/busy.py", "REVIEWERS"), ("bench/old_bursts.py", "REVIEWERS"), ("bench/measure.py", "DETECTOR"), ("bench/measure.py", "SCORER"),
+                                              ("bench/locked.py", "DETECTOR"), ("bench/locked.py", "SCORER"), ("tools/readme_table.py", "SCORER"), ("tools/broken_files.py", "PROGRAM"), ("tools/network_calls.py", "PROGRAM")])
+def test_each_script_that_saves_a_result_uses_the_same_list(script, part):
+    text = (evidence.ROOT / script).read_text(encoding="utf-8")
+    assert re.search(rf"^COVERS = .*\*prove\.{part}\b", text, re.MULTILINE)

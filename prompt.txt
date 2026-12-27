@@ -14,7 +14,7 @@ Step 1. Check the code before installing it.
 Read the Python code in the awaf folder, without running it. The README says the tool only reads from AWS, starts no other program except the ones it names, and sends nothing out unless I turn on the AI check or set up a place for messages. Check whether that is true. Also look for anything that opens files it doesn't need, and tell me which other packages it installs, from pyproject.toml. Tell me what you found, then wait for my OK.
 
 Step 2. Install it and try the sample.
-Install it from this folder, as part 1 of the README says. If uv is missing, ask me before you install it. If awaf isn't found afterwards, run it by its full path, from the folder that "uv tool dir --bin" prints. Run "awaf --version" and check it matches the version in awaf/__init__.py. Then run "awaf demo", which makes a sample report from built-in data and doesn't use AWS.
+Install it from this folder, as "Install it and try it" in the README says. If uv is missing, ask me before you install it. If awaf isn't found afterwards, run it by its full path, from the folder that "uv tool dir --bin" prints. Run "awaf --version" and check it matches the version in awaf/__init__.py. Then run "awaf demo", which makes a sample report from built-in data and doesn't use AWS.
 Then ask me if I want to see the AI check on the sample. It asks my own Claude Code 12 short questions, which count towards my Claude plan. They are about the built-in sample, not about us. If I say yes, run "awaf demo --claude-code" and tell me what it printed about how Claude Code is signed in. If it says Claude Code isn't ready, tell me what it said and go on without the AI check.
 
 Step 3. Get read-only access.
@@ -26,7 +26,7 @@ Don't create the role yourself. Wait until I tell you the profile name and that 
 
 Step 4. Look, without copying anything.
 First tell me that you will see our AWS account number, the name I sign in with (often my email address), and the names of our firewall, site and log buckets, but nothing from inside the logs. Wait for my OK.
-Run "aws sts get-caller-identity --profile NAME", show me the role name in it, and wait for me to confirm it's the read-only one. If the aws command is missing, stop and give me the install link from the README.
+Run "aws sts get-caller-identity --profile NAME", show me the role name in it, and wait for me to confirm it's the read-only one. If the aws command is missing, stop and give me the install link from docs/START.md.
 Then run "awaf start --profile NAME --no-ai" with no keyboard input: add "< /dev/null" in bash, or put "$null |" in front in PowerShell. It looks up our firewall, lists its log files, and asks whether to copy them. With no input it takes that as a no and stops with "Nothing was copied." That is the result we want, so exit code 1 is fine here.
 If it says there are several firewalls, show me the names and run it again with the one I choose.
 If it shows no Access logs row, tell me the reason it printed above the list. The tool still works, but finds less.
@@ -47,7 +47,7 @@ If the tool crashed and made awaf-error.txt, open that file too. It should hold 
 Then remind me to delete awaf-data and awaf-report.
 
 Step 8. Keep it watching, only if I ask for it.
-Read part 5 of the README and explain it to me in a few sentences: it copies the past week of logs, checks every 5 minutes while it runs, and keeps our visitors' addresses on this computer until I run "awaf watch --forget". Tell me that messages would go to a Slack channel, PagerDuty, a mailbox or an https address that I choose, and that my company should be fine with that place.
+Read docs/WATCH.md and explain it to me in a few sentences: it copies the past week of logs, checks every 5 minutes while it runs, and keeps our visitors' addresses on this computer until I run "awaf watch --forget". Tell me that messages would go to a Slack channel, PagerDuty, a mailbox or an https address that I choose, and that my company should be fine with that place.
 Don't run it for me. Give me "awaf alerts" and "awaf watch", the second with the same profile and firewall and with --claude-code or --no-ai as I chose in step 6. I run both in my own terminal in this folder, so you never see the Slack address or password I type.
 
 Start with step 1.

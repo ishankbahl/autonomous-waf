@@ -8,7 +8,7 @@ import duckdb
 import pytest
 from test_aws_logs import visits, write
 
-from awaf import aws_logs, cli, demo, review
+from awaf import alerts, aws_logs, cli, demo, review
 from awaf.messages import Stop
 
 HEADER = "#Version: 1.0\n#Fields: date time c-ip cs-method cs-uri-stem sc-status x-edge-request-id cs(User-Agent) "
@@ -147,6 +147,63 @@ def test_the_demo_works_with_no_network(tmp_path, no_network):
 ])
 def test_private_looking_text_does_not_go_to_the_reviewers(path, sent):
     assert review.safe(path) == sent
+
+
+# Traces: AWAF-HOSTILE-TEXT
+@pytest.mark.parametrize("path,sent", [
+    ("/accounts/55779900/statements", "/accounts/[number]/statements"),
+    ("/statements/55779900.pdf", "/statements/[number].pdf"),
+    ("/statements/5577-9900", "/statements/[number]"),
+    ("/statements/5577%209900", "/statements/[number]"),
+    ("/sort/20-00-00", "/sort/[number]"),
+    ("/sort/20%2D00%2D00/55779900", "/sort/[number]/[number]"),
+    ("/pay/20-00-00", "/pay/[number]"),
+    ("/pay/sortcode-200000", "/pay/sortcode-[number]"),
+    ("/customer/C1234567", "/customer/[number]"),
+    ("/find/C1234567", "/find/C[number]"),
+    ("/customer/4821", "/customer/[number]"),
+    ("/api/users/1048/cards", "/api/users/[number]/cards"),
+    ("/myAccount/id=48213", "/myAccount/id=[number]"),
+    ("/order-73155/track", "/order-[number]/track"),
+    ("/account-5577-9900", "/account-[number]"),
+    ("/reset/ab12cd34ef5", "/reset/[code]"),
+    ("/reset/a8Kd92Lm", "/reset/[code]"),
+])
+def test_account_numbers_and_short_codes_do_not_go_to_the_reviewers(path, sent):
+    assert review.safe(path) == sent
+
+
+# Traces: AWAF-HOSTILE-TEXT, AWAF-ALERT
+def test_account_numbers_are_not_in_an_alert():
+    assert alerts.seen("/customer/C1234567/accounts/55779900/statements") == "/customer/[number]/accounts/[number]/statements"
+
+
+# Traces: AWAF-HOSTILE-TEXT
+@pytest.mark.parametrize("text", [
+    "/news/20240115/opening-hours",
+    "/news/15-01-2024",
+    "/report/2019-2020",
+    "/blog/page/112",
+    "/errors/404",
+    "/orders/2024/01",
+    "/users/2/profile",
+    "/user/login",
+    "/accounts/login.aspx",
+    "/Record/123456",
+    "/jquery-3.7.1.min.js",
+    "/bootstrap/5.3.2/html5shiv",
+    "/img/banner-1920x1080.png",
+    "/phpMyAdmin-5.2.1/index.php",
+    "/0byt3m1n1.php",
+    "/api/v2/oauth2token",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/64.0.3282.140 Safari/537.36 Edge/18.17763",
+    "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1; Trident/4.0; .NET CLR 2.0.50727; .NET CLR 3.5.30729)",
+    "Mozilla/5.0 (Linux; Android 8.0.0; SM-G930F Build/R16NW) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.36",
+    "Mozilla/5.0 (Linux; Android 6.0.1; SAMSUNG SM-G925F/XXS5DQA2 Build/MMB29K) AppleWebKit/537.36 (KHTML, like Gecko)",
+    "Mozilla/5.0 (Linux; Android 7.1.1; Moto Z2 Play Build/NPSS26.118-19-18) AppleWebKit/537.36 (KHTML, like Gecko)",
+])
+def test_years_versions_and_page_numbers_reach_the_reviewers_unchanged(text):
+    assert review.safe(text) == text
 
 
 # Traces: AWAF-HOSTILE-TEXT

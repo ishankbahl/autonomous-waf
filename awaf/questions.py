@@ -1,7 +1,7 @@
 # Shows exactly what the AI reviewers would be sent, and sends nothing (2026-12-27)
 import json
 
-from awaf import model, review
+from awaf import model, review, run
 
 # With these answers the fourth question is asked too, if this burst can be confirmed at all.
 STRONGEST = {
@@ -18,9 +18,11 @@ PARTS = {
 }
 
 
-# The real review runs with someone who only writes the questions down, so this cannot differ from what is sent.
+# The real review runs with someone who only writes the questions down, so this cannot differ from what is sent. Nothing is asked about a small burst.
 def collect(con, alert):
-    asked = {}
+    asked: dict = {}
+    if alert.small:
+        return asked
 
     def write_down(role, data):
         asked[role] = data
@@ -59,6 +61,9 @@ def show(args, bursts, say):
     picked = range(1, len(bursts) + 1) if args.burst == "all" else [args.burst]
     for n in picked:
         asked = bursts[n - 1]
+        if not asked:
+            say(f"\n\nBURST {n} OF {len(bursts)}: fewer than {run.SMALL} requests, and no safe rule or limit. Nothing is sent about it.")
+            continue
         say(f"\n\nBURST {n} OF {len(bursts)}: what the reviewers read about it\n")
         say(json.dumps(asked["attack"], indent=2))
         say(f"\nBURST {n} OF {len(bursts)}: every question, exactly as it is sent")

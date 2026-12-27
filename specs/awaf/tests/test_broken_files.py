@@ -96,6 +96,24 @@ def test_files_that_are_not_logs_are_named(tmp_path):
 
 
 # Traces: AWAF-BROKEN-FILES
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows reads these names as another file")
+def test_a_name_windows_reads_as_another_file_is_named_and_not_counted_twice(tmp_path):
+    write(tmp_path, visits(days=5), firewall=False)
+    before = aws_logs.load(tmp_path).facts["requests"]
+    (tmp_path / "copy.log").write_bytes(b"hello")
+    real = next(p for p in tmp_path.rglob("*") if p.is_file() and p.name != "copy.log")
+    odd = [f"{real}.", f"{real} "]
+    for path in odd:
+        pathlib.Path(rf"\\?\{path}").write_bytes(real.read_bytes())
+    try:
+        logs = aws_logs.load(tmp_path)
+        assert logs.facts["requests"] == before and notes(logs)["unread_files"].startswith("3 files")
+    finally:
+        for path in odd:
+            pathlib.Path(rf"\\?\{path}").unlink()
+
+
+# Traces: AWAF-BROKEN-FILES
 def test_damaged_gzip_files_with_no_readable_start_are_refused_by_name(tmp_path):
     whole = gzip.compress(LINE)
     (tmp_path / "cut.gz").write_bytes(b"\x1f\x8b")

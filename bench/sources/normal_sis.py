@@ -6,6 +6,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from awaf import store
 
 src, out, end = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+if not src.exists():
+    raise SystemExit(f"{src} isn't there. bench/DATA.md says what to download, and from where.")
 con = store.connect()
 con.execute(f"SET preserve_insertion_order=false; SET temp_directory='{(out.parent / 'tmp').as_posix()}'")
 con.execute(f"""CREATE VIEW raw AS SELECT l FROM read_csv('{src.as_posix()}', columns={{'l':'VARCHAR'}}, delim='\\x01', quote='', escape='', header=false, auto_detect=false, max_line_size=4000000, ignore_errors=true)""")

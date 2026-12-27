@@ -3,6 +3,7 @@ name: package
 on:
   push:
     branches: [main, "work/**"]
+    tags: ["v*"]
   pull_request:
   schedule:
     - cron: "43 5 * * 1"
@@ -139,7 +140,7 @@ jobs:
         run: |
           mkdir empty
           cd empty
-          uvx --from ../files/*.whl awaf demo
+          uvx --from ../files/*.whl autonomous-waf demo
           test -s awaf-demo/report.html
       - name: Install exactly the listed packages, and compare
         run: |
@@ -154,3 +155,54 @@ jobs:
           uv run --no-project --python ../exact awaf demo
           test -s awaf-demo/report.html
       - run: echo "::notice title=Demo on $NAME::awaf demo ran from the built file with exit code 0 and made its report ($(wc -c < empty/awaf-demo/report.html | tr -d ' ') bytes), with the newest packages and with exactly the $(wc -l < listed.txt | tr -d ' ') listed ones."
+
+  # Only a pushed version tag starts these two. They use the files that were signed and tried above, and build nothing.
+  pypi:
+    name: publish on PyPI
+    needs: [verify, demo]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tools/release.py "$GITHUB_REF_NAME"
+      - name: Stop unless every test passed on this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow checks.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          test "$passed" -gt 0 || { echo "::error title=Release::No finished green run of checks.yml for $GITHUB_SHA. Wait for it, then run this job again."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: files
+      - run: mkdir dist && mv files/*.whl files/*.tar.gz dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  release:
+    name: GitHub release
+    needs: pypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/release.py "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md

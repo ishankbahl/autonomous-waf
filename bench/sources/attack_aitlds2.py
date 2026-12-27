@@ -31,4 +31,4 @@ def found(raw):
         yield c.staged(rows)
 
 
-c.write("aitlds2", found(sys.argv[1]), sys.argv[2])
+c.write("aitlds2", found(c.raw()), sys.argv[2])

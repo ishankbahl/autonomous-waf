@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 from awaf import claude_code, detect, model, review, run, store
 from bench import score
 from bench.asking import Answers
-from tools import evidence
+from tools import evidence, prove
 
 # Why each kind is hard: what it has in common with an attack.
 KINDS = {
@@ -33,7 +33,7 @@ SETS = {
     "final": ("held", ROOT / "bench/busy/final.json"),
 }
 FINAL_HASH = "a0f6c36365bb675cdf3c96f93b101f6eeb5b5f52a996b2b0633454266715193f"
-COVERS = ("awaf/review.py", "awaf/model.py", "awaf/models.json", "awaf/detect.py", "awaf/rules.py", "awaf/run.py", "awaf/store.py", "bench/busy.py", "bench/asking.py", "bench/busy/final.json", "bench/browsers/fingerprints.json")
+COVERS = (*prove.REVIEWERS, "bench/busy.py", "bench/asking.py", "bench/busy/final.json", "bench/browsers/fingerprints.json")
 FILES_PER_PAGE = 18
 # Many people share a short list of things, and most of them want the first few. The length is a guess.
 SHARED = range(1000, 1060)
@@ -65,12 +65,12 @@ def ja4_sql(ua):
 
 
 def prepare(con):
-    con.execute(f"CREATE TABLE calm AS SELECT rid, ts, client, net, ua, method, path, tmpl, status, good_bot, {ja4_sql('ua')} AS ja4, NULL::BIGINT AS asn FROM mixed WHERE label IS NULL")
-    con.execute("CREATE TABLE moment AS SELECT * FROM calm LIMIT 0")
-    con.execute("CREATE VIEW busy AS SELECT * FROM calm UNION ALL BY NAME SELECT * FROM moment")
+    con.execute(f"CREATE TABLE quiet AS SELECT rid, ts, client, net, ua, method, path, tmpl, status, good_bot, {ja4_sql('ua')} AS ja4, NULL::BIGINT AS asn FROM mixed WHERE label IS NULL")
+    con.execute("CREATE TABLE moment AS SELECT * FROM quiet LIMIT 0")
+    con.execute("CREATE VIEW busy AS SELECT * FROM quiet UNION ALL BY NAME SELECT * FROM moment")
     # Real people: they loaded the site's own look, which scripts don't.
-    con.execute("CREATE TABLE people AS SELECT DISTINCT client, ua FROM calm WHERE NOT good_bot AND ends_with(path, '/compiled.css')")
-    con.execute("CREATE TABLE usual AS SELECT path FROM calm WHERE NOT good_bot AND method = 'GET' AND status = 200 AND (tmpl = '/Record/*' OR tmpl = '/Search/Results' OR tmpl = '/')")
+    con.execute("CREATE TABLE people AS SELECT DISTINCT client, ua FROM quiet WHERE NOT good_bot AND ends_with(path, '/compiled.css')")
+    con.execute("CREATE TABLE usual AS SELECT path FROM quiet WHERE NOT good_bot AND method = 'GET' AND status = 200 AND (tmpl = '/Record/*' OR tmpl = '/Search/Results' OR tmpl = '/')")
 
 
 def pick(con, sql, seed, many):
@@ -107,7 +107,7 @@ def crowd(con, part, rnd, seed):
 # Turns one moment into log lines, the same ones every time.
 def make(con, moment):
     lines, start = [], datetime.fromisoformat(f"{moment['day']} {moment['at']}")
-    files = [p for p, in con.execute("SELECT path FROM calm WHERE starts_with(path, '/themes/auth-new/') OR starts_with(path, '/themes/boot') GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT ?", [FILES_PER_PAGE]).fetchall()]
+    files = [p for p, in con.execute("SELECT path FROM quiet WHERE starts_with(path, '/themes/auth-new/') OR starts_with(path, '/themes/boot') GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT ?", [FILES_PER_PAGE]).fetchall()]
     records = [p.rsplit("/", 1)[1] for p, in pick(con, "SELECT DISTINCT path FROM usual WHERE starts_with(path, '/Record/')", moment["id"], 6000)]
     usual = [p for p, in pick(con, "SELECT path FROM usual", moment["id"], 3000)]
     for number, part in enumerate(moment["parts"]):
@@ -150,9 +150,10 @@ def play(con, moment, answers):
     bursts, missed = [], answers.missing
 
     def look(con, alert):
-        cond, vals = detect.where(alert.flag.keys)
-        ours = con.execute(f"SELECT avg((rid < 0)::INT) FROM cur WHERE w = ? AND {cond}", [alert.flag.window] + vals).fetchone()[0]
-        if ours < 0.5:
+        table, cond, vals = detect.inside(alert.flag)
+        ours = con.execute(f"SELECT avg((rid < 0)::INT) FROM {table} WHERE {cond}", vals).fetchone()[0]
+        # As in live use, no message goes out about a small burst, so nobody is asked.
+        if ours < 0.5 or alert.small:
             return
         verdict = review.review(con, alert, answers)
         alert.held = verdict.held

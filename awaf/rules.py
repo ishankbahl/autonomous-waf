@@ -110,6 +110,8 @@ class Limit:
     on: Rule = Rule()
     # Sections of the site that are left out of the count.
     outside: tuple = ()
+    # The header whose first address AWS counts by. Without one it counts by the address that connects.
+    header: str = ""
 
     def sql(self, family=False):
         cond, vals = self.on.sql(family)

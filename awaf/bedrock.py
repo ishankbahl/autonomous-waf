@@ -7,7 +7,7 @@ from botocore import exceptions as problems
 from botocore.config import Config
 
 from awaf import aws_setup, review
-from awaf.messages import Stop
+from awaf.messages import BUG, Stop
 
 NAME = "anthropic." + review.MODEL
 # AWS has no copy of the model that stays in one region, so these are all the places a question can go.
@@ -69,7 +69,7 @@ def body(role, data):
 
 def only_asks(model, **_):
     if model.name != "InvokeModel":
-        raise RuntimeError(f"Refused {model.name}: this tool only asks questions here.")
+        raise RuntimeError(f"Refused {model.name}: this tool only asks questions here. {BUG}")
 
 
 class Asker:

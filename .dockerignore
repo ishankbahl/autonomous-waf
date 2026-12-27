@@ -1,0 +1,12 @@
+# Only what the image is built from is sent to Docker, so logs and keys in this folder never are (2026-12-27)
+*
+!awaf
+!hatch_build.py
+!LICENSE
+!pyproject.toml
+!README.md
+!tools/build-packages.txt
+!uv.lock
+**/__pycache__
+**/*.duckdb
+**/.env*

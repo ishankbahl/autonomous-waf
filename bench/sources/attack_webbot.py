@@ -33,4 +33,4 @@ def rows(raw):
             yield r | {"client": "session " + r["sid"], "tool": f"{who.split('_')[0]} web bot (dataset name)", "kind": "scraping", "label_from": "dataset: bot type per log file or session", "file": n}
 
 
-c.write("webbot", c.runs(rows(sys.argv[1]), key=lambda r: (r["file"], r["tool"])), sys.argv[2])
+c.write("webbot", c.runs(rows(c.raw()), key=lambda r: (r["file"], r["tool"])), sys.argv[2])

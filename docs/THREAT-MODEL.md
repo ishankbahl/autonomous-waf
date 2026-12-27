@@ -20,7 +20,8 @@ If you read only one part, read this one.
 
 | What | Where | Why it matters |
 |---|---|---|
-| Copied logs | `awaf-data` | Visitor addresses, page names, browser names |
+| Copied logs | `awaf-data`, also a file with `damaged` in its name | Visitor addresses, page names, browser names |
+| Findings, the JSON log and `told.json`, if you turned them on or watch | The file or log you named, and `awaf-data` | What was attacked and how the rules work. No visitor addresses |
 | The report | `awaf-report`, `awaf-live` | Attack details. The `requests` files hold visitor addresses. |
 | Addresses and passwords for messages | `.awaf/alerts.json` in your home folder, or the environment | Anybody who has them can send messages to your channel, or use your mail account |
 | The right to read your logs | Your own AWS sign-in | awaf uses it through Amazon's library. It does not save a copy. |
@@ -88,9 +89,22 @@ Not covered at all: somebody who already controls your own account on your compu
 
 **Checked by:** AWAF-HOSTILE-TEXT, AWAF-NO-AI-RULES, AWAF-CLAUDE-CODE, `test_visitor_text_stays_inside_its_field`, `test_fooled_reviewers_can_hold_a_message_back_but_not_change_the_rule`, `test_the_program_gets_the_question_whole_and_has_no_tools`, `test_an_answer_that_breaks_the_rules_is_dropped_and_the_other_two_decide`.
 
-**Not covered:** reviewers who are fooled can hold a message back. The burst is then only in the report and in the daily message. We tried one planted text on 59 attacks, and none was held back (`bench/RESULT.md`). It was an obvious text. A clever one may work. If this worries you, run without the AI: then every burst is sent.
+**Not covered:** reviewers who are fooled can hold a message back. The burst is then only in the report and in the daily message. We tried one planted text on 59 attacks, and none was held back (`bench/RESULT.md`). It was an obvious text. A clever one may work. If this worries you, run without the AI: then no reviewer can hold a message back. Small bursts, more than 6 attacks in an hour, and most repeats still get no message of their own, as [the page about watching](WATCH.md#what-it-sends-you) says.
 
-Private text can also reach the AI. Addresses, emails, long numbers and random codes are blanked out (`test_private_looking_text_does_not_go_to_the_reviewers`), but a name in a page address is not recognized.
+The counts can be faked too. The reviewers see how the visitors behaved, and an attacker who knows which counts can shape them:
+
+| What the reviewers see | How to fake it |
+|---|---|
+| How many different browser names, and how many of them the site saw before | Use one or two names that many real visitors have |
+| How much of what they asked for was pictures, styles or scripts | Load those files as well. It costs only traffic |
+| How many were refused and then got in | Needs passwords that work, for several visitors |
+| Requests from each visitor | Spread the same work over more addresses |
+
+The reviewers are told that each count can be faked and that no single one settles it.
+
+**Copying public pages from a few addresses can wait for the daily message.** Somebody who copies your public pages looks the same in the logs as a partner's tool, and awaf can't tell who it is. So the burst is only in the daily message, which asks you "is this yours?", and in the report. This applies to at most 10 addresses on one or two networks that only read many different pages, most of which work and none of which refuses them. An attacker can stay inside those limits on purpose. To hold a burst back, awaf also needs the answer codes from the access logs. CloudFront delivers those later than the firewall logs, so `awaf watch` waits for them, up to 60 minutes, before it asks the reviewers about such a burst. That gives an attacker who stays inside the limits up to an hour more before you hear of it, also one who walks through private records. After the wait, such a walk is sent at once when the reviewer who judges the damage calls it high, and that reviewer can be wrong. With the AI off, such a burst is sent like any other (`test_one_address_that_copies_public_pages_waits_for_the_daily_message`, `test_after_an_hour_without_answer_codes_it_is_judged_and_the_message_says_so`, `test_one_address_that_walks_through_private_records_is_sent_at_once`).
+
+Private text can also reach the AI. Addresses, emails, numbers of 7 or more digits and most random codes are blanked out (`test_private_looking_text_does_not_go_to_the_reviewers`, `test_account_numbers_and_short_codes_do_not_go_to_the_reviewers`). A shorter number is blanked only after a word such as `customer` or `account`, and a name in a page address is not recognized.
 
 ### The messages
 
@@ -101,6 +115,16 @@ Private text can also reach the AI. Addresses, emails, long numbers and random c
 **Checked by:** AWAF-ALERT, AWAF-ALERT-SECRETS, AWAF-NO-IP, `test_text_from_visitors_makes_no_link_mention_or_format`, `test_no_visitor_address_is_in_any_message`, `test_an_unsafe_address_is_refused_without_repeating_it`.
 
 **Not covered:** no message has gone to a real Slack, PagerDuty or mail server yet. We tested with stand-ins on our own computer. Their real programs may show a text in a way we did not expect.
+
+### The findings and the log
+
+**Could try:** a line break in a browser name, so that a made-up line appears in your log tool. A link, or an instruction to an AI that reads the log. A name that breaks the metrics file.
+
+**What stops it:** each finding and, with `--log json`, each line of the log is one JSON object. Everything outside plain ASCII is written as a code, so no text can start a new line. Addresses are taken out and links are broken up. The part of a page address after the `?` is never there. The metrics hold no text from visitors at all.
+
+**Checked by:** AWAF-FINDINGS, AWAF-JSON-LOG, AWAF-METRICS, `test_text_from_visitors_stays_inside_its_line_and_is_never_a_link`, `test_no_address_query_or_secret_leaves_in_any_output`, `test_the_metrics_file_has_plain_numbers_for_each_firewall`.
+
+**Not covered:** the `rule` in a finding holds a page or browser name exactly as it was sent, because AWS must match it exactly. A tool that shows it without escaping it, or an AI that follows what it reads, can still be fooled. We tried no log tool. Somebody who can read your log can also see which rules you were told to add.
 
 ### File names
 
@@ -156,11 +180,21 @@ A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be tra
 
 **Could try:** using the name of a search engine. awaf leaves real search engines out, because they ask for many pages.
 
-**What stops it:** the name counts only from the search engine's own addresses. For Google, Bing, OpenAI and DuckDuckGo these come from lists that they publish. For Yandex, the parts that it rents out to customers are taken off.
+**What stops it:** the name counts only from the search engine's own addresses. For Google, Bing, OpenAI, DuckDuckGo, Seznam and Apple these come from lists that they publish. Meta and Turnitin publish no list that we could read, so awaf uses the address blocks registered to them. For Yandex, the parts that it rents out to customers are taken off. Baidu and Moz (DotBot) publish no list and use networks where anybody can rent a machine, so their names count for nothing.
 
 **Checked by:** AWAF-REPLAY, `test_a_crawler_name_counts_only_from_its_owners_addresses`, `test_a_rented_machine_is_not_a_crawler_whatever_name_it_uses`, `test_rule_that_hits_a_good_crawler_is_rejected`.
 
-**Not covered:** for Yandex, Baidu, Seznam, Turnitin, DotBot and Facebook, awaf looks only at the first two numbers of the address. Such a block may hold machines of other companies. We have not checked each one. An attacker who gets one there and uses the right name is **not looked at**, and no rule may hit them. The published lists are also copies from the day we read them. They get old.
+**Not covered:** the lists are copies from the day we read them, and they get old. A block registered to a company can hold more than its crawler. An attacker who gets a machine inside one and uses the right name is **not looked at**, and no rule may hit them. The other way round, Baidu's and Moz's real crawlers are treated like any visitor, so a rule may count them.
+
+### Faked proxy headers
+
+**Could try:** sending `CF-Connecting-IP` or `X-Forwarded-For` with a made-up address. Proxies use these headers to pass on a visitor's address, and any visitor can send them too. A tool that believes them blames the wrong address, or takes a site without a proxy for one behind a proxy.
+
+**What stops it:** awaf believes such a header only when the request came from an address that Cloudflare or CloudFront publishes as its own. From CloudFront it takes the last address in `X-Forwarded-For`, the one that CloudFront adds. Every other request counts for the address that connected. Each day has one vote on what is in front, so a flood on one day doesn't change it. awaf gives a limit only where AWS counts the same address as awaf did: with no known proxy in front, or when every request that got through came from Cloudflare. In the other cases the report says why there is no limit and what to do.
+
+**Checked by:** AWAF-PROXY, AWAF-LIMIT-ADVICE, `test_a_flood_with_a_made_up_header_hides_nothing`, `test_behind_cloudfront_only_the_address_it_added_is_believed`, `test_one_day_does_not_decide_what_is_in_front`, `test_no_limit_is_given_where_a_visitor_can_choose_what_aws_counts`, `test_a_limit_counts_in_aws_what_the_replay_counted`.
+
+**Not covered:** the address lists are copies from the day we read them, and they get old. Anybody can rent a Cloudflare Worker, and a site that is open to everybody can be reached from one with a made-up `CF-Connecting-IP`. awaf can't see that, so let only your own Cloudflare account reach the site. Somebody's own CloudFront distribution could do the same. A proxy that awaf doesn't know, or CloudFront through a private address, looks like one busy visitor, and awaf says so. Somebody who sends more requests than all visitors together on most days can still change what awaf takes to be in front.
 
 ### Hiding one attack behind many
 
@@ -168,7 +202,7 @@ A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be tra
 
 **What stops it:** at most 6 attack messages go out in an hour. The rest are counted in one line, and all of them are in the report. The most suspicious go first. After 50 AI checks in a day, bursts are still sent, marked "not confirmed".
 
-**Checked by:** AWAF-ALERT, AWAF-CONFIRM, AWAF-RANK, `test_no_more_than_six_burst_messages_an_hour`, `test_after_the_daily_limit_of_ai_checks_bursts_go_out_unconfirmed`, `test_a_told_burst_hides_a_later_one_only_while_it_is_not_much_bigger`.
+**Checked by:** AWAF-ALERT, AWAF-CONFIRM, AWAF-WAIT-FOR-CODES, AWAF-RANK, `test_no_more_than_six_burst_messages_an_hour`, `test_after_the_daily_limit_of_ai_checks_bursts_go_out_unconfirmed`, `test_a_told_burst_hides_a_later_one_only_while_it_is_not_much_bigger`.
 
 **Not covered:** the seventh attack in an hour gets no message of its own. After a message, a burst of the same kind in the next days is told only if it is more than 5 times bigger. When awaf says "and more", open the report.
 
@@ -223,6 +257,16 @@ We measured it on the logs of a library, where the busiest reader asked for 446 
 **Checked by:** AWAF-ALERT-SECRETS, `test_only_the_user_can_read_the_settings_file`, `test_the_command_sets_up_goes_on_and_forgets`.
 
 **Not covered:** the three data folders are made like any other folder. On many Linux systems other accounts can read them. awaf does not encrypt them, and `awaf start` does not delete them by itself. Run awaf in a folder only you can open, on a disk that is encrypted, and delete the folders when you are done.
+
+### Damaged or changed saved state
+
+**Could try:** filling the disk or breaking the saved file, so that awaf stops, or tells you the same old bursts all night.
+
+**What stops it:** awaf moves a damaged file aside, says so in a message, and reads the past week of logs again. What it told before is in a second small file, so old bursts are not sent again. It mends once a day at most. A full disk is not taken for damage. Two runs cannot use one folder. `awaf health` ends with a code that is not 0 when the logs stopped, are no longer read, or can't be checked for attacks.
+
+**Checked by:** AWAF-MEND, AWAF-STOP, AWAF-HEALTH, `test_a_damaged_file_is_set_aside_and_nothing_is_told_twice`, `test_a_file_that_breaks_twice_in_a_day_is_left_alone_until_the_next_day`, `test_a_full_disk_is_not_damage`, `test_a_second_run_on_the_same_folder_is_refused_from_the_first_moment`.
+
+**Not covered:** damage that the database does not notice. We broke 150 copies of a real file. In 35 of them nothing noticed it, probably because that part of the file was not in use. Somebody who can write to the folder can also change the state on purpose, for instance so that a burst counts as told. awaf does not sign its files.
 
 ### The code you install
 

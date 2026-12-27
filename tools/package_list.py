@@ -1,4 +1,4 @@
-# Finishes uv's list of packages for a build: adds awaf's own version and file hash, and refuses a list with a gap (2026-12-27)
+# Finishes uv's list of packages for a build: adds awaf's own version and file hash, and refuses a list with a gap or a build without its licence notes (2026-12-27)
 import argparse
 import email.parser
 import hashlib
@@ -11,6 +11,9 @@ import zipfile
 
 from count_tests import say
 
+# The files awaf took from others, and the note that says where each came from.
+NOTES = {"awaf/sensitive_names.txt": "awaf/SENSITIVE-NAMES-SOURCE.txt", "awaf/sample/sample.parquet": "awaf/sample/SOURCE.txt"}
+
 
 def plain(name):
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -22,8 +25,17 @@ def about(wheel):
         return email.parser.Parser().parsestr(z.read(inside).decode())
 
 
+def check_notes(wheel, built):
+    with zipfile.ZipFile(wheel) as z:
+        inside = set(z.namelist())
+    for name in ("LICENSE", *(note for file, note in NOTES.items() if file in inside)):
+        if name not in built.get_all("License-File", []) or not any(n.endswith(f".dist-info/licenses/{name}") for n in inside):
+            sys.exit(f"The built file does not hold {name}.")
+
+
 def finish(raw, wheel):
     built, digest = about(wheel), hashlib.sha256(wheel.read_bytes()).hexdigest()
+    check_notes(wheel, built)
     root = raw["metadata"]["component"]
     if plain(root["name"]) != plain(built["Name"]):
         sys.exit(f"The list is for {root['name']}, but the built file is {built['Name']}.")

@@ -11,9 +11,9 @@ from test_aws_logs import visits, write
 from test_bedrock import server  # noqa: F401 - fixture
 from test_watch import BEGAN, FIRST, live, made, typed  # noqa: F401 - fixture
 
-from awaf import cli, places
+from awaf import cli, health, places
 
-COMMANDS = {"demo", "start", "watch", "alerts", "questions", "permissions"}
+COMMANDS = {"demo", "start", "watch", "alerts", "questions", "permissions", "rules", "settings", "health"}
 # Words that only an AI's answer may put next to a burst.
 CLAIMS = re.compile(r"attack confirmed|likely attack|confirmed \d+ of|the ai reviewers say", re.I)
 
@@ -101,6 +101,15 @@ def test_a_quiet_day_does_not_claim_there_was_no_attack(live):  # noqa: F811
     assert live.told("burst") == [] and daily["lines"][0].endswith("since the last daily message. No new unusual bursts.")
 
 
+def test_what_a_rule_did_needs_no_ai(cut_off, capsys):
+    rows = visits(days=5)
+    rows[-1]["counted"] = ["awaf-20260104-1-3f9a2c11"]
+    write(cut_off / "logs", rows, shape=None)
+    assert cli.main(["rules", "logs"]) == 0
+    printed = capsys.readouterr().out
+    assert "awaf-20260104-1-3f9a2c11 (only counts)" in printed and "Next: Keep counting until" in printed and not CLAIMS.search(printed)
+
+
 def test_alerts_permissions_and_questions_need_no_ai(cut_off, monkeypatch, capsys):
     sent = []
     monkeypatch.setattr(places, "chosen", lambda: {"slack": "x"})
@@ -112,3 +121,13 @@ def test_alerts_permissions_and_questions_need_no_ai(cut_off, monkeypatch, capsy
     assert "s3:GetObject" in policy and "bedrock" not in policy
     assert cli.main(["questions"]) == 0
     assert "This sends nothing." in capsys.readouterr().out
+
+
+def test_a_settings_file_and_health_need_no_ai(typed, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(health, "utc_now", lambda: BEGAN)
+    file = typed.folder / "awaf.toml"
+    file.write_text('[[firewall]]\nname = "shop"\nweb_acl = "shop-acl"\n', encoding="utf-8")
+    assert cli.main(["settings", str(file)]) == 0 and "is fine. It watches" in capsys.readouterr().out
+    assert typed.go(BEGAN, "--yes", "--once") == 0
+    capsys.readouterr()
+    assert cli.main(["health"]) == 0 and "fine. Its logs were last read 0 minutes ago." in capsys.readouterr().out

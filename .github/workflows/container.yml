@@ -1,0 +1,264 @@
+# Builds the container and tries it locked down, checks the Terraform module, and runs awaf against a fake AWS (2026-12-27)
+name: container
+on:
+  push:
+    branches: [main, "work/**"]
+    tags: ["v*"]
+  pull_request:
+  schedule:
+    - cron: "29 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# This shell stops when any part of a pipe fails.
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: "0.13.13"
+
+jobs:
+  image:
+    name: build the container and try it locked down
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      id: ${{ steps.save.outputs.id }}
+      sha256: ${{ steps.save.outputs.sha256 }}
+    env:
+      GRYPE: 0.124.0
+      GRYPE_SHA256: eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' awaf/__init__.py)
+          docker build --provenance=false --build-arg VERSION="$version" --build-arg REVISION="$GITHUB_SHA" -t awaf .
+      - name: Only an ordinary user, who can't write outside /data and /tmp
+        run: |
+          try='
+          import os, pathlib
+          assert os.getuid() == os.getgid() == 10001
+          for place in ("/data", "/tmp"):
+              pathlib.Path(place, "x").write_text("x")
+          for place in ("/", "/etc", "/opt/awaf", "/usr/local/bin", "/var"):
+              try:
+                  pathlib.Path(place, "x").write_text("x")
+              except OSError:
+                  continue
+              raise SystemExit(f"{place} can be written to")
+          '
+          docker run --rm --network none --entrypoint /opt/awaf/bin/python awaf -c "$try"
+          docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --entrypoint /opt/awaf/bin/python awaf -c "$try"
+      - name: Run the demo with a read-only disk, then see what it changes on an open one
+        run: |
+          docker run --name locked --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -v locked:/data awaf demo
+          docker run --name idle --network none --entrypoint /opt/awaf/bin/python awaf -c pass
+          docker run --name open --network none -v open:/data awaf demo
+          diff <(docker diff idle) <(docker diff open)
+          docker run --rm -v locked:/data:ro --entrypoint /opt/awaf/bin/python awaf -c 'import os; assert os.path.getsize("/data/awaf-demo/report.html") > 0'
+      - name: Look for known holes that have a fix
+        run: |
+          file="grype_${GRYPE}_linux_amd64.tar.gz"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$file" "https://github.com/anchore/grype/releases/download/v$GRYPE/$file"
+          (cd "$RUNNER_TEMP" && echo "$GRYPE_SHA256  $file" | sha256sum -c && tar xzf "$file" grype)
+          "$RUNNER_TEMP/grype" docker:awaf -q -o json > "$RUNNER_TEMP/scan.json"
+          cd "$RUNNER_TEMP"
+          # A scanner that doesn't know the system would find nothing and look fine.
+          jq -e '.distro.name == "debian"' scan.json
+          jq -r '.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")
+            | [.vulnerability.severity, .vulnerability.id, .artifact.name, .artifact.version, .vulnerability.fix.state, (.vulnerability.fix.versions | join(" "))] | @tsv' scan.json | sort -u | tee serious.txt
+          if grep -q $'\tfixed\t' serious.txt; then
+            echo "::error title=Container::A serious known hole has a fix: $(awk -F'\t' '$5 == "fixed" {print $2, $3, "to", $6}' serious.txt | paste -sd ';'). Use a newer base image or package."
+            exit 1
+          fi
+      - name: Save the image, so the next jobs use this one and build nothing
+        id: save
+        run: |
+          docker save -o image.tar awaf
+          echo "id=$(docker image inspect -f '{{.Id}}' awaf)" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum image.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: image.tar
+          if-no-files-found: error
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 30 || 1 }}
+      - run: echo "::notice title=Container::Built, and the demo ran as user 10001 with a read-only disk, no network and no extra rights. On an open disk it changed nothing outside /data and /tmp. No high or critical known hole has a fix waiting; $(wc -l < "$RUNNER_TEMP/serious.txt") have none yet (Grype $GRYPE). Size $(($(docker image inspect -f '{{.Size}}' awaf) / 1000000)) MB."
+
+  terraform:
+    name: check the Terraform module
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TERRAFORM: 1.17.3
+      TERRAFORM_SHA256: c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+      CHECKOV: bridgecrew/checkov:3.4.17@sha256:e6693189bfe0a4ca39886193f7161f25a9cf20c11e23774452bbf7e5d8597f24
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for unsafe settings
+        run: |
+          docker run --rm --network none -v "$PWD/deploy:/scan/deploy:ro" -v "$PWD/Dockerfile:/scan/Dockerfile:ro" "$CHECKOV" \
+            -d /scan --framework terraform dockerfile --skip-download --compact | tee "$RUNNER_TEMP/checkov.txt"
+          test "$(grep -c '^Passed checks: [1-9]' "$RUNNER_TEMP/checkov.txt")" = 2
+      - name: Get Terraform
+        run: |
+          file="terraform_${TERRAFORM}_linux_amd64.zip"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$file" "https://releases.hashicorp.com/terraform/$TERRAFORM/$file"
+          cd "$RUNNER_TEMP"
+          echo "$TERRAFORM_SHA256  $file" | sha256sum -c
+          mkdir terraform plugins
+          unzip -q "$file" -d terraform
+          echo "$RUNNER_TEMP/terraform" >> "$GITHUB_PATH"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/plugins" >> "$GITHUB_ENV"
+      - name: Check the form, the module, its tests and the example
+        working-directory: deploy/terraform
+        run: |
+          terraform fmt -check -diff -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          terraform test | tee "$RUNNER_TEMP/tests.txt"
+          cp .terraform.lock.hcl examples/simple/
+          cd examples/simple
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Check the Terraform code awaf writes for its suggested rules
+        run: |
+          uv run --locked --no-dev python tools/terraform_samples.py "$RUNNER_TEMP/samples"
+          cp deploy/terraform/.terraform.lock.hcl "$RUNNER_TEMP/samples/"
+          cd "$RUNNER_TEMP/samples"
+          terraform fmt -check -diff
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          echo "SAMPLES=$(grep -l aws_wafv2_rule_group ./awaf-*.tf | wc -l)" >> "$GITHUB_ENV"
+      - run: |
+          scan=$(grep '^Passed checks' "$RUNNER_TEMP/checkov.txt" | paste -sd ';')
+          echo "::notice title=Terraform::The form is right, the module and its example are valid, and its tests against a made-up AWS say: $(tail -1 "$RUNNER_TEMP/tests.txt") Checkov on the module and on the Dockerfile: $scan. Each skipped check has its reason in the file. Files with suggested rules that Terraform also accepts: $SAMPLES. No real AWS account was used."
+
+  fake-aws:
+    name: run awaf against a fake AWS
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ID: ${{ needs.image.outputs.id }}
+      SHA256: ${{ needs.image.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: image
+      - name: Load the image and the fake AWS
+        run: |
+          echo "$SHA256  image/image.tar" | sha256sum -c
+          docker load -i image/image.tar
+          test "$(docker image inspect -f '{{.Id}}' awaf)" = "$ID"
+          uv pip install --python 3.12 --target "$RUNNER_TEMP/packages" --require-hashes -r tools/fake-aws-packages.txt
+      # The two share one network that leads nowhere else, so awaf can only reach the fake AWS and the message address.
+      - name: Start both
+        run: |
+          base=$(grep -m1 -oE 'python:[^ ]+@sha256:[0-9a-f]{64}' Dockerfile)
+          docker run -d --name fake --network none --read-only --tmpfs /tmp --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
+            -e HOME=/tmp -e PYTHONPATH=/packages -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONUNBUFFERED=1 \
+            -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/packages:/packages:ro" "$base" python /repo/tools/fake_aws_run.py --minutes 30
+          timeout 180 bash -c 'until docker logs fake 2>&1 | grep ^Ready; do sleep 1; done' || { docker logs fake; exit 1; }
+          docker run -d --name awaf --network container:fake --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -v state:/data \
+            -e AWS_ENDPOINT_URL=http://127.0.0.1:4566 -e AWS_ACCESS_KEY_ID=made-up -e AWS_SECRET_ACCESS_KEY=made-up -e AWS_DEFAULT_REGION=us-east-1 \
+            -e AWAF_WEBHOOK_URL=http://127.0.0.1:4567/hook awaf
+      - name: Wait for the message, and check it
+        run: |
+          is() { docker inspect -f "{{.State.$2}}" "$1"; }
+          fail() { echo "::error title=Fake AWS run::$1"; exit 1; }
+          while [ "$(is fake Running)" = true ] && [ "$(is awaf Running)" = true ]; do sleep 5; done
+          docker logs awaf
+          docker logs fake | tee "$RUNNER_TEMP/fake.txt"
+          [ "$(is awaf Running)" = true ] || fail "awaf stopped by itself with code $(is awaf ExitCode)."
+          [ "$(is fake ExitCode)" = 0 ] || fail "The check of the message or of the fake AWS failed. The log above says why."
+          [ "$(is awaf Health.Status)" = healthy ] || fail "The health check says $(is awaf Health.Status)."
+          docker cp -q awaf:/data/awaf-live "$RUNNER_TEMP/copied"
+          [ -s "$RUNNER_TEMP/copied/report.html" ] || fail "There is no report to copy out."
+          grep -q '"Count"' "$RUNNER_TEMP"/copied/rules/awaf-2*.json || fail "There is no rule file for the burst that only counts."
+          docker stop -t 60 awaf
+          [ "$(is awaf ExitCode)" = 0 ] || fail "awaf did not stop cleanly: code $(is awaf ExitCode)."
+          echo "::notice title=Fake AWS run::$(sed -n 's/^Passed: //p' "$RUNNER_TEMP/fake.txt") The container was healthy, its report and rule file could be copied out, and it stopped cleanly."
+
+  # Only a pushed version tag starts this. It pushes the image that was tried above, and builds nothing.
+  publish:
+    name: publish the container
+    needs: [image, terraform, fake-aws]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ghcr
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tools/release.py "$GITHUB_REF_NAME"
+      - name: Stop unless every test passed on this exact commit
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow checks.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          test "$passed" -gt 0 || { echo "::error title=Release::No finished green run of checks.yml for $GITHUB_SHA. Wait for it, then run this job again."; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: image
+      - name: Push the image that was checked
+        id: push
+        env:
+          ID: ${{ needs.image.outputs.id }}
+          SHA256: ${{ needs.image.outputs.sha256 }}
+        run: |
+          echo "$SHA256  image/image.tar" | sha256sum -c
+          docker load -i image/image.tar
+          test "$(docker image inspect -f '{{.Id}}' awaf)" = "$ID"
+          name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="${GITHUB_REF_NAME#v}"
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          # The registry would let a version be replaced, so another image under this version stops the job.
+          if docker pull -q "$name:$version"; then
+            test "$(docker image inspect -f '{{.Id}}' "$name:$version")" = "$ID" || { echo "::error title=Release::$name:$version is already there with another image. Use the next version number."; exit 1; }
+          fi
+          docker tag "$ID" "$name:$version"
+          docker push "$name:$version"
+          digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$name:$version" | sed -n "s|^$name@||p" | head -1)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+      - name: Check the signature the way a user would
+        env:
+          IMAGE: ${{ steps.push.outputs.name }}@${{ steps.push.outputs.digest }}
+        run: |
+          gh attestation verify "oci://$IMAGE" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/container.yml" --deny-self-hosted-runners
+          echo "::notice title=Published container::$IMAGE, version ${GITHUB_REF_NAME#v}, signed by GitHub and checked."

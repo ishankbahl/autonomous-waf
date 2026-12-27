@@ -9,5 +9,9 @@
    "5 minutes",
    50
   ]
- }
+ },
+ "together": [
+  "failed-request limit, one setting for all",
+  "OWASP lists, only those quiet in the site's own week"
+ ]
 }

@@ -2,13 +2,14 @@
 import hashlib
 import json
 import pathlib
+import subprocess
 import sys
 from collections import Counter
 from datetime import datetime, timedelta
 
 import pytest
 
-from awaf import model, review, store
+from awaf import model, review, run, store
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -235,3 +236,91 @@ def test_a_burst_without_all_answers_is_left_for_later(tmp_path):
     before = {f"0 {role}": answer for role, answer in ALARM.items()}
     assert old_bursts.compare([(0, burst(1), burst(1))], before, Answers(tmp_path / "a.json", Asker(CALM, stop_after=2))) == []
     assert len(json.loads((tmp_path / "a.json").read_text())) == 2
+
+
+# Traces: AWAF-BENCH
+def test_the_checks_of_the_reviewers_say_which_file_is_missing(tmp_path):
+    with pytest.raises(SystemExit) as stop:
+        busy.main(["practice", "--data", str(tmp_path / "mixed")])
+    assert all(word in str(stop.value) for word in ("zenodo.org/records/3477932", "zenodo.org/records/25038534", "events.jsonl.zst", "bench/attacks.py"))
+    with pytest.raises(SystemExit) as stop:
+        old_bursts.main(["--saved", str(tmp_path)], ask=Asker(CALM))
+    assert "ai-ready.json" in str(stop.value) and "bench/ai_review.py" in str(stop.value)
+
+
+# Traces: AWAF-BENCH
+@pytest.mark.parametrize("script", sorted(p.name for p in (ROOT / "bench/sources").glob("attack_*.py") if p.name != "attack_common.py"))
+def test_a_loader_without_its_download_stops_and_writes_nothing(tmp_path, script):
+    for raw in ("nothing here", "empty"):
+        (tmp_path / "empty").mkdir(exist_ok=True)
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ROOT / "bench/sources" / script, tmp_path / raw, tmp_path / "out"], capture_output=True, text=True, encoding="utf-8")
+        assert done.returncode == 1 and "bench/DATA.md" in done.stderr and "Traceback" not in done.stderr
+        assert not (tmp_path / "out").exists()
+
+
+# Traces: AWAF-BENCH
+def test_the_first_mix_names_every_missing_file_before_it_starts(tmp_path):
+    (tmp_path / "library").touch()
+    done = subprocess.run([sys.executable, ROOT / "bench/attacks.py", *(tmp_path / n for n in ("library", "finch", "artex", "out"))], capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 1 and "Traceback" not in done.stderr
+    assert "finch" in done.stderr and "artex" in done.stderr and "library " not in done.stderr and "bench/DATA.md" in done.stderr
+
+
+CODE = "0f" * 32
+
+
+# Twelve requests that are too few for the detector, on the same clock time in two weeks.
+@pytest.fixture
+def small(site, monkeypatch):
+    site.execute(f"""CREATE OR REPLACE TABLE known AS SELECT * FROM mixed UNION ALL SELECT 9000 + i + 100 * w, TIMESTAMP '2018-03-12 12:10' - INTERVAL (7 * w) DAY + INTERVAL (30 * i) SECOND,
+        '87.5.4005', '87.5', '{PC}', 'GET', '/Record/{CODE}', '/Record/*', 200, FALSE, 7 FROM range(12) a(i), range(2) b(w)""")
+    site.execute("CREATE OR REPLACE VIEW events AS SELECT * EXCLUDE (label), NULL::VARCHAR AS ja4, NULL::BIGINT AS asn FROM known")
+    site.execute("CREATE OR REPLACE TABLE labels AS SELECT rid, label FROM known WHERE label IS NOT NULL")
+    monkeypatch.setattr(old_bursts.score, "load", lambda *a: (site.cursor(), DAY, DAY + timedelta(days=1), []))
+    return site
+
+
+def kept(part="tune", browser=PC, **data):
+    return {"part": part, "attack": True, "data": {
+        "time_utc": "Monday 12:10", "requests": 12, "different_visitors": 1, "different_networks": 1, "different_pages": 1, "most_in_any_10_minutes_last_week": 3, "days_of_history": 6.5,
+        "status_codes": [{"text": "200", "requests": 12}], "drafted_rule": {"matches_on": ["user_agent"]},
+        "visitor_text": {"browser_names": [{"text": browser, "requests": 12}], "methods": [{"text": "GET", "requests": 12}], "pages": [{"text": f"/Record/{CODE}", "requests": 12}]}} | data}
+
+
+def test_an_old_burst_is_built_again_although_the_detector_does_not_flag_it(small):
+    assert run.run(small, DAY, 1) == []
+    [new] = old_bursts.again("", [kept()])
+    assert new["attack"] and 0 < new["first"] < 1
+    data = new["data"]
+    # The facts are today's, and so is the cleaning of texts.
+    assert data["visitors"]["told_apart_by_address_and_browser_name"] == 1 and data["visitor_text"]["pages"] == [{"text": "/Record/[code]", "requests": 12}]
+    # What the first detector had worked out stays as it was saved.
+    assert (data["drafted_rule"], data["most_in_any_10_minutes_last_week"], data["days_of_history"]) == ({"matches_on": ["user_agent"]}, 3, 6.5)
+
+
+@pytest.mark.parametrize("other", [{"requests": 13}, {"time_utc": "Monday 12:20"}, {"status_codes": [{"text": "404", "requests": 12}]}])
+def test_an_old_burst_that_does_not_fit_what_was_saved_is_an_error(small, other):
+    saved = [kept(), kept(**other)]
+    with pytest.raises(LookupError, match="1 of the 2 saved bursts"):
+        old_bursts.pair(saved, old_bursts.again("", saved))
+
+
+def test_an_old_burst_that_could_be_two_different_ones_is_an_error(small, monkeypatch):
+    monkeypatch.setattr(old_bursts.score, "load", lambda *a: (small.cursor(), DAY - timedelta(days=7), DAY + timedelta(days=1), []))
+    with pytest.raises(LookupError, match="two different"):
+        old_bursts.again("", [kept()])
+
+
+def test_a_saved_copy_with_other_browser_names_keeps_them(small):
+    saved = [kept(), kept(part="tune with a trick", browser="Another name")]
+    pairs = old_bursts.pair(saved, old_bursts.again("", saved))
+    assert [new["data"]["visitor_text"]["browser_names"][0]["text"] for _, new in pairs] == [review.safe(PC), "Another name"]
+
+
+def test_the_output_says_that_the_detector_is_not_asked(small, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(old_bursts.evidence, "save", lambda *a: pathlib.Path("old-bursts"))
+    (tmp_path / "ai-ready.json").write_text(json.dumps([kept()]), encoding="utf-8")
+    (tmp_path / "ai-answers.json").write_text(json.dumps({f"0 {role}": answer for role, answer in ALARM.items()}), encoding="utf-8")
+    [row] = old_bursts.main(["--saved", str(tmp_path), "--answers", str(tmp_path / "a.json")], Asker(ALARM))
+    assert row["now"] == "likely attack"
+    assert "The detector is not asked to find it again" in capsys.readouterr().out

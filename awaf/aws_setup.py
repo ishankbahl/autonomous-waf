@@ -1,13 +1,12 @@
 # Finds the firewall and its logs with read-only AWS calls, then copies the log files to this computer (2026-12-25)
 import gzip
 import hashlib
-import json
 import os
 import pathlib
 import re
 import shutil
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
@@ -18,12 +17,14 @@ from botocore import xform_name
 from botocore.config import Config
 
 from awaf import aws_logs
-from awaf.messages import Stop, note
+from awaf.messages import BUG, Stop, note
 
 DAYS, FEWER_DAYS, BIG = 14, 8, 10 * 1024**3
+A_GB, A_THOUSAND = 0.09, 0.0004  # AWS's public price list, us-east-1, 2026-12-16
 MOST_ACCESS_LOGS = 3
 # Measured: 10 million requests in 1.3 GB of log files needed 5.9 GB in all.
 DISK_FACTOR = 5
+LOG_FIELDS = {"uripath", "method", "user-agent", "x-forwarded-for", "cf-connecting-ip"}
 THREADS = 16
 
 READS = {
@@ -52,24 +53,31 @@ EXPIRED = {"ExpiredToken", "ExpiredTokenException", "RequestExpired", "InvalidCl
 SIGN_IN_AGAIN = (problems.SSOError, problems.TokenRetrievalError, problems.LoginError, problems.CredentialRetrievalError, problems.RefreshNonRecoverableWhenCredentialsExpiredError)
 OFFLINE = (problems.ConnectionError, problems.HTTPClientError)
 # boto3 passes these on as they are when a sign-in program or file named in the AWS settings does not work.
-BAD_SETTING = (OSError, json.JSONDecodeError)
+BAD_SETTING = (OSError, ValueError)
 
 
-def policy():
+def policy(buckets=(), groups=()):
     anywhere = sorted({a for a in READS.values() if a and a not in NARROW})
-    narrow = [{"Effect": "Allow", "Action": a, "Resource": where} for a, where in NARROW.items()]
+    named = {
+        "s3:ListBucket": [f"arn:aws:s3:::{b}" for b in buckets],
+        "s3:GetObject": [f"arn:aws:s3:::{b}/*" for b in buckets],
+        "logs:FilterLogEvents": [f"arn:aws:logs:*:*:log-group:{g}:*" for g in groups],
+    }
+    narrow = [{"Effect": "Allow", "Action": a, "Resource": where} for a, where in (named if buckets or groups else NARROW).items() if where]
     return {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": anywhere, "Resource": "*"}, *narrow]}
 
 
 def only_reads(model, **_):
     if (model.service_model.service_name, model.name) not in READS:
-        raise RuntimeError(f"Refused {model.name}: this tool only reads.")
+        raise RuntimeError(f"Refused {model.name}: this tool only reads. {BUG}")
 
 
 def explain(error, action, bucket=""):
     if isinstance(error, problems.ClientError):
-        code = error.response["Error"].get("Code", "")
-        if code.startswith("KMS.") or code in DENIED and "kms:" in error.response["Error"].get("Message", "").lower():
+        # A proxy on the way can answer in a form that has no Error part.
+        said = error.response.get("Error") or error.response
+        code = said.get("Code") or ""
+        if code.startswith("KMS.") or code in DENIED and "kms:" in (said.get("Message") or "").lower():
             return Stop("no_key", place=f"s3://{bucket}" if bucket else action)
         if code in ("NoSuchKey", "NoSuchBucket"):
             return Stop("gone", place=f"s3://{bucket}")
@@ -188,6 +196,8 @@ def pick_firewall(found, name, ask):
         raise Stop("logging_off", acl=found[0].name if len(found) == 1 else f"{found[0].name} (and {len(found) - 1} more)")
     if len(logged) == 1:
         return logged[0]
+    if name:
+        raise Stop("same_name", name=name, names=", ".join(map(str, logged)), arns=", ".join(f.arn for f in logged))
     return logged[ask("Several web ACLs save their logs. Which one?", [str(f) for f in logged], Stop("many_firewalls", names=", ".join(str(f) for f in logged)))]
 
 
@@ -334,8 +344,9 @@ def make_plan(aws, account, fw, days=None, site=None, today=None):
     notes = []
     if fw.logging.get("LoggingFilter"):
         notes.append(note("filtered"))
-    if hidden := fw.logging.get("RedactedFields"):
-        notes.append(note("redacted", fields=", ".join(h.get("SingleHeader", {}).get("Name") or next(iter(h)) for h in hidden)))
+    hidden = [h.get("SingleHeader", {}).get("Name") or next(iter(h)) for h in fw.logging.get("RedactedFields") or []]
+    if needed := [name for name in hidden if name.lower() in LOG_FIELDS]:
+        notes.append(note("redacted", fields=", ".join(needed)))
     sources = find_sources(aws, account, fw, wanted, site, notes)
     plan = Plan(fw, sources, [d for d in wanted if sources[0].group or d >= min(f.day for f in sources[0].files)], notes)
     plan.only_last(len(plan.days))
@@ -367,11 +378,20 @@ def known_gaps(plan):
     return plan.notes + ([] if len(plan.sources) > 1 or explained else [note("no_access_logs")])
 
 
+def cost(plan):
+    each = f"${A_GB:.2f} a GB copied out and ${A_THOUSAND} per 1,000 files read"
+    free = "The first 100 GB you copy out of AWS each month are free."
+    if any(s.group for s in plan.sources):
+        return f"The cost isn't known, because CloudWatch doesn't say how big these logs are. AWS's list price in US East is {each}. {free}"
+    most = plan.size / 1024**3 * A_GB + len(plan.files) / 1000 * A_THOUSAND
+    return f"It can cost at most about ${max(most, 0.01):,.2f}, at AWS's list price in US East ({each}). Other regions can cost more. {free}"
+
+
 def describe(plan, folder):
     rows = [(s.label, f"{len(s.files):,} files" if s.files else "size not known", size(sum(f.size for f in s.files)) if s.files else "", s.place) for s in plan.sources]
     wide = [max(len(r[i]) for r in rows) for i in range(3)]
     lines = [f"  {a:<{wide[0]}}  {b:>{wide[1]}}  {c:>{wide[2]}}  {d}" for a, b, c, d in rows]
-    return "\n".join([*lines, "", f"This copies {len(plan.days)} days ({plan.days[0]:%b %d} to {plan.days[-1]:%b %d}){f', {size(plan.size)}' if plan.size else ''} to {folder}", "Nothing in AWS is changed. AWS can charge for copying data out, after the first 100 GB a month."])
+    return "\n".join([*lines, "", f"This copies {len(plan.days)} days ({plan.days[0]:%b %d} to {plan.days[-1]:%b %d}){f', {size(plan.size)}' if plan.size else ''} to {folder}", f"Nothing in AWS is changed. {cost(plan)}"])
 
 
 class Copying:
@@ -438,7 +458,7 @@ def clear_old(folder, plan):
                 path.unlink()
 
 
-def copy(aws, plan, folder, say=lambda *_: None):
+def copy(aws, plan, folder, say=lambda *_: None, meanwhile=None):
     folder = pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     clear_old(folder, plan)
@@ -467,6 +487,8 @@ def copy(aws, plan, folder, say=lambda *_: None):
         jobs = [pool.submit(*job) for job in [*rest, *((work.period, *h) for h in hours)]]
         try:
             for job in jobs:
+                while meanwhile and not wait([job], 1).done:
+                    meanwhile()
                 job.result()
         except (Stop, OSError, *OFFLINE, KeyboardInterrupt) as e:
             work.stopped.set()
@@ -520,8 +542,12 @@ def fetch_new(aws, account, fw, site, days, now, folder, loaded):
         for s, job in jobs:
             try:
                 job.result()
+            except KeyboardInterrupt:
+                work.stopped.set()
+                pool.shutdown(cancel_futures=True)
+                raise
             except Stop as e:
                 if not refused(e):
                     raise
                 no_firewall, no_access = (e, no_access) if s is sources[0] else (no_firewall, e.what)
-    return no_firewall, no_access
+    return no_firewall, no_access, [n for n in notes if n["name"] == "access_parquet"]

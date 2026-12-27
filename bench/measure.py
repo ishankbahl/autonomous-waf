@@ -8,13 +8,14 @@ from datetime import datetime, timedelta
 
 from awaf import detect, model, store
 from awaf import run as runner
-from bench import parts, simple
-from tools import evidence
-from tools.prove import difference, missed_marks
+from bench import data, locked, parts, simple
+from tools import evidence, prove
+from tools.prove import best_simple, difference, missed_marks
 
 HALF = 0.5
-TRIES = parts.ROOT / "bench/tries"
-COVERS = [*("awaf/" + n for n in ("detect.py", "rules.py", "store.py", "model.py", "models.json", "run.py")), "bench/final/*.json"]
+COVERS = [*prove.DETECTOR, *prove.SCORER, "bench/final/*.json"]
+# In this checkout, so that two versions of the code never use each other's file.
+KEPT = parts.ROOT / "data"
 
 
 def load(part, site, ja4=True, memory="7GB", threads=4):
@@ -42,10 +43,10 @@ def origin(con, flag):
 
 
 def counted(limit):
-    """The requests in a rate limit's scope, each with how many its visitor had sent within the limit's minutes."""
+    """The requests in a rate limit's scope, each with the count the limit compares, held as long as a simple limit's is."""
     cond, vals = limit.sql()
-    return f"""SELECT label, good_bot, ts, rid, client, count(*) OVER (PARTITION BY client ORDER BY ts
-        RANGE BETWEEN INTERVAL {int(limit.minutes)} MINUTE PRECEDING AND CURRENT ROW) AS n FROM mixed WHERE {cond}""", vals
+    return f"""SELECT label, good_bot, ts, rid, client, {simple.held('sent')} AS n FROM (
+        SELECT label, good_bot, ts, rid, client, {simple.within(f'{int(limit.minutes)} MINUTE')} AS sent FROM mixed WHERE {cond})""", vals
 
 
 def matched(con, alert):
@@ -106,21 +107,18 @@ def ours(part, site, camps, ja4, params):
             "seconds": round(time.time() - began)}
 
 
-def simple_site(part, site, one_setting):
-    _, begin, end = parts.window(site, part)
-    return site, simple.score(simple.load(part, site, threads=4), begin, end, one_setting)[0]
-
-
-def rivals(part, sites):
-    """The simple methods on this part, kept on disk so that tuning our side does not run them again."""
-    kept = parts.DATA / "parts" / part / "simple.json"
-    used = [parts.ROOT / "bench/simple.py", simple.SETTINGS, parts.DATA / "parts" / part / "campaigns.json"]
-    stamp = hashlib.sha256(b"".join(p.read_bytes() for p in used)).hexdigest()
-    if not kept.exists() or json.loads(kept.read_text())["stamp"] != stamp:
-        one_setting = json.loads(simple.SETTINGS.read_text())["one_setting"]
-        found = dict(parts.side_by_side(simple_site, [(part, s, one_setting) for s in sites]))
-        kept.write_text(json.dumps({"stamp": stamp, "sites": found}))
-    return json.loads(kept.read_text())["sites"]
+def rivals(part, sites, fresh=False):
+    """The simple methods on this part. The tuning part keeps them on disk, so that tuning our side does not run them again."""
+    settings = json.loads(simple.SETTINGS.read_text(encoding="utf-8"))
+    kept = KEPT / f"simple-{part}.json"
+    stamp = hashlib.sha256(evidence.code_hash(prove.SCORER).encode() + (parts.DATA / "parts" / part / "campaigns.json").read_bytes()).hexdigest()
+    if fresh or not kept.exists() or json.loads(kept.read_text(encoding="utf-8"))["stamp"] != stamp:
+        found = dict(parts.side_by_side(simple.one_site, [(part, s, settings) for s in sites]))
+        if fresh:
+            return found
+        KEPT.mkdir(exist_ok=True)
+        kept.write_text(json.dumps({"stamp": stamp, "sites": found}), encoding="utf-8")
+    return json.loads(kept.read_text(encoding="utf-8"))["sites"]
 
 
 def camps_of(part):
@@ -133,19 +131,27 @@ def run_ours(part, sites, ja4, params):
 
 
 def tool_rows(camps, mine, theirs):
-    """One row for each tool, and one for each tool on each site."""
+    """One row for each tool, one for each tool on each site, and how many attacks only one side caught."""
     caught = {x for m in mine for x in m["caught"]}
-    names = list(next(iter(theirs.values())))
-    live = {None: {x: share for m in mine for x, share in m["stopped"].items()}, **{n: {x: share for s in theirs.values() for x, share in s[n]["stopped"].items()} for n in names}}
-    by_simple = {name: {x for s in theirs.values() for x in s[name]["caught"]} for name in names}
+    some = next(iter(theirs.values()))
+
+    def got(kind, what):
+        return {n: [s[kind][n][what] for s in theirs.values()] for n in some[kind]}
+    by_simple = {n: set().union(*sites) for n, sites in got("methods", "caught").items()}
+    beside = {n: set().union(*sites) for n, sites in got("beside", "caught").items()}
+    live = {"ours": [m["stopped"] for m in mine], **got("methods", "stopped"), **got("beside", "stopped")}
+    live = {n: {x: share for site in sites for x, share in site.items()} for n, sites in live.items()}
 
     def rows(key):
         held = {}
         for c in camps:
             held.setdefault(key(c), []).append(c)
+
+        def share(cs, found):
+            return sum(c["id"] in found for c in cs) / len(cs)
         return [{"site": ", ".join(sorted({c["site"] for c in cs})), "tool": cs[0]["tool"], "kind": ", ".join(sorted({c["kind"] for c in cs})), "attacks": len(cs),
-                 "ours": sum(c["id"] in caught for c in cs) / len(cs), "simple": {n: sum(c["id"] in got for c in cs) / len(cs) for n, got in by_simple.items()},
-                 "stopped": {n or "ours": round(sum(got.get(c["id"], 0) for c in cs) / len(cs), 4) for n, got in live.items()}}
+                 "ours": share(cs, caught), "simple": {n: share(cs, x) for n, x in by_simple.items()}, "beside": {n: share(cs, x) for n, x in beside.items()},
+                 "stopped": {n: round(sum(x.get(c["id"], 0) for c in cs) / len(cs), 4) for n, x in live.items()}}
                 for _, cs in sorted(held.items())]
     any_simple = set().union(*by_simple.values())
     return rows(lambda c: (c["tool"],)), rows(lambda c: (c["tool"], c["site"])), {"ours only": len(caught - any_simple), "simple only": len(any_simple - caught), "both": len(caught & any_simple),
@@ -224,77 +230,106 @@ def site_rows(mine):
     return [{k: m[k] for k in keep} for m in mine]
 
 
-def show(rows, sites):
-    names = list(rows[0]["simple"])
-    mean = {n: sum(r["simple"][n] for r in rows) / len(rows) for n in names}
-    best = max(names, key=mean.get)
-    gap, low, high = difference(rows, best)
-    print(f"tools {len(rows)}: ours {sum(r['ours'] for r in rows) / len(rows):.3f}, best simple {mean[best]:.3f} ({best}), difference {gap:+.3f} ({low:+.3f} to {high:+.3f})")
-    print("  requests stopped from the moment it reacts, each tool once:", ", ".join(f"{n} {sum(r['stopped'][n] for r in rows) / len(rows):.3f}" for n in ("ours", best)))
-    for s in sites:
-        print(f"  {s['site']:9} normal hit {s['hit']:6} of {s['requests']:9} = {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day ({(s['false_alarms'] + s.get('small_normal', 0)) / s['days']:.2f} with the listed ones), "
-              f"scanner alerts {s['scanner_alerts'] / s['days']:.2f} a day, known search engines hit {s['bots_hit']} of {s['bots']}")
-    return best
+def hits(theirs, kind):
+    return {s: {n: x["hit"] for n, x in found[kind].items()} for s, found in theirs.items()}
 
 
-def measure(part, params=None):
+def slowest(mine):
+    return max(m["seconds"] for m in mine)
+
+
+def measure(part, params=None, fresh=False):
     sites = [s for s in parts.SITES if part in parts.SITES[s][1]]
-    camps, theirs = camps_of(part), rivals(part, sites)
+    camps, theirs = camps_of(part), rivals(part, sites, fresh)
     mine = run_ours(part, sites, False, params)
     rows, per_site, beyond = tool_rows(camps, mine, theirs)
-    best = show(rows, site_rows(mine))
-    print("  attacks caught by", beyond, "| recorded attacks from 10 or more addresses", spread_out(camps, mine), "| seconds", max(m["seconds"] for m in mine))
-    for s in theirs:
-        print(f"  {best} on {s}: hits {theirs[s][best]['hit']:.4%} of normal requests")
-    return {"tools": rows, "per_site": per_site, "sites": site_rows(mine), "simple_hits": {s: {n: x["hit"] for n, x in theirs[s].items()} for s in theirs}, "beyond": beyond,
-            "recorded_from_many_addresses": spread_out(camps, mine)}, mine
+    return {"tools": rows, "per_site": per_site, "sites": site_rows(mine), "best_simple": best_simple(rows)[0], "simple_hits": hits(theirs, "methods"), "beside_hits": hits(theirs, "beside"),
+            "beyond": beyond, "recorded_from_many_addresses": spread_out(camps, mine)}, mine
 
 
-def measure_stages(part, ja4=True, params=None):
+def measure_stages(part, ja4, params=None):
     name = f"stages-{part}"
     camps = camps_of(name)
     mine = run_ours(name, sorted({c["site"] for c in camps}), ja4, params)
     lines, others = stage_lines(camps, mine)
-    print("stages", "with fingerprints" if ja4 else "without fingerprints", "| seconds", max(m["seconds"] for m in mine))
-    for k, v in (lines | others).items():
-        print(f"  {k:62} {v['count']:3} of {v['of']}")
-    for s in site_rows(mine):
-        print(f"  {s['site']:9} normal hit {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day ({(s['false_alarms'] + s.get('small_normal', 0)) / s['days']:.2f} with the listed ones)")
-    return {"stages": lines, "stages_other": others, "stages_sites": site_rows(mine)}, mine
+    end = "_with_fingerprints" if ja4 else ""
+    return {f"stages{end}": lines, f"stages_other{end}": others, f"stages_sites{end}": site_rows(mine)}, mine
 
 
-def main():
+def site_line(s):
+    every = s["false_alarms"] + s["small_normal"]
+    return (f"  {s['site']:9} normal hit {s['hit']:6} of {s['requests']:9} = {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day ({every / s['days']:.2f} with the listed ones), "
+            f"alerts about the log's own scanners {s['scanner_alerts'] / s['days']:.2f} a day, known search engines hit {s['bots_hit']} of {s['bots']}")
+
+
+def show(found):
+    rows, best, means = found["tools"], *best_simple(found["tools"])
+    gap, low, high = difference(rows, best)
+    print(f"tools {len(rows)}: ours {sum(r['ours'] for r in rows) / len(rows):.3f}, best simple {means[best]:.3f} ({best}), difference {gap:+.3f} ({low:+.3f} to {high:+.3f})")
+    print("  beside it since 2026-12-27, held against no mark:", ", ".join(f"{n} {sum(r['beside'][n] for r in rows) / len(rows):.3f}" for n in rows[0]["beside"]))
+    print("  requests stopped from the moment it reacts, each tool once:", ", ".join(f"{n} {sum(r['stopped'][n] for r in rows) / len(rows):.3f}" for n in ("ours", best, *rows[0]["beside"])))
+    print("  attacks caught by", found["beyond"], "| recorded attacks from 10 or more addresses", found["recorded_from_many_addresses"])
+    for s in found["sites"]:
+        print(site_line(s))
+        print(f"  {'':9} normal hit by", ", ".join(f"{n} {hit:.4%}" for n, hit in [(best, found["simple_hits"][s["site"]][best]), *found["beside_hits"][s["site"]].items()]))
+
+
+def show_stages(found):
+    for end, words in (("", "without fingerprints, which is what the marks are held against"), ("_with_fingerprints", "with fingerprints")):
+        if f"stages{end}" in found:
+            print("stages", words)
+            for k, v in (found[f"stages{end}"] | found[f"stages_other{end}"]).items():
+                print(f"  {k:62} {v['count']:3} of {v['of']}")
+            for s in found[f"stages_sites{end}"]:
+                print(site_line(s))
+
+
+def score_locked(part, idea):
+    """Scores a locked part whole. Nothing about it is shown before the record of this try is on disk."""
+    for name in (part, f"stages-{part}"):
+        data.ready_to_score(name)
+    held = locked.begin(part, idea)
+    result = measure(part, fresh=True)[0]
+    for ja4 in (False, True):
+        result |= measure_stages(part, ja4)[0]
+    lock = json.loads((locked.LOCKS / f"{part}.json").read_text(encoding="utf-8"))
+    result |= {"part": part, "idea": idea, "tools_in_benchmark": lock["tools_in_benchmark"]}
+    missed, _ = missed_marks(result, result["best_simple"])
+    locked.finish(part, held, result, missed)
+    evidence.save("detection", COVERS, f'python -m bench.measure {part} --idea "{idea}"', result)
+    show(result)
+    show_stages(result)
+    for m in missed:
+        print("missed:", m)
+
+
+def main(words=None):
     a = argparse.ArgumentParser()
     a.add_argument("part")
     a.add_argument("--idea", help="one line on what is new; needed for a locked part")
     a.add_argument("--only", choices=("tools", "stages"))
     a.add_argument("--keep", help="write every alert to this file, tuning part only")
-    a = a.parse_args()
-    locked = a.part != "tune"
-    if locked and (a.only or a.keep or not a.idea):
-        raise SystemExit("A locked part is scored whole, with --idea, and its alerts are not shown.")
-    earlier = TRIES / f"{a.part}.json"
-    result, alerts = {}, {}
+    a = a.parse_args(words)
+    if a.part != "tune":
+        if a.only or a.keep or not a.idea:
+            raise SystemExit("A locked part is scored whole, with --idea, and its alerts are not shown.")
+        score_locked(a.part, a.idea)
+        return
+    for name in [n for n, skip in ((a.part, "stages"), (f"stages-{a.part}", "tools")) if a.only != skip]:
+        data.ready_to_score(name)
+    alerts = {}
     if a.only != "stages":
-        result, alerts["tools"] = measure(a.part)
-    if a.only != "tools" and (parts.DATA / "parts" / f"stages-{a.part}").exists():
-        found, alerts["stages"] = measure_stages(a.part)
-        bare, _ = measure_stages(a.part, ja4=False)
-        result |= found | {"stages_without_fingerprints": bare["stages"]}
+        found, alerts["tools"] = measure(a.part)
+        show(found)
+        print("  seconds", slowest(alerts["tools"]))
+    if a.only != "tools":
+        for ja4 in (False, True):
+            found, mine = measure_stages(a.part, ja4)
+            show_stages(found)
+            print("  seconds", slowest(mine))
+            alerts["stages with fingerprints" if ja4 else "stages"] = mine
     if a.keep:
         pathlib.Path(a.keep).write_text(json.dumps(alerts, indent=1), encoding="utf-8")
-    if locked:
-        names = list(result["tools"][0]["simple"])
-        best = max(names, key=lambda n: sum(r["simple"][n] for r in result["tools"]))
-        lock = json.loads((parts.ROOT / "bench/final" / f"{a.part}.json").read_text(encoding="utf-8"))
-        result |= {"part": a.part, "idea": a.idea, "best_simple": best, "tools_in_benchmark": lock["tools_in_benchmark"]}
-        if earlier.exists() and json.loads(earlier.read_text(encoding="utf-8"))["result"] != result:
-            raise SystemExit(f"{a.part} was scored before and gives other numbers now. A locked part counts once: nothing was written.")
-        if not earlier.exists():
-            missed, _ = missed_marks(result, best)
-            TRIES.mkdir(exist_ok=True)
-            earlier.write_text(json.dumps({"idea": a.idea, "locked_part": a.part, "commit": evidence.commit(), "passed": not missed, "missed": missed, "result": result}, indent=1) + "\n", encoding="utf-8", newline="\n")
-        evidence.save("detection", COVERS, f"python -m bench.measure {a.part} --idea \"{a.idea}\"", result)
 
 
 if __name__ == "__main__":

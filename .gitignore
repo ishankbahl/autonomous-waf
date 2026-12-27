@@ -10,3 +10,4 @@ awaf-report/
 awaf-live/
 awaf-demo/
 awaf-error.txt
+.terraform/

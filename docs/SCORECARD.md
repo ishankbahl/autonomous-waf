@@ -20,7 +20,7 @@ The reasons were looked up on 2026-12-27.
 | Maintained | low | The project was made on 2026-12-25. Scorecard gives no marks here to a project under 90 days old. | Time, and regular work on it. |
 | CII-Best-Practices | low | We have not applied for the OpenSSF Best Practices badge. | Fill in the badge's form. It needs an account, so the owner has to do it. |
 | Fuzzing | low | Scorecard looks for a few known fuzzing tools and does not know ours. We do feed awaf broken files, on every test run and in a long run of 100,000: see `tools/broken_files.py`. That tool makes damaged files from a fixed set of ideas. It does not learn from the code which input to try next, as the best fuzzing tools do. | Join OSS-Fuzz or add ClusterFuzzLite. |
-| Dependency-Update-Tool | low | No bot suggests new versions of the packages we use. `pip-audit` looks for known holes in them on every change and every week, but a person has to do the update. | Add a Dependabot file. |
+| Dependency-Update-Tool | low until the file is on `main` | `.github/dependabot.yml` suggests new versions every week, and GitHub only reads it on the main branch. `pip-audit` looks for known holes on every change and every week. | Merge it. |
 | CI-Tests | not measured | It looks at merged pull requests, and there are none. The tests do run on every push. | Make changes through pull requests. |
 | Signed-Releases | not measured | There are no releases. The builds are signed, but Scorecard only looks at files on a release. | Publish releases with the signature files next to them. |
 | Packaging | not measured | We do not publish a package anywhere. | Publish one. That is a choice for later, not a safety gap. |

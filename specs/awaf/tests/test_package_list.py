@@ -4,6 +4,7 @@ import hashlib
 import json
 import pathlib
 import sys
+import tomllib
 import zipfile
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 sys.path.insert(1, str(pathlib.Path(__file__).resolve().parents[3] / "tools"))
 import package_list
 
+NOTES = ("LICENSE", "awaf/SENSITIVE-NAMES-SOURCE.txt", "awaf/sample/SOURCE.txt")
 NEEDS = ["boto3[crt]>=1.41", "Python_DateUtil>=2 ; python_version >= '3.12'", "pytest ; extra == 'dev'"]
 
 
@@ -26,11 +28,13 @@ RAW = {"bomFormat": "CycloneDX", "specVersion": "1.5", "serialNumber": "urn:uuid
 
 @pytest.fixture
 def make(tmp_path):
-    def run(raw=RAW, needs=NEEDS):
+    def run(raw=RAW, needs=NEEDS, notes=NOTES, files=tuple(package_list.NOTES)):
         wheel, listed, out = tmp_path / "autonomous_waf-9.8.7-py3-none-any.whl", tmp_path / "raw.json", tmp_path / "out.json"
         with zipfile.ZipFile(wheel, "w") as z:
             z.writestr(zipfile.ZipInfo("autonomous_waf-9.8.7.dist-info/METADATA"),
-                       "Metadata-Version: 2.4\nName: autonomous-waf\nVersion: 9.8.7\n" + "".join(f"Requires-Dist: {x}\n" for x in needs) + "\nRequires-Dist: not-a-need\n")
+                       "Metadata-Version: 2.4\nName: autonomous-waf\nVersion: 9.8.7\n" + "".join(f"Requires-Dist: {x}\n" for x in needs) + "".join(f"License-File: {x}\n" for x in notes) + "\nRequires-Dist: not-a-need\n")
+            for name in (*files, *(f"autonomous_waf-9.8.7.dist-info/licenses/{x}" for x in notes)):
+                z.writestr(zipfile.ZipInfo(name), "text")
         listed.write_text(json.dumps(raw), encoding="utf-8")
         package_list.main([str(listed), str(wheel), str(out)])
         return wheel, out
@@ -68,3 +72,17 @@ def test_a_list_with_a_gap_is_refused(make, tmp_path, damage, said):
     with pytest.raises(SystemExit, match=said):
         make(raw)
     assert not (tmp_path / "out.json").exists()
+
+
+@pytest.mark.parametrize("note", NOTES)
+def test_a_build_without_a_licence_note_is_refused(make, tmp_path, note):
+    with pytest.raises(SystemExit, match=f"does not hold {note}"):
+        make(notes=[x for x in NOTES if x != note])
+    assert not (tmp_path / "out.json").exists()
+
+
+def test_the_package_settings_name_every_licence_note_and_each_note_is_there():
+    root = pathlib.Path(__file__).resolve().parents[3]
+    assert sorted(tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["license-files"]) == sorted(NOTES)
+    for file, note in package_list.NOTES.items():
+        assert (root / file).is_file() and pathlib.Path(file).name in (root / note).read_text(encoding="utf-8")
