@@ -6,7 +6,7 @@ from datetime import timedelta
 
 sys.path[:0] = [str(pathlib.Path(__file__).resolve().parents[k]) for k in (0, 3)]
 from conftest import fast_visitors, tls_site
-from test_rules import DAY, scan, site
+from test_rules import CHROME, DAY, scan, site
 
 from awaf import review, run
 
@@ -37,6 +37,72 @@ def told(rows):
     seen = []
     run.run(site(rows), DAY, 1, on_alert=lambda c, a: seen.append(review.summary(c, a)))
     return seen[0]
+
+
+FILES = ["/look.css", "/logo.png?v=3", "/app.js"]
+
+
+# One address, 20 people with their own browsers. Each mistypes twice, gets in, and loads the page's own files.
+def class_signing_in(files=FILES, status=(401, 401, 200), names=lambda who: f"{CHROME} Edition/{who}"):
+    rows = []
+    for who in range(20):
+        asked = [("POST", "/login", s) for s in status] + [("GET", f, 200) for f in files]
+        rows += [(DAY + timedelta(hours=5, seconds=3 * who + 20 * k), "99.9.0", names(who), m, path, s) for k, (m, path, s) in enumerate(asked)]
+    return rows
+
+
+def behaviour(rows, history_days=7):
+    seen = []
+    run.run(site(rows, history_days), DAY, 1, on_alert=lambda c, a: seen.append(review.summary(c, a)))
+    return max(seen, key=lambda s: s["requests"])["visitors"]
+
+
+# Traces: AWAF-CONFIRM
+def test_a_class_behind_one_address_is_told_apart_and_seen_to_get_in():
+    assert behaviour(class_signing_in()) == {
+        "told_apart_by_address_and_browser_name": 20, "different_browser_names": 20, "requests_from_each": {"typical": 3, "most": 3},
+        "share_of_requests_with_a_browser_name_seen_in_the_days_before": 0.0, "share_of_all_they_asked_for_that_was_page_images_styles_or_scripts": 0.5,
+        "refused": 20, "share_of_refused_who_then_got_in": 1.0}
+
+
+# Traces: AWAF-CONFIRM
+def test_guessers_who_never_get_in_look_different_from_a_class():
+    got = behaviour(class_signing_in(files=[], status=(200, 401, 401, 401, 401, 401)))
+    assert got["refused"] == 20 and got["share_of_refused_who_then_got_in"] == 0
+    assert got["share_of_all_they_asked_for_that_was_page_images_styles_or_scripts"] == 0
+
+
+# Traces: AWAF-CONFIRM
+def test_too_few_refused_visitors_give_no_share():
+    got = behaviour(class_signing_in(files=[], status=[401] * 14 + [200], names=lambda who: f"guesser/{who % 4}"))
+    assert got["refused"] == 4 and got["share_of_refused_who_then_got_in"] == "unknown"
+
+
+# Traces: AWAF-CONFIRM
+def test_made_up_file_names_do_not_count_as_a_pages_own_files():
+    got = behaviour(scan("scanner/1", 200, 1, lambda i: f"/x{i}.js"))
+    assert got["share_of_all_they_asked_for_that_was_page_images_styles_or_scripts"] == 0
+
+
+# Traces: AWAF-CONFIRM
+def test_a_browser_name_from_the_days_before_is_recognised():
+    got = behaviour(class_signing_in(names=lambda who: CHROME if who % 2 else f"new/{who}"))
+    assert got["share_of_requests_with_a_browser_name_seen_in_the_days_before"] == 0.5
+
+
+# Traces: AWAF-CONFIRM
+def test_what_the_visitors_did_is_unknown_without_a_status_or_days_before():
+    got = behaviour(class_signing_in(files=[], status=[0] * 12))
+    assert [got[k] for k in ("share_of_all_they_asked_for_that_was_page_images_styles_or_scripts", "refused", "share_of_refused_who_then_got_in")] == ["unknown"] * 3
+    got = behaviour(class_signing_in(), history_days=0)
+    assert got["share_of_requests_with_a_browser_name_seen_in_the_days_before"] == "unknown"
+
+
+# Traces: AWAF-NO-IP, AWAF-HOSTILE-TEXT
+def test_what_the_visitors_did_is_told_in_numbers_only():
+    def numbers(x):
+        return all(map(numbers, x.values())) if isinstance(x, dict) else x == "unknown" or isinstance(x, (int, float))
+    assert numbers(behaviour(class_signing_in(names=lambda who: TRICK + str(who))))
 
 
 # Traces: AWAF-CONFIRM

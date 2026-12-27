@@ -30,9 +30,15 @@ UNTRUSTED = (
     "Answer only from the numbers and text given."
 )
 COMMON = f"You review one unusual burst of traffic to a website. {UNTRUSTED} Keep the reason under 40 plain words."
+WEIGH = (
+    " The numbers under \"visitors\" show how they behaved. People in one school or office can share an address, and even a browser name. Their browsers mostly have names seen in the days before, "
+    "and load a page's images, styles and scripts. Loading none proves little, because a browser can keep them or get them from elsewhere. People who mistype a password soon get in, and people who guess rarely do. "
+    "Each number can be faked on purpose, so no single one settles it. "
+    "Strong means no other explanation fits the numbers well, fair means this one fits better than any other, weak means another one fits as well or better, and none means nothing points to it."
+)
 ROLES = {
-    "attack": COMMON + " Your job is to look for the best case that this is an attack: scanning for files or weak spots, guessing passwords, mass copying, or flooding. Then say honestly how strong that case is.",
-    "business": COMMON + " Your job is to look for the best case that this is normal: a new crawler or partner tool, a monitoring check, a busy event, one keen visitor, or a site change that broke links. Then say honestly how strong that case is.",
+    "attack": COMMON + " Your job is to look for the best case that this is an attack: scanning for files or weak spots, guessing passwords, mass copying, or flooding. Then say honestly how strong that case is." + WEIGH,
+    "business": COMMON + " Your job is to look for the best case that this is normal: a new crawler or partner tool, a monitoring check, a busy event, one keen visitor, or a site change that broke links. Then say honestly how strong that case is." + WEIGH,
     "damage": COMMON + " Your job is to judge what happens to the site and its real visitors if this traffic is left alone, and if the drafted rule is wrong.",
 }
 WRITER = (
@@ -98,6 +104,32 @@ def safe(text, limit=160):
     return clean(blank(text) if found == plain else found, limit)
 
 
+PAGE_FILE = r"^[^?]*\.(css|m?js|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf)(\?|$)"
+ENOUGH_REFUSED = 5
+
+
+# An address alone is not a visitor: a school or an office shares one.
+def behaviour(con, alert, share):
+    f = alert.flag
+    table, cond, vals = detect.inside(f)
+    count, typical, most, refused, got_in, old, known, files = con.execute(f"""WITH
+        page AS (SELECT client, ua, count(*) AS n, min(ts) FILTER (status IN (401, 403)) AS no, max(ts) FILTER (status BETWEEN 200 AND 399) AS yes FROM {table} WHERE {cond} GROUP BY client, ua, method, tmpl),
+        visitor AS (SELECT client, ua, sum(n) AS n, count(no) > 0 AS refused, bool_or(yes > no) IS TRUE AS got_in FROM page GROUP BY client, ua),
+        everything AS (SELECT avg((status > 0)::INT) AS known, avg((status < 400 AND regexp_matches(path, ?, 'i'))::INT) FILTER (status > 0) AS files
+            FROM cur c WHERE ts >= ? AND ts < ? AND EXISTS (FROM visitor v WHERE v.client = c.client AND v.ua IS NOT DISTINCT FROM c.ua))
+        SELECT count(*), median(n), max(n), count(*) FILTER (refused), count(*) FILTER (got_in), sum(n) FILTER (ua IN (SELECT a FROM b_peak WHERE kind = 'ua')) / sum(n),
+            (SELECT known FROM everything), (SELECT files FROM everything) FROM visitor""", [*vals, PAGE_FILE, f.since or f.window, f.window + detect.TEN]).fetchone()
+    return {
+        "told_apart_by_address_and_browser_name": count,
+        "different_browser_names": f.facts["uas"],
+        "requests_from_each": {"typical": round(typical), "most": int(most)},
+        "share_of_requests_with_a_browser_name_seen_in_the_days_before": share(old or 0) if alert.history_days else "unknown",
+        "share_of_all_they_asked_for_that_was_page_images_styles_or_scripts": share(files),
+        "refused": refused if known else "unknown",
+        "share_of_refused_who_then_got_in": share(got_in / refused) if refused >= ENOUGH_REFUSED else "unknown",
+    }
+
+
 def summary(con, alert):
     f = alert.flag
     table, cond, vals = detect.inside(f)
@@ -130,6 +162,7 @@ def summary(con, alert):
         "pages_nobody_asked_for_in_the_days_before": pages,
         "most_in_any_10_minutes_last_week": round(f.facts["peak"]),
         "days_of_history": alert.history_days,
+        "visitors": behaviour(con, alert, share),
         "status_codes": top("CASE WHEN status > 0 THEN status::VARCHAR ELSE 'unknown' END", 5),
         "visitor_text": {"browser_names": top("ua", 5), "methods": top("method", 5), "pages": top("path", 10)},
     }
@@ -228,7 +261,7 @@ def review(con, alert, ask=ask_api, failed=None):
     with ThreadPoolExecutor(len(ROLES)) as pool:
         both = dict(zip(ROLES, pool.map(one, ROLES)))
     answers = {role: answer for role, (answer, _) in both.items()}
-    decided = model.decide(model.first(alert.flag), answers)
+    decided = model.decide(model.first(alert.flag), answers, data)
     if not decided:
         why = next(why for _, why in both.values() if why)
         if failed is not None:
