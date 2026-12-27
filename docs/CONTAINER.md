@@ -15,11 +15,11 @@ docker cp awaf-demo:/data/awaf-demo ./awaf-demo
 docker rm -v awaf-demo
 ```
 
-Open `awaf-demo/report.html`. The demo uses a changed copy of a public log with four made-up bursts, and `--network none` means it can't connect to anything.
+Open `awaf-demo/report.html`. The demo uses a public web log with some attacks added, and `--network none` means it can't connect to anything.
 
 ## Watch your site with Docker
 
-This needs an AWS server (EC2) with a role. `docker run --rm awaf permissions` prints the smallest policy awaf needs. Give the role that and nothing more. A container can only use the server's role when the server's metadata [hop limit is 2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html).
+This needs an AWS server (EC2) with a role. `docker run --rm awaf permissions` prints the read-only policy awaf needs. Give the role that and nothing more. A container can only use the server's role when the server's metadata [hop limit is 2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html).
 
 1. Put the settings in a file, `awaf.env`:
 

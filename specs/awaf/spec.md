@@ -367,7 +367,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 
 **Acceptance criteria:**
 - A call to AWS that is not on the fixed list of read calls is refused before it is sent. The one exception is asking the AI through Amazon Bedrock, and only when the person chose that.
-- `awaf permissions` prints a policy with every call the tool makes and no others, and the README shows the same policy.
+- `awaf permissions` prints a policy with every call the tool makes and no others, and `docs/START.md` shows the same policy.
 
 ### AWAF-LOGS: AWS log files become one table
 **Verification:** test
@@ -482,6 +482,8 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - `python tools/release.py v<version>` prints the release notes, and stops when the tag, `awaf/__init__.py` and `CHANGELOG.md` don't fit together. Only a pushed version tag publishes, only the files that were signed and tried in the same run, and only when all tests passed on that commit.
 - `python tools/record.py` draws `docs/demo.svg` from a real run of the demo. A test fails when the picture shows other lines than the demo prints today.
 - Every number in a launch text equals the saved evidence it names, or stands beside the address it was read at. Any other number is listed as wrong.
+- `python tools/readme_table.py` writes the benchmark table in the README from the saved result, and `--check` says if the two match. The table has our share of attacks caught, the best simple method and the difference with its range, the normal requests hit and the false alarms at each site, and every mark that was missed. With no saved result the README says in one sentence what is known.
+- Every link from one page of this project to another leads to a file that is there, and to a heading that is there. Every command on those pages is one that awaf has.
 - A missed detection mark can only close as a limit after five different ideas, each with its own locked part, all listed in `bench/TRIES.md`, with the simple method that does as well named at the top of the README.
 
 ### AWAF-AI-BENCH: The reviewers are measured on moments and bursts anyone can check

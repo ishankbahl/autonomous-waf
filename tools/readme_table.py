@@ -1,0 +1,77 @@
+# Writes the benchmark table in the README from the saved result, or says if the two match (2026-12-27)
+import argparse
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import evidence
+import prove
+
+BEGIN = "<!-- benchmark: made by tools/readme_table.py, so don't edit it here -->"
+END = "<!-- end of benchmark -->"
+COVERS = (*prove.DETECTOR, "bench/final/*.json")
+NAMES_SHOWN = 5
+NOT_YET = ("On our first test, on 2026-12-25, awaf caught 24 of 60 attacks and gave more false alarms than we had allowed, a plain limit on failed requests did about as well or better, "
+           "and [our own advice was to stop](bench/RESULT.md). A new, larger test, with a part that is never used for tuning, is being run now.")
+
+
+def block(found):
+    """The text between the two markers. `found` is the saved result, or None while there is none."""
+    if found is None:
+        return NOT_YET
+    rows, sites = found["tools"], found["sites"]
+    means = {m: sum(r["simple"][m] for r in rows) / len(rows) for m in rows[0]["simple"]}
+    best = max(means, key=means.get)
+    gap, low, high = prove.difference(rows, best)
+    ours = sum(r["ours"] for r in rows) / len(rows)
+    lines = [f"Measured on {len(rows)} attack tools and {sum(r['attacks'] for r in rows)} attacks, mixed into the logs of {len(sites)} sites and kept locked while awaf was tuned. Each tool counts once. "
+             "An attack is caught when a rule or limit covers at least half of its requests. [How it works](bench/README.md).", "",
+             "| | Attacks caught |", "|---|---|",
+             f"| awaf | {ours:.0%} |",
+             f"| Best simple method: {best} | {means[best]:.0%} |",
+             f"| Difference, in points | {100 * gap:+.0f} (95% range {100 * low:+.0f} to {100 * high:+.0f}) |", "",
+             "| Site | Normal requests | Hit by awaf's rules | Hit by the simple method | False alarms a day | With small ones, which send no message |", "|---|---|---|---|---|---|"]
+    lines += [f"| {s['site']} | {s['requests']:,} | {s['hit'] / s['requests']:.4%} | {found['simple_hits'][s['site']][best]:.4%} | {s['false_alarms'] / s['days']:.2f} | {prove.every_alarm(s):.2f} |" for s in sites]
+    lines += ["", "Where it fails:", ""]
+    missed = prove.missed_marks(found, best)[0]
+    lines += [f"- Missed mark: {m}." for m in missed] or ["- It missed none of the marks we set before tuning."]
+    worse = sorted(r["tool"] for r in rows if r["ours"] < r["simple"][best])
+    more = f" and {len(worse) - NAMES_SHOWN} more" if len(worse) > NAMES_SHOWN else ""
+    lines.append(f"- The simple method caught more against {len(worse)} of the {len(rows)} tools{': ' if worse else ''}{', '.join(worse[:NAMES_SHOWN])}{more}.")
+    lines.append(f"- awaf caught nothing from {sum(r['ours'] == 0 for r in rows)} of the {len(rows)} tools.")
+    return "\n".join(lines)
+
+
+def swapped(page, text):
+    """The page with `text` between the markers."""
+    if page.count(BEGIN) != 1 or page.count(END) != 1 or page.index(BEGIN) > page.index(END):
+        raise LookupError(f"README.md needs these two lines, once each and in this order: {BEGIN} and {END}")
+    return page[:page.index(BEGIN) + len(BEGIN)] + f"\n{text}\n" + page[page.index(END):]
+
+
+def main(words=None):
+    p = argparse.ArgumentParser(description="Writes the benchmark table in the README from evidence/detection.json.")
+    p.add_argument("--check", action="store_true", help="change nothing, and end with 1 if the README doesn't match")
+    a = p.parse_args(words)
+    readme = evidence.ROOT / "README.md"
+    page = readme.read_text(encoding="utf-8")
+    try:
+        saved = (evidence.ROOT / "evidence" / "detection.json").exists()
+        new = swapped(page, block(evidence.load("detection", COVERS) if saved else None))
+    except LookupError as e:
+        print(e, file=sys.stderr)
+        return 1
+    source = "evidence/detection.json" if saved else "what we know so far (evidence/detection.json isn't there yet)"
+    if new == page:
+        print(f"README.md matches {source}.")
+        return 0
+    if a.check:
+        print(f"README.md doesn't match {source}. Next: python tools/readme_table.py", file=sys.stderr)
+        return 1
+    readme.write_text(new, encoding="utf-8", newline="\n")
+    print(f"Wrote the table in README.md from {source}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
