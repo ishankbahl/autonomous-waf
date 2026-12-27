@@ -7,6 +7,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from awaf import store
 
 src, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+if not src.exists():
+    raise SystemExit(f"{src} isn't there. bench/DATA.md says what to download, and from where.")
 tmp = out.parent / "tmp"
 tmp.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(src) as z:

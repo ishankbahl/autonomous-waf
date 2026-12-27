@@ -1,3 +1,5 @@
+# The first 16 characters of the sha256 of what the first benchmark scored on 2026-12-25.
+# This code is from before the first commit, so no commit has these hashes and nobody else can check them (noted 2026-12-27).
 e3b0c44298fc1c14 *awaf/__init__.py
 7eed7143934305e9 *awaf/detect.py
 d5d84a340368aa18 *awaf/review.py

@@ -48,7 +48,7 @@ def rows(raw):
 
 why = "our rule: requests that set off a ModSecurity rule, same User-Agent, gaps under 1 hour; kept when over half post to a login page (password guessing) or carry an attack tag (scan)"
 kept, left = [], Counter()
-for run in c.honeypot(rows(next(pathlib.Path(sys.argv[1]).glob("*.bin"))), why):
+for run in c.honeypot(rows(next(c.raw().glob("*.bin"))), why):
     login = c.mostly_login(run)
     if run[0]["tool"].startswith(("crawler name", "WordPress")) or not (login or sum(r["signs"] for r in run) * 2 > len(run)):
         left[run[0]["tool"]] += 1

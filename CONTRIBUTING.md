@@ -35,11 +35,12 @@ GitHub runs the tests on Linux, Windows and Mac, and scans the code, the package
 These need more than passing tests, because it is easy to make one site better and another worse. Run the benchmark on the tuning part and put the table before and after in the pull request:
 
 ```
-uv run python -m bench.parts tune
-uv run python -m bench.measure tune
+uv run --group bench python -m bench.parts tune
+uv run --group bench python -m bench.stages tune
+uv run --group bench python -m bench.measure tune
 ```
 
-`bench/README.md` says how to download the public data. Never tune on a part named `final`. Those are scored once, and every try is written in `bench/TRIES.md`, the bad ones too.
+`uv run --group bench python -m bench.data` says which public files you still have to download, and `bench/README.md` tells the rest. Never tune on a part named `final`. Those are scored once, and every try is written in `bench/TRIES.md`, the bad ones too.
 
 ## Lines we don't cross
 

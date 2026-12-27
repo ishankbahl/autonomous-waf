@@ -44,4 +44,4 @@ def rows(raw):
                "kind": "password guessing" if r["Z"] == "bruteforce" else "exploit", "label_from": f"dataset: label {r['Z']}", "label": r["Z"]}
 
 
-c.write("modsecwp", c.runs(rows(sys.argv[1]), key=lambda r: (r["label"], c.steady(r["ua"]))), sys.argv[2])
+c.write("modsecwp", c.runs(rows(c.raw()), key=lambda r: (r["label"], c.steady(r["ua"]))), sys.argv[2])

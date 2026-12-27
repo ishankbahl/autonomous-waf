@@ -18,4 +18,4 @@ def rows(raw):
 
 
 why = "our rule: rows the owner picked by suspicious path, same User-Agent, gaps under 1 hour; password guessing when over half of the requests post to a login page"
-c.write("vps", c.honeypot(rows(sys.argv[1]), why), sys.argv[2])
+c.write("vps", c.honeypot(rows(c.raw()), why), sys.argv[2])

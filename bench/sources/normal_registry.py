@@ -8,6 +8,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from awaf import store
 
 src, centre, out = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
+if not src.exists():
+    raise SystemExit(f"{src} isn't there. bench/DATA.md says what to download, and from where.")
 tmp = out.parent / f"tmp-{centre}"
 tmp.mkdir(parents=True)
 seen = {}

@@ -7,7 +7,10 @@ import pathlib
 import sys
 import tempfile
 
-import zstandard
+try:
+    import zstandard
+except ImportError:
+    raise SystemExit("This needs zstandard. Run it with: uv run --group bench python ...") from None
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from awaf import store

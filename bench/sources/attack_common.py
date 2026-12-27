@@ -129,8 +129,18 @@ def honeypot(rows, why):
         yield run
 
 
+def raw():
+    """The folder with the downloaded files, which is the first word of every loader's command."""
+    folder = pathlib.Path(sys.argv[1])
+    if not folder.is_dir() or not any(folder.iterdir()):
+        raise SystemExit(f"There are no files in {folder}. bench/DATA.md says what to download, and from where.")
+    return folder
+
+
 def write(name, found, out):
     found = list(found)
+    if not found:
+        raise SystemExit(f"{name}: found no attacks, so nothing was written. bench/DATA.md says which files it reads.")
     found = sorted(found, key=lambda run: (run[0]["ts"], run[0]["tool"]))
     out = pathlib.Path(out); out.mkdir(parents=True, exist_ok=True)
     con = store.connect()

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import pathlib
+import subprocess
 import sys
 from collections import Counter
 from datetime import datetime, timedelta
@@ -235,6 +236,34 @@ def test_a_burst_without_all_answers_is_left_for_later(tmp_path):
     before = {f"0 {role}": answer for role, answer in ALARM.items()}
     assert old_bursts.compare([(0, burst(1), burst(1))], before, Answers(tmp_path / "a.json", Asker(CALM, stop_after=2))) == []
     assert len(json.loads((tmp_path / "a.json").read_text())) == 2
+
+
+# Traces: AWAF-BENCH
+def test_the_checks_of_the_reviewers_say_which_file_is_missing(tmp_path):
+    with pytest.raises(SystemExit) as stop:
+        busy.main(["practice", "--data", str(tmp_path / "mixed")])
+    assert all(word in str(stop.value) for word in ("zenodo.org/records/3477932", "zenodo.org/records/25038534", "events.jsonl.zst", "bench/attacks.py"))
+    with pytest.raises(SystemExit) as stop:
+        old_bursts.main(["--saved", str(tmp_path)], ask=Asker(CALM))
+    assert "ai-ready.json" in str(stop.value) and "bench/ai_review.py" in str(stop.value)
+
+
+# Traces: AWAF-BENCH
+@pytest.mark.parametrize("script", sorted(p.name for p in (ROOT / "bench/sources").glob("attack_*.py") if p.name != "attack_common.py"))
+def test_a_loader_without_its_download_stops_and_writes_nothing(tmp_path, script):
+    for raw in ("nothing here", "empty"):
+        (tmp_path / "empty").mkdir(exist_ok=True)
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ROOT / "bench/sources" / script, tmp_path / raw, tmp_path / "out"], capture_output=True, text=True, encoding="utf-8")
+        assert done.returncode == 1 and "bench/DATA.md" in done.stderr and "Traceback" not in done.stderr
+        assert not (tmp_path / "out").exists()
+
+
+# Traces: AWAF-BENCH
+def test_the_first_mix_names_every_missing_file_before_it_starts(tmp_path):
+    (tmp_path / "library").touch()
+    done = subprocess.run([sys.executable, ROOT / "bench/attacks.py", *(tmp_path / n for n in ("library", "finch", "artex", "out"))], capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 1 and "Traceback" not in done.stderr
+    assert "finch" in done.stderr and "artex" in done.stderr and "library " not in done.stderr and "bench/DATA.md" in done.stderr
 
 
 CODE = "0f" * 32

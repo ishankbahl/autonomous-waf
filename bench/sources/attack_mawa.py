@@ -43,4 +43,4 @@ def found(raw):
         yield from (c.staged(rows) for rows in by.values())
 
 
-c.write("mawa", found(sys.argv[1]), sys.argv[2])
+c.write("mawa", found(c.raw()), sys.argv[2])

@@ -8,8 +8,6 @@ import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-import zstandard
-
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from awaf import store
 
@@ -23,6 +21,11 @@ def h(text, mod):
 
 
 def finch(path):
+    # Only this file is packed with zstandard, so everything else runs without it.
+    try:
+        import zstandard
+    except ImportError:
+        raise SystemExit("This file is packed with zstandard. Run it with: uv run --group bench python ...") from None
     groups = defaultdict(list)
     with open(path, "rb") as f:
         text = zstandard.ZstdDecompressor().stream_reader(f).read().decode("utf8", "replace")
@@ -87,6 +90,9 @@ def generated(rng, common_uas):
 
 
 def main(library, finch_file, artex_file, out, history=7):
+    gone = [f for f in (library, finch_file, artex_file) if not pathlib.Path(f).exists()]
+    if gone:
+        raise SystemExit(f"{', '.join(gone)} missing. bench/DATA.md says what to download, and from where.")
     rng = random.Random(SEED)
     con = store.connect()
     first, last = con.execute(f"SELECT date_trunc('day', min(ts)) + INTERVAL 1 DAY, date_trunc('day', max(ts)) FROM '{library}'").fetchone()

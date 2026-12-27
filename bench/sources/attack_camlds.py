@@ -25,4 +25,4 @@ def found(raw):
             yield c.staged(rows)
 
 
-c.write("camlds", found(sys.argv[1]), sys.argv[2])
+c.write("camlds", found(c.raw()), sys.argv[2])

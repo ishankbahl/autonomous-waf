@@ -26,7 +26,7 @@ The one command in the picture, `uvx autonomous-waf demo`, will work once awaf i
 ## How well it works
 
 <!-- benchmark: made by tools/readme_table.py, so don't edit it here -->
-On our first test, on 2026-12-25, awaf caught 24 of 60 attacks and gave more false alarms than we had allowed, a plain limit on failed requests did about as well or better, and [our own advice was to stop](bench/RESULT.md). A new, larger test, with a part that is never used for tuning, is being run now.
+On our first test, on 2026-12-25, awaf caught 24 of 60 attacks and gave more false alarms than we had allowed, a plain limit on failed requests did about as well or better, and [our own advice was to stop](bench/RESULT.md). A new, larger test, with a part that is never used for tuning, is being run now. There is no comparison with AWS Managed Rules, Amazon's IP reputation list or Bot Control. AWS runs those on live requests and doesn't publish the exact rules, so nobody can run them on old public logs.
 <!-- end of benchmark -->
 
 If your site has no limit on failed requests yet, [start with that](docs/QUESTIONS.md#isnt-a-simple-rate-limit-enough).

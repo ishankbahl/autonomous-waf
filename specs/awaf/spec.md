@@ -606,15 +606,33 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 **Acceptance criteria:**
 - A result measured on older code is refused, and the command to run again is named.
 - Code counts as older when any file the result depends on has changed, data files too.
+- For the detection result that includes the scorer: `bench/measure.py`, the simple methods and their settings, the scripts that build the parts, the marks and the saved fingerprints of the parts.
 - Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
 - False alarms are shown two ways: the ones that send a message, and those plus the small bursts that are only listed. The mark is held against the higher number.
 - `python tools/rename.py <name>` gives the project a new name. The command still runs, and results measured before the rename stay valid. A result still goes out of date when anything but the name changes.
 - `python tools/release.py v<version>` prints the release notes, and stops when the tag, `awaf/__init__.py` and `CHANGELOG.md` don't fit together. Only a pushed version tag publishes, only the files that were signed and tried in the same run, and only when all tests passed on that commit.
 - `python tools/record.py` draws `docs/demo.svg` from a real run of the demo. A test fails when the picture shows other lines than the demo prints today.
 - Every number in a launch text equals the saved evidence it names, or stands beside the address it was read at. Any other number is listed as wrong.
-- `python tools/readme_table.py` writes the benchmark table in the README from the saved result, and `--check` says if the two match. The table has our share of attacks caught, the best simple method and the difference with its range, the normal requests hit and the false alarms at each site, and every mark that was missed. With no saved result the README says in one sentence what is known.
+- `python tools/readme_table.py` writes the benchmark table in the README from the saved result, and `--check` says if the two match. The table has our share of attacks caught, the best simple method and the difference with its range, the simple methods together, the share of attack requests stopped from the moment each reacts, the normal requests hit, the false alarms and the alerts about real scanners at each site, the lines about attacks in several stages without and with fingerprints, and every mark that was missed. With no saved result the README says in one sentence what is known. Both ways it says that nothing was compared with the rules AWS manages, and why.
 - Every link from one page of this project to another leads to a file that is there, and to a heading that is there. Every command on those pages is one that awaf has.
 - A missed detection mark can only close as a limit after five different ideas, each with its own locked part, all listed in `bench/TRIES.md`, with the simple method that does as well named at the top of the README.
+
+### AWAF-BENCH: The benchmark's scorer does what its page says
+**Verification:** test
+
+`bench/measure.py` scores awaf and eleven simple methods on the same mixed traffic. [METHOD.md](../../bench/METHOD.md) says how. The tests use small made-up traffic with answers worked out by hand.
+
+**Acceptance criteria:**
+- An attack is caught when one suggestion covers at least half of its requests. A limit is credited with every request of each visitor that trips it. An older rule counts, but a rule made for something else after the attack began doesn't.
+- Each tool counts once, however many attacks it has. The 95% range comes from drawing the tools again.
+- A limit stops a request while its visitor's count is over the limit, and for 30 seconds after, as an AWS rate-based rule does. awaf's limits and the simple ones are counted by the same line of code.
+- A simple method that learns from a site's own week learns again for every scored day, from the 7 days before it, as awaf does.
+- Beside the best simple method stand two more lines that decide no mark: the simple methods a careful team could run together within the limit on normal requests, and all of them with no such limit.
+- A burst counts as a false alarm when no attack and no real scanner holds at least half of it. Alerts about real scanners have their own number beside it.
+- The lines about attacks in several stages are given without and with fingerprints, in that order. The marks are held against the lines without.
+- A locked part is scored only when its data has the committed fingerprints, the code is committed and no earlier try stands in the way. The try is written to disk before anything is scored. A second run gives the same numbers or stops, and is written down either way.
+- A part built again from the same files is the same to the last byte, whatever the page grouping in awaf is by then. The shop's parts built before 2026-12-27 are the known exception.
+- Everything the benchmark needs beyond the locked packages is in the `bench` dependency group. When a data file is missing, the command says which one, where it comes from and how to build it.
 
 ### AWAF-AI-BENCH: The reviewers are measured on moments and bursts anyone can check
 **Verification:** test

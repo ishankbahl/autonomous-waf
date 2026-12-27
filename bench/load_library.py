@@ -6,6 +6,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from awaf import store
 
 src, out = sys.argv[1], sys.argv[2]
+if not pathlib.Path(src).exists():
+    raise SystemExit(f"{src} isn't there. bench/DATA.md says what to download, and from where.")
 con = store.connect()
 con.execute("SET preserve_insertion_order=false; SET temp_directory='" + str(pathlib.Path(out).parent / "tmp").replace("\\", "/") + "'")
 raw = f"""

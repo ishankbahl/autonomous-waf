@@ -6,7 +6,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import attack_common as c
 
 found = []
-for f in sorted(pathlib.Path(sys.argv[1]).glob("*.txt")):
+for f in sorted(c.raw().glob("*.txt")):
     if f.stem.lower() in ("readme", "license"):
         continue
     rows = []

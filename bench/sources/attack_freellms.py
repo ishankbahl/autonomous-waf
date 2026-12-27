@@ -50,4 +50,4 @@ def found(raw):
     yield from (run for run in c.runs(guesses(raw), key=lambda r: "guess") if len(run) > 1000)
 
 
-c.write("freellms", found(sys.argv[1]), sys.argv[2])
+c.write("freellms", found(c.raw()), sys.argv[2])

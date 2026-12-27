@@ -130,6 +130,9 @@ def main(argv=None, ask=None):
     p.add_argument("--saved", default=ROOT / "results/raw", type=pathlib.Path, help="the folder with ai-ready.json and ai-answers.json")
     p.add_argument("--answers", default=ROOT / "results/raw/old-bursts.json", type=pathlib.Path)
     a = p.parse_args(argv)
+    # Those answers came from somebody's own AI subscription, so they are not in the repository.
+    if not all((a.saved / f).exists() for f in ("ai-ready.json", "ai-answers.json")):
+        raise SystemExit(f"This compares with answers saved earlier, and {a.saved} has no ai-ready.json and ai-answers.json. bench/ai_review.py makes both, and asks the AI for them.")
     saved, before = (json.loads((a.saved / f).read_text(encoding="utf-8")) for f in ("ai-ready.json", "ai-answers.json"))
     print("Each burst is built again from what was saved: its time, its numbers and its texts. The detector is not asked to find it again.")
     pairs = [(i, old, new) for i, (old, new) in enumerate(pair(saved, again(a.data, saved)))]
