@@ -4,14 +4,14 @@ Every rule from awaf starts by counting. It stops nobody until you change it in 
 
 ## 1. Add it, and let it count
 
-Each rule in the report comes in two files with the same name, and they do the same thing:
+Each rule in the report comes in two files that do the same thing:
 
-- `rules/<name>.json` is for the AWS console. The report's "How to try a rule" says where to paste it.
-- `rules/<name>.tf` is for Terraform. It holds a whole rule group with this one rule. You can also copy only the `rule` block into your own `aws_wafv2_web_acl`. You need version 5.100 or later of the AWS provider. If Terraform can't hold a rule, the file says so and names the JSON file to use.
+- `rules/awaf-<day>-<number>.json` is for the AWS console. The report's "How to try a rule" says where to paste it.
+- `rules/awaf-<day>-<number>.tf` is for Terraform. It holds a whole rule group with this one rule. You can also copy only the `rule` block into your own `aws_wafv2_web_acl`. You need version 5.100 or later of the AWS provider. If Terraform can't hold a rule, the file says so and names the JSON file to use.
 
 If you use the rule group, point to it from your web ACL with `override_action { none {} }`. The rule inside still only counts.
 
-**Keep the name.** It looks like `awaf-20260108-1-3f9a2c11`, and it is how `awaf rules` finds the rule in your logs. If you change what the rule matches, change the last part of the name too, or the old and the new rule are counted as one.
+**Keep the name that is inside the file.** It looks like `awaf-20260108-1-3f9a2c11`, and it is how `awaf rules` finds the rule in your logs. If you change what the rule matches, also change one of the last 8 characters of the name (use 0 to 9 or a to f). Otherwise the old and the new rule are counted as one.
 
 Give it a low `Priority` number. AWS checks low numbers first, and a rule never sees a request that an earlier rule stopped.
 
