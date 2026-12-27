@@ -142,7 +142,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 
 **Acceptance criteria:**
 - After a restart, `awaf watch` goes on from where it was, and does not repeat a message it has saved as sent.
-- `awaf watch --forget` deletes the kept logs.
+- `awaf watch --forget` deletes the kept logs, also a file that was put aside as damaged and the copies left by a start that was cut off. With several firewalls it needs `--firewall NAME`, so it never deletes more than one.
 - State saved by version 0.2.0 still loads: its bursts, rules and answers stay as they were, and a burst it already sent is not sent again.
 - Limits, pieces of page names, listed names and the parts of a longer attack are the same after a restart.
 
@@ -219,7 +219,8 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - An unknown word, a value of the wrong kind, a firewall listed twice, two firewalls that share a folder, and a variable that is not set are such mistakes.
 - It never holds a secret. It names the variable that holds a Slack or webhook address or a PagerDuty key. An address typed in its place is refused, and the text does not repeat it.
 - `awaf settings FILE` only checks the file, for a build pipeline. It ends with exit code 0 or 1, needs no AWS sign-in and no secrets, and lists the variables that must be set where awaf runs.
-- Words on the command line win over the file. Without a file everything works as before.
+- Words on the command line win over the file. With `--firewall`, only the variables of that firewall must be set. Without a file everything works as before.
+- The example in `docs/SETTINGS.md` is a file awaf takes, and the page names every word a file can have.
 
 ### AWAF-SEVERAL: Several firewalls and accounts in one run
 **Verification:** test
@@ -228,13 +229,13 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - Each firewall has its own normal traffic, its own saved state, its own report and its own messages. Every message names the firewall, and the account if the file gives it a name.
 - They are checked one after another, and only the one being checked is open, so the memory needed does not grow with their number.
 - A firewall that fails (sign-in ran out, no logs, damaged state) is told in a message and tried again at the next check. The others are checked as always.
-- A firewall that could not be set up at the start is set up later, when the cause is gone, and a message says so.
+- A firewall that could not be set up at the start is set up later, when the cause is gone, and a message says so. If none could be set up, awaf stops with exit code 1 and says why for each.
 
 ### AWAF-HEALTH: One command says if the watching works
 **Verification:** test
 
 **Acceptance criteria:**
-- `awaf health` prints one plain line for each firewall. Exit code 0 means that the logs of every firewall were read in the last 30 minutes. 3 means late, 4 never checked, 5 damaged, 6 not running. With several problems the highest number counts.
+- `awaf health` prints one plain line for each firewall. Exit code 0 means that the logs of every firewall were read in the last 30 minutes, or in the time given with `--late MINUTES`. 3 means late, 4 never checked, 5 damaged, 6 not running. With several problems the highest number counts.
 - It reads small files that `awaf watch` writes. It uses no network and no AWS sign-in, and works while `awaf watch` runs.
 - With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this.
 
@@ -243,7 +244,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - `--memory` and `--threads`, or the settings file, set what the database may use. A value it cannot work with is refused at the start.
-- Without them, awaf takes at most half of the memory the container or the computer has, and never more than 4 GB and 4 threads.
+- Without them, awaf takes half of the memory the container or the computer has, but never less than 500 MB, and never more than 4 GB and 4 threads. Where it cannot find out, as on Windows, it takes 4 GB.
 
 ### AWAF-METRICS: Numbers for a monitoring system
 **Verification:** test
@@ -257,7 +258,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 **Verification:** test
 
 **Acceptance criteria:**
-- With `--log json` every line on standard output and standard error is one JSON object with a time, a level and an event name.
+- With `--log json` every line on standard output and standard error is one JSON object with a time, a level and an event name. Nobody can be asked then, so it needs `--yes` or its word in the settings file.
 - No line has a visitor address, a query string, or a secret.
 
 ### AWAF-FINDINGS: Every burst as a line of JSON
@@ -274,7 +275,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 **Verification:** test
 
 **Acceptance criteria:**
-- When the saved state is cut short, has wrong bytes in it, or comes from a newer version, awaf moves it to a file with "damaged" and the time in its name, says so in a message, and reads the past week of logs again. It never deletes the file by itself.
+- When the saved state is cut short, has wrong bytes in it, or comes from a newer version, awaf moves it to a file with "damaged" and the time in its name, says so in a message, and reads the past week of logs again. Only `awaf watch --forget` deletes it.
 - What was already told is kept in a second small file, replaced whole. After mending, old bursts are not sent again, they are still in the report, and messages that were waiting still go out.
 - Traffic from the time of the last good check on is still checked, up to a day back.
 - It mends once a day at most. If the new state is damaged too, the disk is probably bad: it says so and waits.
@@ -554,7 +555,7 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 - Every image it is built from is named with its digest, and every package with its hash. The package itself is installed from its own built wheel.
 - It runs as user 10001. It writes only to `/data` and `/tmp`, so it works with a read-only disk. It has no open port, and starting it needs no shell.
 - Only the files the build needs are sent to it.
-- The health check fails when no check has finished for 30 minutes. A container that has just started gets 3 hours.
+- The health check is `awaf health --running`. It fails when awaf has not gone round for 30 minutes, or for 3 hours while it copies the past week.
 - Only a pushed version tag publishes the image, after every check in the workflow. It publishes the image that was checked and builds nothing.
 
 ### AWAF-TERRAFORM: Always on in AWS, with the rights `awaf permissions` prints
@@ -566,4 +567,5 @@ The module is in `deploy/terraform`. The workflow `container.yml` also validates
 - The task's role holds exactly the actions `awaf permissions` prints, and none that write. `kms:Decrypt` is added only for keys the user names.
 - No action has a `*`. Each `*` as a resource is explained in the module's README, and each skipped check of the scanner has its reason next to it.
 - The message address stays in a secret that the user made. Terraform gets the secret's name and never reads the address.
+- awaf writes its log as JSON lines there, so each burst and its whole rule can be read from the log group.
 - Nothing can connect to the task. It has a read-only disk and runs as the image's user. Its saved state is encrypted, and only the task can connect to it.

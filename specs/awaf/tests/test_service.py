@@ -309,6 +309,9 @@ def test_one_firewall_without_a_settings_file_is_mended_too_and_forgotten_whole(
     office.at(FIRST + timedelta(minutes=35))
     assert cli.main(["watch", "--once"]) == 0
     assert [m["kind"] for _, m in office.sent] == ["start", "burst", "trouble", "fixed"]
+    left = path.parent / "logs" / "waf" / "copy.log.gz"
+    left.parent.mkdir(parents=True, exist_ok=True)
+    left.write_bytes(b"left by a start that was cut off")
     assert cli.main(["watch", "--forget"]) == 0
     assert [p.name for p in path.parent.iterdir()] == [lock.NAME]
     capsys.readouterr()

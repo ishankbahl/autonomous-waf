@@ -77,7 +77,7 @@ Good to know:
 - **It only watches while it is running.** Close the window or let the computer sleep, and it stops. Run `awaf watch` again from the same folder and it goes on from where it was. It catches up on up to a day of missed logs, and tells you if it missed more.
 - **For watching day and night,** run it on a small server that is always on, with the read-only role from `awaf permissions`. An AWS sign-in on a laptop runs out after some hours. For the AI check on a server, use the Claude API with a key. Claude plans are meant for one person's normal use.
 - **It is not instant.** AWS saves firewall logs in files, about every 5 minutes. Expect a message about 10 to 30 minutes after a burst starts. That is worked out from how AWS saves logs, not measured on a real account. CloudFront's access logs usually come within an hour, but can take a day, so a burst that only shows up as failed requests can take that long too.
-- **It keeps a week of logs,** with your visitors' addresses, in `awaf-data`. `awaf watch --forget` deletes them. If that file is ever damaged, awaf says so. Delete it the same way and start again.
+- **It keeps a week of logs,** with your visitors' addresses, in `awaf-data`. `awaf watch --forget` deletes them. If that file is ever damaged, awaf puts it aside, tells you, and reads the week again.
 - **Busy sites:** we tested with made-up logs on a 16-core PC. At 8 million requests a day a normal check took about 2 seconds. Once a day awaf works out again what is normal, which took 1.5 minutes, or 3.5 with other heavy work running. The kept logs took about 300 MB of disk for each million requests a day, and stopped growing once old days were dropped. Real logs can need more.
 
 <details><summary>Running it without questions, on a server</summary>
@@ -94,6 +94,8 @@ Set the places for messages in the environment, so no password is typed or saved
 `awaf alerts --test` sends a test message to each of them.
 
 </details>
+
+For several firewalls or AWS accounts, one settings file, a health check, numbers for Prometheus and logs as JSON, read [Run `awaf watch` for a long time](docs/SETTINGS.md). There is also a [container](docs/CONTAINER.md) and a [Terraform module](deploy/terraform/README.md).
 
 ## The AI check
 

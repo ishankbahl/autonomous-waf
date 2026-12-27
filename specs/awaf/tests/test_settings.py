@@ -1,4 +1,5 @@
 """The settings file, memory and threads, and the lock on a folder (2026-12-27)."""
+import pathlib
 import re
 import subprocess
 import sys
@@ -6,9 +7,10 @@ import time
 
 import pytest
 
-from awaf import aws_setup, cli, limits, lock, places, settings
+from awaf import aws_setup, cli, health, limits, lock, metrics, places, settings
 from awaf.messages import Stop
 
+REPO = pathlib.Path(__file__).parents[3]
 SECRET = "https://hooks.slack.com/services/T000/B000/planted-secret"
 GOOD = """
 [watch]
@@ -248,3 +250,24 @@ def test_the_lock_is_free_again_when_the_other_run_ends_even_by_a_crash(tmp_path
     while lock.taken(tmp_path) and time.monotonic() < until:
         time.sleep(0.1)
     lock.take(tmp_path).close()
+
+
+# Traces: AWAF-SETTINGS, AWAF-HEALTH, AWAF-METRICS, AWAF-JSON-LOG
+def test_the_page_about_settings_has_a_working_example_and_every_word(tmp_path):
+    page = (REPO / "docs/SETTINGS.md").read_text(encoding="utf-8")
+    example = tmp_path / "awaf.toml"
+    example.write_text(re.search(r"```toml\n(.*?)```", page, re.S)[1], encoding="utf-8")
+    s = settings.load(example)
+    assert [f.label for f in s.firewalls] == ["shop in Production", "blog in Marketing"] and s.variables() == ["SECURITY_SLACK_URL"]
+
+    def words(heading, column=1):
+        rows = page.split(f"## {heading}\n")[1].split("\n#")[0].splitlines()
+        return {w for row in rows if row.startswith("| `") and "| When |" not in row for w in re.findall(r"`([^`]+)`", row.split("|")[column])}
+
+    assert words("`[watch]`") == set(settings.WATCH) and words("`[[firewall]]`") == set(settings.FIREWALL)
+    assert all(f"`{word}`" in page or f"`{word} = " in page for word in settings.MESSAGES)
+    assert words("Numbers for Prometheus") == {f"awaf_{name}" for name, _, _ in metrics.NUMBERS} | {"awaf_build_info"}
+    code = "".join(p.read_text(encoding="utf-8") for p in (REPO / "awaf").glob("*.py"))
+    assert words("The log as JSON") == set(re.findall(r'\blog\("(\w+)"', code)) | {"finding", "note"}
+    codes = dict(re.findall(r"^\| (\d) \| (\w+)", page.split("## Is it still working?")[1], re.M))
+    assert codes == {str(health.FINE): "The", str(health.LATE): "Late", str(health.NEVER): "Never", str(health.DAMAGED): "The", str(health.STOPPED): "Not"}
