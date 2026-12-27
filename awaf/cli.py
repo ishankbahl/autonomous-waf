@@ -22,7 +22,7 @@ AI_SENDS = AI_TELLS.format("Anthropic")
 AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst."
 AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To send it to AWS instead of Anthropic, start again with --bedrock and an AWS region."
 AI_WAYS = [("claude_code", "Yes, through the Claude Code on this computer (recommended)"), ("ai", "Yes, through the Claude API, which bills you"), ("no_ai", "No, send nothing to anyone")]
-AI_OFF = "The AI check is off, so nobody confirms the bursts. Add --claude-code, --ai or --bedrock REGION to turn it on."
+AI_OFF = "The AI check is off, so nobody confirms the bursts. To turn it on, add --claude-code or --ai, which send a short summary of each burst to Anthropic, or --bedrock REGION, which sends it to Amazon."
 
 
 # Names from AWS or a log file could hold codes that change what the terminal shows.

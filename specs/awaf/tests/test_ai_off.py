@@ -47,9 +47,16 @@ def check_folder(out, bursts, printed):
         assert json.loads(made_files[name])["Action"] == {"Count": {}}
     assert all(name in page for name in made_files)
     assert "Not confirmed. No AI looked at these, so some may be normal traffic." in said.replace(" .", ".")
+    assert "to have them checked. That sends a short summary of each burst to Anthropic." in said
     assert "Not confirmed: no AI looked at them, so some may be normal traffic." in printed
     assert not CLAIMS.search(said) and not CLAIMS.search(printed)
     return made_files
+
+
+def test_turning_the_ai_on_says_who_gets_the_summary():
+    anthropic, amazon = cli.AI_OFF.split("Anthropic")
+    assert "--claude-code or --ai, which send a short summary of each burst to" in anthropic
+    assert "--bedrock REGION, which sends it to Amazon." in amazon
 
 
 def test_every_command_is_checked_here():

@@ -451,7 +451,7 @@ class Report:
             return ""
         if not self.ai:
             how = "Stop <code>awaf watch</code> and run it again with <code>--claude-code</code> to have the next ones checked." if self.live else "Run it again with <code>--claude-code</code> to have them checked."
-            return f"<p><b>Not confirmed.</b> No AI looked at these, so some may be normal traffic. {how}</p>"
+            return f"<p><b>Not confirmed.</b> No AI looked at these, so some may be normal traffic. {how} That sends a short summary of each burst to Anthropic.</p>"
         shown, held, little = self.sorted_out()
         if not shown and not held:
             return ""

@@ -109,6 +109,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - With no AI program and no connection, `demo` and `start` give every burst its own part in the report, its requests as a file, and a rule file when a safe rule was found.
 - The rules and the request files are the same, byte for byte, as with the AI on.
 - The report, the last lines printed and every message say that no AI looked at the bursts, so some may be normal traffic. None of them calls a burst an attack.
+- Where the report or the terminal says how to turn the AI on, it also says that this sends a short summary of each burst, and to whom: Anthropic, or Amazon with `--bedrock`.
 - `watch` sends every burst except small ones (AWAF-SMALL), marked as not confirmed, and says so when it starts. A day with nothing new is reported as "No new unusual bursts".
 - `alerts`, `permissions` and `questions` never need an AI.
 
