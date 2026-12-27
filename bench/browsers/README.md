@@ -4,9 +4,9 @@
 
 `site.py` is a small made-up shop that only listens on 127.0.0.1. `visit.py` opened three pages in it with each client, and `table.py` made the table. No attack tool was run.
 
-    python bench/browsers/site.py cert.pem key.pem visits.jsonl
-    python bench/browsers/visit.py some-empty-folder
-    python bench/browsers/table.py bench/browsers/fingerprints.json "Windows 11=visits.jsonl"
+    uv run python bench/browsers/site.py cert.pem key.pem visits.jsonl
+    uv run python bench/browsers/visit.py some-empty-folder
+    uv run python bench/browsers/table.py bench/browsers/fingerprints.json "Windows 11=visits.jsonl"
 
 - Recorded on 2026-12-26 and 2026-12-27 on one Windows 11 PC and its Ubuntu 24.04 subsystem.
 - The WebKit build says it is Safari on a Mac, but it ran on Windows, so its fingerprint is not a real Safari's.

@@ -26,7 +26,8 @@ All of it is public or made by us. Sources, sizes, licences, dates and file hash
 - A tool that hides behind a browser name is counted once for each source that recorded it. Such campaigns in `modsec30` are left out, because that source holds only requests that set off a rule, and many are false alarms.
 - Campaigns that ask for nearly the same list of pages count as one kit. A kit found on two sides stays with the later locked part. A few tools have no attack left after that and drop out: 97 tools were split, and 31 are left in the tuning part and 29 in the first locked part.
 - Each tool gives at most 4 campaigns, different kits first. A campaign has 20 to 20,000 requests. Longer ones are cut at 20,000.
-- The parts are built by `python -m bench.parts <part>`. A locked part is built once, and its hash is committed in `bench/final/` before our detector is tuned.
+- The parts are built by `uv run --group bench python -m bench.parts <part>` and `... -m bench.stages <part>`. [DATA.md](DATA.md) lists the files they need. The hashes of a locked part are committed in `bench/final/` before our detector is tuned.
+- Somebody else can build a locked part again from the downloads. The command compares it with the committed hashes and says so when it differs. The hashes are of the files DuckDB writes, so use the package versions in `uv.lock`.
 
 ## Planting an attack in a site's log
 - The order and spacing of the requests stay as recorded. The start time is random.
@@ -39,22 +40,33 @@ Real logs hold real scanners. The same labels are used for every method:
 - **Scanner:** a visit (ended by 30 quiet minutes) with 10 or more requests for well-known attack pages over 5 or more such pages, or with failed requests for 20 or more different pages when at least half of the visit failed. Pictures, styles and scripts don't count. Known search engines are never scanners.
 - **Probe:** any other request for a well-known attack page that never worked on that site.
 
+The well-known attack pages are the list of protected files of the OWASP Core Rule Set 4.22.0, and a few more in `bench/parts.py`. The same list is part of two rivals below, and awaf ships a changed copy of it. So all three look for what the labels look for, and an alert about such a visit can't count as a false alarm.
+
 These requests aren't counted as normal, and an alert about them isn't counted as a false alarm. They have their own line. An alert about anything else is a false alarm.
 
 ## Compared with
-Eleven simple methods, all allowed to look at the same 7 days of history:
-- **Request limit** and **failed-request limit** per visitor, over 5 minutes, 1 hour and 24 hours, each set for the site: the smallest round number that would have blocked at most 0.01% of normal requests in its own history. Labelled scanners are taken out of that history first, which helps these methods.
+Eleven simple methods. Those that learn from a site do it again for every scored day, from the 7 days before it, as awaf does. Until 2026-12-27 they learned once, from the first 7 days. That was changed before any locked part was scored.
+- **Request limit** and **failed-request limit** per visitor, over 5 minutes, 1 hour and 24 hours, each set for the site: the smallest round number that would have blocked at most 0.01% of normal requests in those 7 days. Labelled scanners and planted attacks are taken out of them first, which helps these methods. awaf gets no such help. An AWS rate-based rule can count over 1, 2, 5 or 10 minutes and doesn't see whether a request failed, so only the 5 minute request limit is one that AWS WAF can run by itself.
 - The same two limits with **one setting for every site**, chosen on the tuning part (`bench/simple.json`).
 - **A list of script names** (`curl`, `python-requests` and so on).
 - **OWASP lists:** the scanner names, protected files, file endings and methods of the OWASP Core Rule Set 4.22.0. Its list of system files is left out of this one: the real rule looks for them in query strings, which these logs don't have. Matched against paths, it would block 54% of the homepage's normal requests.
-- **OWASP lists, only those quiet in the site's own week:** all five lists, each used only where it hits at most 0.01% of the site's history.
+- **OWASP lists, only those quiet in the site's own week:** all five lists, each used only where it hits at most 0.01% of the 7 days before.
+
+awaf ships a changed copy of one of these OWASP lists, the protected files (`awaf/SENSITIVE-NAMES-SOURCE.txt` says what we changed). It uses the list as one sign among others. So where awaf and the OWASP lists catch the same attack, that is partly the same knowledge.
 
 The rival is whichever of these has the best share of tools caught **on the locked part itself**. That is strict on us: nobody could know beforehand which one it would be. It stays the rival even if it hits more normal requests than we allow ourselves. Its normal hit is printed beside it.
+
+**Several simple methods at once** (added 2026-12-27, before any locked part was scored). A careful team would run more than one. Two more lines are printed beside the rival. No mark is held against them:
+- **Together, within 0.01%:** of all possible combinations of the eleven, the one that catches most tools on the tuning part while the whole set hits at most 0.01% of the normal requests, all tuning sites taken together. The choice is in `bench/simple.json` and stays as it is for the locked parts. One site alone can go over 0.01%, so the hit is printed for each site.
+- **All together, no such limit:** an attack counts when any of the eleven catches it. This shows the most that simple methods could catch, and what that costs in normal requests.
+
+**Not compared: AWS Managed Rules, Amazon's IP reputation list and Bot Control.** Many teams already use these, so it is the comparison they would want most. We can't make it here. AWS runs them only on live requests, not on old logs. It says it leaves out details that would help somebody [get round the rules](https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-baseline.html), so we can't rebuild them either. The addresses in these logs are masked or made up, so a reputation list would find nothing. Nothing here says that awaf is better than they are.
 
 ## What "caught" means
 - **The same for everyone:** what the method proposes covers at least half of the attack's requests. A limit is credited with every request of each visitor that trips it, also those before it tripped.
 - **Ours needs more:** an alert that points at the attack, and a suggested rule or rate limit that passed the replay on the site's history. A rule from an earlier alert counts too.
-- The share of an attack's requests that a method stops from the moment it reacts is printed as well. A limit then blocks its visitor for 4 hours.
+- The share of an attack's requests that a method stops from the moment it reacts is printed as well.
+- **How a limit works, the same for awaf's limits and the simple ones:** it stops a request while its visitor's count is over the limit, and for 30 seconds after. That follows what AWS says about its rate-based rules: they act on requests of a visitor whose count [is currently over the limit](https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based-request-limiting.html), and the delay after the rate has dropped is [usually below 30 seconds](https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based-caveats.html). AWS can also need up to several minutes before it starts. That delay is left out for both. Until 2026-12-27 a simple limit was charged for 4 hours after each trip, and awaf's own limit only for the requests above it. That was unfair to the simple ones, and was changed before any locked part was scored.
 - **Normal requests hit:** requests that aren't labelled as an attack, a scanner, a probe or a known search engine, and that would have been blocked. For us, that is every suggested rule from its alert to the end of the part.
 - All of this is measured with the AI reviewers off. They can only hold alerts back.
 
@@ -70,11 +82,13 @@ The main table has no TLS fingerprint for anyone, because almost none of the rec
 An attacker looks around, comes back to guess passwords, then uses what was found, from other addresses each time. This part measures whether the bursts are joined into one attack, and whether unrelated ones are left apart.
 
 - **Generated chains, 24 a part.** Three stages: a recorded scan's page list, password guesses on the login page, then a few requests to admin pages or an uploaded file. The gaps are 2 to 40 hours. Each stage comes from 1, 3, 12 or 60 addresses in 1, 2 or 4 networks.
-- **What the attacker keeps between stages** is the only thing the stages share: a rare fingerprint and name, only the fingerprint, only the name, only the networks, only a few unusual pages, or nothing. When nothing is kept, no tool can join them, and we say so.
+- **What the attacker keeps between stages** is the only thing the stages share: a rare fingerprint and name, only the fingerprint, only the name, only the networks, only a few unusual pages, or nothing. When nothing is kept, no tool can join them, and we say so. An attacker who keeps only its networks uses one or more of them in each stage. In about 1 of 8 steps none of them comes back, so nothing is shared there either. Those links still count as missed.
 - **Recorded chains:** from two exercises in each part, once as recorded and once with the stages moved hours apart.
 - **Unrelated attacks, 16 a part:** by different parties that use the same stock tools. Joining two of these is a mistake.
 - **Attacks from many addresses** and **slow attacks** have one stage, and are on lines of their own.
-- Fingerprints here were recorded by us from ordinary browsers and script libraries on our own test site. Results are printed with and without them.
+- Fingerprints of normal visitors, and of attackers who use a stock tool or a common browser, were recorded by us from ordinary browsers and script libraries on our own test site. The rare ones that an attacker keeps come from a public honeypot log (Finch).
+- Every line is printed twice, first without fingerprints and then with them. This page didn't say which of the two the marks below are held against. Since 2026-12-27, before any locked part was scored, it is the harder one: **without fingerprints**.
+- No simple method is scored on these lines, because none of them joins bursts. So they show what awaf does, not that it does better than something else.
 
 | Line | How it's counted | Mark |
 |---|---|---|
@@ -90,6 +104,8 @@ Slow attacks, and attackers who change everything between stages, are printed wi
 The generated chains were written by us. They show that the joining works as designed. They don't show how often real attackers behave this way.
 
 ## Tries
+Before `bench.measure` scores a locked part it checks that the data has the committed hashes, that the code is committed, and that no earlier try stands in the way. It then writes `bench/tries/<part>.json` before it scores anything, so a try that was stopped halfway can be seen. A second run has to give the same numbers. If it doesn't, it stops, and the file says so either way.
+
 Every locked part is scored once, and every try is in `bench/TRIES.md`, bad ones too. After a miss, the next try needs a different idea and a new locked part. The recorded chains are the same two exercises in every locked part, so from the second try on they count as seen.
 
 ---
@@ -133,6 +149,10 @@ Go on if, on the held-out days, ours catches at least 20 percentage points more 
 Generated attacks don't count towards the pass mark, because I wrote them. The result is also given per tool, so one scanner that came back many times can't carry the score.
 
 ## After stage 1
-`frozen.txt` lists the code that was scored. The code has changed since: it now reads AWS logs, uses connection fingerprints and puts the bursts of one attack into one alert. `same_as_stage1.py` checks that traffic with no fingerprints still gives exactly the same alerts, scores and rules. Fingerprint rules have not been scored on real attacks yet, because the public logs have no fingerprints.
+The code has changed since: it now reads AWS logs, uses connection fingerprints and puts the bursts of one attack into one alert, and it no longer gives the same alerts as the code that was scored.
+
+Corrected on 2026-12-27: `frozen.txt` has the first 16 characters of the sha256 of the seven code files that were scored and of the mixed data. That code is from before the first commit here, so the hashes match no commit, and nobody else can check them. Treat the result of this first benchmark as our word. A script that compared the later code with it, `same_as_stage1.py`, was removed, because it needed that unpublished code and the detector gives other alerts now.
+
+Fingerprint rules have not been scored on real attacks yet, because the public logs have no fingerprints.
 
 In 0.2.0 two small models were trained on the tuning days and scored once on the held-out days. The result, and how far to trust it, is in `MODELS.md`.
