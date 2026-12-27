@@ -65,6 +65,8 @@ An alert about a real scanner that was already in the log is not a false alarm, 
 
 The numbers of `814afe0` were measured again on 2026-12-27 at `379784a`, which has the same detector. awaf's own rate limits now also hold for 30 seconds after the count has fallen. That changed none of its numbers in the two tables above. `26cb46f` was not measured again.
 
+Everything on this page that was measured at `379784a` was measured once more at `0a0e4a9`, after the work on settings and proxies was joined. Every number was the same.
+
 Two other counts look less good for awaf:
 
 - Counted from the moment a method reacts, each tool counted once, `814afe0` stopped 0.436 of the attack requests and the OWASP lists 0.425. That is about the same. The simple methods together stopped more: 0.520 within the 0.01%, and 0.647 without that limit. awaf reacts to a burst after it has started, and assumes that somebody adds its rule at once.
