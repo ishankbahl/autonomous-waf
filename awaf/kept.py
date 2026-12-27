@@ -212,7 +212,7 @@ NO_SPACE = ("space left", "enough space")
 CLOSED = ("permission denied", "access is denied", "read-only file system")
 NEWER = ("storage version number",)
 BROKEN = ("corrupt", "not a valid duckdb database file", "failed to deserialize")
-SHORT = ("could not read all bytes", "reached the end of the file")
+SHORT = ("could not read all bytes", "could not read enough bytes", "reached the end of the file")
 OURS = re.compile(r"\.duckdb(\.wal)?[\"']")
 # These quote the logs, so a visitor could write such words into them.
 OF_THE_DATA = (duckdb.DataError, duckdb.ProgrammingError, duckdb.IntegrityError)

@@ -550,6 +550,7 @@ def test_an_error_that_is_not_known_as_damage_leaves_the_file_alone_and_is_told(
     duckdb.Error("Corrupt database file: computed checksum 9 does not match stored checksum 9 in block at location 9"),
     duckdb.IOException('IO Error: Could not read file "C:/kept/watch.duckdb" (error in ReadFile(location: 9, nr_bytes: 9)): Reached the end of the file.\r\n'),
     duckdb.IOException('IO Error: Could not read all bytes from file "/kept/watch.duckdb": wanted=9 read=9'),
+    duckdb.IOException('IO Error: Could not read enough bytes from file "/kept/watch.duckdb": attempted to read 9 bytes from location 9'),
     duckdb.IOException('IO Error: The file "/kept/watch.duckdb" exists, but it is not a valid DuckDB database file!')])
 def test_the_words_duckdb_uses_for_a_damaged_file_are_known(said):
     assert kept.damaged(said)
@@ -559,6 +560,7 @@ def test_the_words_duckdb_uses_for_a_damaged_file_are_known(said):
 @pytest.mark.parametrize("said", [
     duckdb.IOException('IO Error: Cannot open file "/corrupt database file/watch.duckdb": Too many open files'),
     duckdb.IOException('IO Error: Could not read all bytes from file "/logs/a.log.gz": wanted=9 read=9'),
+    duckdb.IOException('IO Error: Could not read enough bytes from file "/logs/a.log.gz": attempted to read 9 bytes from location 9'),
     duckdb.IOException('IO Error: Corrupt temporary file "/tmp/x.tmp": block header size (9) or block size (9) exceeds file size 9'),
     duckdb.ConversionException("Conversion Error: Could not convert string corrupt database file to TIMESTAMP"),
     duckdb.InvalidInputException('Invalid Input Error: Malformed JSON in file a.log.gz: corrupt database file'),
@@ -799,7 +801,7 @@ def test_health_is_not_fine_while_awaf_cannot_look_for_bursts_and_the_container_
     assert {running for running, _ in more} == {health.FINE}
     text = next(text for _, code, text in seen if code == health.LATE)
     assert "attacks can go by without a message. Something went wrong inside awaf (" in text and "awaf-error.txt" in text
-    assert "start `awaf watch` again" in text and "https://github.com/" in text and text.count("Something went wrong") == 1
+    assert "start `awaf watch` again" in text and "https://github.com/ishankbahl/autonomous-waf/issues" in text and text.count("Something went wrong") == 1
 
 
 # Traces: AWAF-HEALTH, AWAF-SILENCE
