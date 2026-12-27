@@ -217,6 +217,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - Missing logs, a failed AWS sign-in, a full disk, a damaged log file, a report that could not be saved and a message that could not be sent are each reported once, and once more when fixed.
+- Firewall logs count as missing when the newest line is older than one hour, or than three times the longest quiet time of the past week if that is more.
 - A full disk, a closed terminal window, a log that takes no more lines or an open report file never stops the messages. Once the log takes lines again, it says that some are missing.
 - `awaf watch --once` ends with exit code 1 if something was wrong.
 - One message a day says it is still watching.
@@ -246,15 +247,19 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - What is normal is worked out as often as with one firewall: once a day, and at most once an hour when late logs change it. Between two checks it lies in the saved state, and goes when the visits it came from go. A new start works it out again.
 - A firewall that fails (sign-in ran out, no logs, damaged state) is told in a message and tried again at the next check. The others are checked as always.
 - A firewall that could not be set up at the start is set up later, when the cause is gone, and a message says so. If none could be set up, awaf stops with exit code 1 and says why for each.
+- awaf sends no message about its very first start, because something that starts it again every minute would send one each time. With a settings file and a data folder that is kept, one message comes at the second start in a row that fails for the same reason. It says that awaf has stopped, and another one follows when it works again.
 
 ### AWAF-HEALTH: One command says if the watching works
 **Verification:** test
 
 **Acceptance criteria:**
 - `awaf health` prints one plain line for each firewall. Exit code 0 means that the logs of every firewall were read in the last 30 minutes, or in the time given with `--late MINUTES`. 3 means late, 4 never checked, 5 damaged, 6 not running. With several problems the highest number counts.
+- The exit code is also 3 when awaf runs and reaches AWS, but attacks can go by without a message: no new firewall log line for longer than the limit of AWAF-SILENCE, or an error inside awaf while it looks for bursts. It turns 3 at the second check in a row, the same moment the message about it is sent, and stays 3 until that is over, also after a restart. The line says what is wrong, what to do next and when it began. `--late` does not change this.
+- A quiet site is not a problem: until that limit the exit code stays 0.
+- Other open problems, such as access logs that no longer come or a report that could not be saved, are named in the line and leave the exit code as it is.
 - A place that refuses messages stays an open problem in the line until a message arrives there. When that lasts longer than the same 30 minutes, the exit code is 3.
 - It reads small files that `awaf watch` writes. It uses no network and no AWS sign-in, and works while `awaf watch` runs.
-- With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this. A round may take 30 minutes, counted from the end of the one before or from the start. It may take 3 hours when there are days of logs to read: a copy of the past week, and the first check after a start when the logs were never read or last read more than a day ago.
+- With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. It stays 0 when the logs stopped or awaf ran into an error, so nothing restarts awaf again and again for that. The container's health check uses this. A round may take 30 minutes, counted from the end of the one before or from the start. It may take 3 hours when there are days of logs to read: a copy of the past week, and the first check after a start when the logs were never read or last read more than a day ago.
 - `awaf health` and `awaf health --running` also work for someone who may only read the folder, such as a monitor with a read-only mount.
 
 ### AWAF-MEMORY: Memory and threads can be limited
@@ -270,8 +275,10 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 **Acceptance criteria:**
 - `--metrics FILE` writes the Prometheus text format to a file after every check. The file is replaced whole, so nobody reads half of one. awaf opens no port.
 - For each firewall it has: the last check, the last time logs were read, how far the newest log line is behind, requests read, bursts, messages sent and failed, log lines and files that could not be read, errors, open problems, and the size of the saved state.
+- The last time logs were read is when AWS last let awaf look for new log files, also when there were none. That logs stopped shows in how far the newest line is behind and in the open problems, and `docs/SETTINGS.md` has an alarm for each.
 - It has no text from visitors. Names from the settings file cannot break its form.
 - A restart, or a folder that another run uses, does not set a counted number back or take the name of the firewall away.
+- A run that holds no folder writes no metrics. So a second `awaf watch` that is refused leaves the file of the one that runs as it is.
 
 ### AWAF-JSON-LOG: One JSON object per line
 **Verification:** test
@@ -659,7 +666,7 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 - Every image it is built from is named with its digest, and every package with its hash. The package itself is installed from its own built wheel.
 - It runs as user 10001. It writes only to `/data` and `/tmp`, so it works with a read-only disk. It has no open port, and starting it needs no shell.
 - Only the files the build needs are sent to it.
-- The health check is `awaf health --running`. It fails when awaf has not gone round for 30 minutes, or for 3 hours when there are days of logs to read (AWAF-HEALTH).
+- The health check is `awaf health --running`. It fails when awaf has not gone round for 30 minutes, or for 3 hours when there are days of logs to read (AWAF-HEALTH). It does not fail when the logs stopped or awaf ran into an error, so nothing restarts the container in a loop for that.
 - Only a pushed version tag publishes the image, after every check in the workflow. It publishes the image that was checked and builds nothing.
 
 ### AWAF-ALWAYS-ON: Always on in AWS, with the rights `awaf permissions` prints

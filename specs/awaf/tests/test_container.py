@@ -117,6 +117,22 @@ def test_the_health_check_notices_when_the_checks_stop(state, last_round, held, 
             running.close()
 
 
+# Traces: AWAF-CONTAINER, AWAF-HEALTH
+def test_nothing_restarts_the_container_when_the_logs_stopped_or_awaf_runs_into_an_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    folder, now = tmp_path / "awaf-data" / "shop", datetime.now(UTC).replace(tzinfo=None)
+    folder.mkdir(parents=True)
+    times = {name: f"{now - timedelta(minutes=2):%Y-%m-%dT%H:%M:%S}" for name in ("alive", "checked", "good")}
+    broken = {kind: {"what": f"Planted {kind}.", "then": "Do this.", "since": f"{now - timedelta(hours=30):%Y-%m-%dT%H:%M:%S}", "times": 360} for kind in ("logs", "unexpected")}
+    health.write(folder, times | {"state": "failing", "problems": [x["what"] for x in broken.values()], "unwatched": broken})
+    held = lock.take(folder)
+    try:
+        assert cli.main(json.loads(last("HEALTHCHECK").partition(" CMD ")[2])[1:]) == health.FINE
+        assert cli.main(["health"]) == health.LATE and "Planted logs. Do this. awaf first saw this 30 hours ago." in capsys.readouterr().out
+    finally:
+        held.close()
+
+
 # Traces: AWAF-CONTAINER
 def test_only_a_version_tag_publishes_and_it_publishes_what_was_checked():
     jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)+)", WORKFLOW.partition("\njobs:\n")[2], re.M))

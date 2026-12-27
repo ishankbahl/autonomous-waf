@@ -35,6 +35,8 @@ On a server nobody is there to answer questions:
 
 - `awaf watch --yes` copies the logs without asking.
 - `awaf watch --once` checks one time and stops, for use with a scheduler. It ends with exit code 1 if something was wrong, and 0 if not.
+- Look at the first start yourself. If AWS can't be reached or refuses before awaf was ever set up, awaf prints why, ends with exit code 1 and sends no message. That is on purpose: a container that starts again every minute would send you one each time. Once awaf has been set up, it goes on running through such a problem and sends a message.
+- With a settings file and a `data` folder that is kept, one message comes at the second start in a row that fails for the same reason. Without them none comes, so let whatever starts awaf tell you when it ends with a code that is not 0.
 - For several firewalls or AWS accounts, a health check for your monitoring and logs as JSON, use [a settings file](SETTINGS.md).
 - For the AI check, add `--ai` and use the Claude API with a key. Claude plans are meant for one person's normal use.
 

@@ -10,8 +10,9 @@ from datetime import UTC, datetime, timedelta
 
 import duckdb
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from fake_aws import acl_arn
-from test_watch import BEGAN, FIREWALL_BUCKET, FIRST, S3, SECOND, Cloud, browsers, files, made  # noqa: F401 - made is a fixture
+from test_watch import ACCESS_BUCKET, BEGAN, FIREWALL_BUCKET, FIRST, S3, SECOND, Cloud, browsers, files, made, ready_at  # noqa: F401 - made is a fixture
 
 from awaf import aws_setup, cli, detect, health, kept, lock, metrics, places, service, store, told, watch
 from awaf.messages import Stop
@@ -319,6 +320,52 @@ def test_when_no_firewall_can_be_set_up_it_stops_and_says_why_for_each(office, c
     out = capsys.readouterr().out
     assert all(f"{label}: " in out for label in BLOCKS.values()) and office.now == BEGAN
     assert "again at the next check" not in out and "None of the firewalls could be set up, so awaf stopped." in out
+
+
+# Traces: AWAF-SEVERAL
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_container_that_never_got_set_up_and_restarts_in_a_loop_sends_one_message_at_most(office, capsys, kept):
+    denied, sent = office.clouds["shop"].fake.denied, []
+    denied["ListWebACLs"] = "ExpiredToken"
+    for minute in range(4):
+        assert office.go(BEGAN + timedelta(hours=1), "--firewall", "shop", start=BEGAN + timedelta(minutes=minute)) == 1
+        assert "Sign in again" in capsys.readouterr().out
+        sent.append(len(office.sent))
+        if not kept:
+            shutil.rmtree(office.folder / "kept", ignore_errors=True)
+    assert sent == ([0, 1, 1, 1] if kept else [0, 0, 0, 0])
+    if kept:
+        text = places.text(office.told("trouble", "shop")[0])
+        assert "awaf has stopped. Start it again when this is solved." in text and "tries again" not in text
+        denied.clear()
+        assert office.go(BEGAN + timedelta(minutes=10), "--firewall", "shop") == 0
+        assert len(office.told("trouble")) == len(office.told("fixed", "shop")) == 1
+
+
+# Traces: AWAF-SEVERAL
+def test_several_firewalls_that_never_got_set_up_send_one_message_each(office):
+    for cloud in office.clouds.values():
+        cloud.fake.denied["ListWebACLs"] = "ExpiredToken"
+    for _ in range(3):
+        assert office.go(BEGAN + timedelta(hours=1), start=BEGAN) == 1
+    for name in BLOCKS:
+        [trouble] = office.told("trouble", name)
+        assert "If none of the firewalls could be set up, awaf has stopped. Start it again when this is solved. Otherwise awaf tries again in 10 minutes." in places.text(trouble)
+
+
+# Traces: AWAF-SEVERAL
+@pytest.mark.parametrize("reached", [True, False])
+def test_without_a_settings_file_a_first_start_that_fails_only_says_so_on_the_screen(office, monkeypatch, capsys, reached):
+    def nobody_answers(*args, **kwargs):
+        raise EndpointConnectionError(endpoint_url="https://wafv2.us-east-1.amazonaws.com/")
+
+    office.clouds["shop"].fake.denied["ListWebACLs"] = "ExpiredToken"
+    if not reached:
+        monkeypatch.setattr(office.clouds["shop"].fake, "answer", nobody_answers)
+    office.at(BEGAN)
+    for _ in range(3):
+        assert cli.main(["watch", "--yes"]) == 1
+        assert ("Sign in again" if reached else "This computer could not reach AWS.") in capsys.readouterr().out and not office.sent
 
 
 # Traces: AWAF-SEVERAL
@@ -679,6 +726,104 @@ def looks(office, capsys, *args):
     return seen
 
 
+def told_to_be_open(office):
+    """Whether a message about a problem was sent, and none yet that it is over."""
+    return len(office.told("trouble")) > len(office.told("fixed"))
+
+
+def looks_with_the_container(office, capsys, *args):
+    """The same, and next to each what the container's health check would say and whether a message is out about a problem."""
+    seen, more = looks(office, capsys, *args), []
+    look = office.each
+    office.each = lambda: (look(), more.append((office.health("--running"), told_to_be_open(office))))
+    return seen, more
+
+
+def hide_the_firewall_logs(office, since, back=None):
+    office.hide["shop"] = lambda bucket, key: bucket == FIREWALL_BUCKET and since < ready_at(key) and (not back or office.now < back)
+
+
+# Traces: AWAF-HEALTH, AWAF-SILENCE, AWAF-CONTAINER
+def test_health_is_not_fine_while_no_firewall_logs_come_in_and_the_container_is_left_alone(office, capsys):
+    office.ready("shop")
+    quiet, back = BEGAN + timedelta(minutes=30), BEGAN + timedelta(hours=2, minutes=30)
+    hide_the_firewall_logs(office, quiet, back)
+    seen, more = looks_with_the_container(office, capsys, "--firewall", "shop")
+    for until in (BEGAN + timedelta(hours=2), BEGAN + timedelta(hours=3)):
+        assert office.go(until, "--firewall", "shop") == 0
+    assert [code for _, code, _ in seen] == [health.LATE if told else health.FINE for _, told in more]
+    assert {running for running, _ in more} == {health.FINE}
+    late = [(now, text) for now, code, text in seen if code == health.LATE]
+    assert quiet + timedelta(hours=1) < late[0][0] <= quiet + timedelta(hours=1, minutes=20) and back <= late[-1][0] <= back + timedelta(minutes=5)
+    for _, text in late:
+        assert "attacks can go by without a message. No firewall logs have come in since 10 Jan 03:" in text and "Check that the site is up, and that logging is still on for this web ACL in AWS." in text
+        assert "awaf first saw this" in text and "fine" not in text and text.count("No firewall logs") == 1
+    assert seen[-1][1] == health.FINE and "Problem" not in seen[-1][2]
+
+
+# Traces: AWAF-HEALTH, AWAF-SILENCE
+@pytest.mark.parametrize("signed_in", [True, False])
+def test_health_still_says_that_the_logs_stopped_after_a_restart_a_day_later(office, capsys, signed_in):
+    office.ready("shop")
+    hide_the_firewall_logs(office, BEGAN + timedelta(minutes=30))
+    assert office.go(BEGAN + timedelta(hours=2), "--firewall", "shop") == 0
+    if not signed_in:
+        office.clouds["shop"].fake.denied["GetCallerIdentity"] = "ExpiredToken"
+    seen, later = looks(office, capsys, "--firewall", "shop", "--late", "3000"), BEGAN + timedelta(hours=32)
+    assert office.go(later + timedelta(minutes=15), "--firewall", "shop", start=later) == 0
+    assert len(seen) == 3
+    for _, code, text in seen:
+        assert code == health.LATE and "No firewall logs have come in since 10 Jan 03:" in text and "awaf first saw this 30 hours ago." in text
+        assert ("Problem: Your AWS sign-in has expired." in text) == (not signed_in)
+
+
+# Traces: AWAF-HEALTH, AWAF-SILENCE, AWAF-CONTAINER
+def test_health_is_not_fine_while_awaf_cannot_look_for_bursts_and_the_container_is_left_alone(office, capsys):
+    office.ready("shop")
+    real, broken = detect.merge, [True]
+
+    def merge(*args):
+        if broken:
+            # The name of the error may change from check to check while nothing is looked at.
+            raise (RuntimeError if office.now.minute % 2 else ValueError)("planted")
+        return real(*args)
+    office.patch.setattr(detect, "merge", merge)
+    seen, more = looks_with_the_container(office, capsys, "--firewall", "shop")
+    assert office.go(SECOND + timedelta(minutes=30), "--firewall", "shop") == 0
+    first = next(n for n, (_, _, text) in enumerate(seen) if "Something went wrong inside awaf" in text)
+    assert seen[first][0] <= FIRST + timedelta(minutes=30) and not office.told("burst")
+    assert [code for _, code, _ in seen] == [health.FINE] * (first + 1) + [health.LATE] * (len(seen) - first - 1)
+    broken.clear()
+    assert office.go(office.now + timedelta(minutes=10), "--firewall", "shop") == 0
+    assert seen[-1][1] == health.FINE and "Problem" not in seen[-1][2] and len(office.told("burst")) == 2
+    assert {running for running, _ in more} == {health.FINE}
+    text = next(text for _, code, text in seen if code == health.LATE)
+    assert "attacks can go by without a message. Something went wrong inside awaf (" in text and "awaf-error.txt" in text
+    assert "start `awaf watch` again" in text and "https://github.com/" in text and text.count("Something went wrong") == 1
+
+
+# Traces: AWAF-HEALTH, AWAF-SILENCE
+def test_health_stays_fine_on_a_quiet_site_until_the_message_about_missing_logs(office, capsys):
+    last = BEGAN + timedelta(hours=2)
+    office.clouds["shop"].stored = files(office.folder / "logs", browsers(BEGAN - timedelta(days=8), last)[::10])
+    seen, more = looks_with_the_container(office, capsys, "--firewall", "shop")
+    assert office.go(last + timedelta(hours=3), "--firewall", "shop") == 0
+    assert [code for _, code, _ in seen] == [health.LATE if told else health.FINE for _, told in more]
+    # One visit every 50 minutes, so no logs for up to 150 minutes is normal there.
+    first = next(now for now, code, _ in seen if code == health.LATE)
+    assert timedelta(minutes=100) < first - last < timedelta(minutes=165)
+    assert all("Problem" not in text for now, _, text in seen if now < first - timedelta(minutes=5))
+
+
+# Traces: AWAF-HEALTH
+def test_health_stays_fine_when_only_the_access_logs_cannot_be_read(office, capsys):
+    office.ready("shop")
+    office.clouds["shop"].fake.closed = {("GetObject", ACCESS_BUCKET)}
+    seen = looks(office, capsys, "--firewall", "shop")
+    assert office.go(BEGAN + timedelta(minutes=40), "--firewall", "shop") == 0
+    assert {code for _, code, _ in seen} == {health.FINE} and "Problem: The access logs cannot be read" in seen[-1][2] and office.told("trouble")
+
+
 # Traces: AWAF-HEALTH, AWAF-ALERT
 @pytest.mark.parametrize("wait", [None, 3600])
 def test_health_says_for_as_long_as_it_lasts_that_messages_do_not_arrive(office, capsys, wait):
@@ -768,12 +913,28 @@ def test_a_restart_never_sets_the_counted_numbers_back(office):
 
 
 # Traces: AWAF-METRICS, AWAF-SEVERAL
-def test_firewalls_whose_folders_are_in_use_keep_their_own_names_in_the_metrics(office):
+def test_a_firewall_whose_folder_is_in_use_keeps_its_own_name_in_the_metrics(office):
     office.ready()
-    held = [lock.take(office.state(name).parent) for name in BLOCKS]
-    assert office.go(BEGAN + timedelta(minutes=5), "--metrics", "awaf.prom") == 1
+    held = lock.take(office.state("blog").parent)
+    assert office.go(BEGAN + timedelta(minutes=5), "--metrics", "awaf.prom") == 0
     names = re.findall(r'^awaf_errors_total\{firewall="(\w*)",account="(\w*)"\}', (office.folder / "awaf.prom").read_text("utf-8"), re.M)
     assert names == [("shop", "Production"), ("blog", "Test")]
+    held.close()
+
+
+# Traces: AWAF-METRICS, AWAF-STOP
+@pytest.mark.parametrize("words", [["--settings", "awaf.toml"], ["--yes"]])
+def test_a_second_run_that_is_refused_leaves_the_metrics_of_the_first_alone(office, capsys, words):
+    office.ready("shop")
+    shutil.copytree(office.made.path.parent, office.folder / "awaf-data" / "shop-acl")
+    assert office.go(BEGAN + timedelta(minutes=5), "--firewall", "shop", "--metrics", "awaf.prom") == 0
+    file = office.folder / "awaf.prom"
+    before, held = file.read_bytes(), [lock.take(folder) for folder in (office.state("shop").parent, office.folder / "awaf-data" / "shop-acl")]
+    capsys.readouterr()
+    office.at(office.now + timedelta(minutes=5))
+    assert cli.main(["watch", *words, "--firewall", "shop" if "--settings" in words else "shop-acl", "--metrics", "awaf.prom"]) == 1
+    assert "is already running for" in capsys.readouterr().out
+    assert file.read_bytes() == before and b"awaf_last_check_timestamp_seconds{" in before
     for lock_ in held:
         lock_.close()
 

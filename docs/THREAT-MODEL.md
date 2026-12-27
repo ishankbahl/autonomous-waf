@@ -241,7 +241,7 @@ So bursts that awaf told you about still count as normal later. Act on the first
 
 **Could try:** filling the disk or breaking the saved file, so that awaf stops, or tells you the same old bursts all night.
 
-**What stops it:** awaf moves a damaged file aside, says so in a message, and reads the past week of logs again. What it told before is in a second small file, so old bursts are not sent again. It mends once a day at most. A full disk is not taken for damage. Two runs cannot use one folder. `awaf health` says when the logs are no longer read.
+**What stops it:** awaf moves a damaged file aside, says so in a message, and reads the past week of logs again. What it told before is in a second small file, so old bursts are not sent again. It mends once a day at most. A full disk is not taken for damage. Two runs cannot use one folder. `awaf health` ends with a code that is not 0 when the logs stopped, are no longer read, or can't be checked for attacks.
 
 **Checked by:** AWAF-MEND, AWAF-STOP, AWAF-HEALTH, `test_a_damaged_file_is_set_aside_and_nothing_is_told_twice`, `test_a_file_that_breaks_twice_in_a_day_is_left_alone_until_the_next_day`, `test_a_full_disk_is_not_damage`, `test_a_second_run_on_the_same_folder_is_refused_from_the_first_moment`.
 

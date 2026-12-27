@@ -97,7 +97,7 @@ Amazon's own library does the sign-in. We did not try this on real accounts.
 - They take turns. Every five minutes awaf checks one after the other, and only that one is open in memory. With 1.5 million made-up requests in the past week for each, one firewall needed 307 MB at most and four needed 319 MB. All four at once needed about 1 GB. The first start of a firewall reads the whole week and needs more: 793 MB for the same week, or 559 MB with `memory = "500MB"`. We measured this on Windows.
 - Each has its own normal traffic, saved state, report and messages.
 - When one fails, because its sign-in ran out or its logs are gone, you get a message about it, and the others go on. awaf tries again at the next check and tells you when it works.
-- If a round takes longer than five minutes, awaf says so. Then run it twice, with half of the firewalls in each file and another `data` folder.
+- If a round takes longer than five minutes, awaf says so. Then run it twice, with half of the firewalls in each file, another `data` folder and another `metrics` file.
 
 ## Is it still working?
 
@@ -109,15 +109,17 @@ It prints one plain line for each firewall. It reads small files that `awaf watc
 
 | Exit code | Meaning |
 |---|---|
-| 0 | The logs of every firewall were read in the last 30 minutes. `--late MINUTES` changes the 30. |
-| 3 | Late: awaf runs, but for longer than that it could not read the logs, or a place such as Slack took no message. The line says which, and why. |
+| 0 | The logs of every firewall were read in the last 30 minutes, and nothing below is wrong. `--late MINUTES` changes the 30. |
+| 3 | Late or blind: awaf runs, but an attack could go by without a message. No new firewall logs come in, an error inside awaf keeps it from looking for attacks, or for longer than those minutes it could not read the logs or a place such as Slack took no message. The line says which. |
 | 4 | Never checked: nothing was read yet. |
 | 5 | The kept logs are damaged, and awaf could not mend them. |
 | 6 | Not running. |
 
 With several problems, the highest number counts. The code 1 means that the command itself failed, for example over a mistake in the settings file, and 2 that a word was mistyped.
 
-`awaf health --running` only asks if the program still goes round, and ends with 0, 4 or 6. Use this one where a wrong answer restarts awaf: a restart does not mend an AWS sign-in that ran out. It ends with 6 when no round of any firewall has ended for 30 minutes, or for 3 hours while there are days of logs to read. That is the copy of the past week, and the first round after a start when awaf never read the logs before or last read them more than a day ago.
+The code turns 3 for missing logs at the same moment as awaf sends you the message about them: when the newest log line is older than an hour, or than three times the longest quiet time of the past week if that is more. So a site with few visitors stays at 0. For an error inside awaf it is the second check in a row that fails. `--late` changes neither. Other problems, such as access logs that no longer come, are named in the line, but the code stays 0.
+
+`awaf health --running` only asks if the program still goes round, and ends with 0, 4 or 6. Use this one where a wrong answer restarts awaf: a restart does not mend an AWS sign-in that ran out, or logs that stopped. It ends with 6 when no round of any firewall has ended for 30 minutes, or for 3 hours while there are days of logs to read. That is the copy of the past week, and the first round after a start when awaf never read the logs before or last read them more than a day ago.
 
 **The disk needs file locks.** That is how `awaf health` sees that awaf runs, and how a second run on the same folder is refused. Some network disks have none. There `awaf health` always says "not running", with exit code 6, also when all is well. Keep the `data` folder on another disk then, or watch the metrics file or the daily message in place of `awaf health`.
 
@@ -125,17 +127,17 @@ Also have something outside this computer look, because a computer that is off c
 
 ## Numbers for Prometheus
 
-With `metrics`, awaf writes the file again after each check. awaf opens no port. The form is the one that Prometheus' node exporter reads from its textfile folder. The name of the file must end in `.prom` there, and node exporter must be allowed to read it.
+With `metrics`, awaf writes the file again after each check. A second `awaf watch` that is refused, because one already runs, leaves the file alone. Two that run side by side each need a file of their own. awaf opens no port. The form is the one that Prometheus' node exporter reads from its textfile folder. The name of the file must end in `.prom` there, and node exporter must be allowed to read it.
 
 Every number has the labels `firewall` and `account`.
 
 | Name | What it is |
 |---|---|
 | `awaf_last_check_timestamp_seconds` | When awaf last finished a check. |
-| `awaf_last_log_read_timestamp_seconds` | When it could last read the logs. |
+| `awaf_last_log_read_timestamp_seconds` | When AWS last let awaf look for new log files, also when there were none. So it moves on when logging is turned off. |
 | `awaf_newest_log_line_timestamp_seconds` | The time of the newest firewall log line. |
 | `awaf_log_lag_seconds` | How old that line was at the last check. |
-| `awaf_open_problems` | Problems the last check ran into. |
+| `awaf_open_problems` | Problems the last check ran into, such as no new firewall logs, an error inside awaf, or a message that did not arrive. |
 | `awaf_state_bytes` | Size of the saved state on disk. |
 | `awaf_requests_read_total` | Requests read. |
 | `awaf_bursts_total` | Bursts found. |
@@ -144,7 +146,14 @@ Every number has the labels `firewall` and `account`.
 | `awaf_errors_total` | Errors inside awaf. |
 | `awaf_build_info` | Always 1. The label `version` has the version. |
 
-Two alarms are worth having: `time() - awaf_last_log_read_timestamp_seconds > 1800`, and `increase(awaf_messages_failed_total[1h]) > 3`. The file stays when awaf stops, so an alarm on a missing number would not notice.
+These alarms are worth having:
+
+- `time() - awaf_last_log_read_timestamp_seconds > 1800`: awaf stopped, or AWS doesn't let it look for logs. The file stays when awaf stops, so an alarm on a missing number would not notice.
+- `min_over_time(awaf_open_problems[15m]) > 0`: something has been wrong for 15 minutes. That includes logs that no longer come in, by awaf's own limit for your site, and errors inside awaf.
+- `awaf_log_lag_seconds > 3600`: the newest firewall log line is more than an hour old. If your site has longer quiet times, such as at night, set it higher than the longest one.
+- `increase(awaf_messages_failed_total[1h]) > 3`: messages don't arrive.
+
+`awaf health` says in words what is wrong and what to do.
 
 ## The log as JSON
 
