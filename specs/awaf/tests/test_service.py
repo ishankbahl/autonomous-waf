@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 import duckdb
 import pytest
 from fake_aws import acl_arn
-from test_watch import BEGAN, FIREWALL_BUCKET, FIRST, S3, SECOND, Cloud, browsers, files, made  # noqa: F401 - made is a fixture
+from test_watch import ACCESS_BUCKET, BEGAN, FIREWALL_BUCKET, FIRST, S3, SECOND, Cloud, browsers, files, made, ready_at  # noqa: F401 - made is a fixture
 
 from awaf import aws_setup, cli, detect, health, kept, lock, metrics, places, service, store, told, watch
 from awaf.messages import Stop
@@ -677,6 +677,104 @@ def looks(office, capsys, *args):
         seen.append((office.now, office.health(*args), capsys.readouterr().out))
     office.each = look
     return seen
+
+
+def told_to_be_open(office):
+    """Whether a message about a problem was sent, and none yet that it is over."""
+    return len(office.told("trouble")) > len(office.told("fixed"))
+
+
+def looks_with_the_container(office, capsys, *args):
+    """The same, and next to each what the container's health check would say and whether a message is out about a problem."""
+    seen, more = looks(office, capsys, *args), []
+    look = office.each
+    office.each = lambda: (look(), more.append((office.health("--running"), told_to_be_open(office))))
+    return seen, more
+
+
+def hide_the_firewall_logs(office, since, back=None):
+    office.hide["shop"] = lambda bucket, key: bucket == FIREWALL_BUCKET and since < ready_at(key) and (not back or office.now < back)
+
+
+# Traces: AWAF-HEALTH, AWAF-SILENCE, AWAF-CONTAINER
+def test_health_is_not_fine_while_no_firewall_logs_come_in_and_the_container_is_left_alone(office, capsys):
+    office.ready("shop")
+    quiet, back = BEGAN + timedelta(minutes=30), BEGAN + timedelta(hours=2, minutes=30)
+    hide_the_firewall_logs(office, quiet, back)
+    seen, more = looks_with_the_container(office, capsys, "--firewall", "shop")
+    for until in (BEGAN + timedelta(hours=2), BEGAN + timedelta(hours=3)):
+        assert office.go(until, "--firewall", "shop") == 0
+    assert [code for _, code, _ in seen] == [health.LATE if told else health.FINE for _, told in more]
+    assert {running for running, _ in more} == {health.FINE}
+    late = [(now, text) for now, code, text in seen if code == health.LATE]
+    assert quiet + timedelta(hours=1) < late[0][0] <= quiet + timedelta(hours=1, minutes=20) and back <= late[-1][0] <= back + timedelta(minutes=5)
+    for _, text in late:
+        assert "attacks can go by without a message. No firewall logs have come in since 10 Jan 03:" in text and "Check that the site is up, and that logging is still on for this web ACL in AWS." in text
+        assert "awaf first saw this" in text and "fine" not in text and text.count("No firewall logs") == 1
+    assert seen[-1][1] == health.FINE and "Problem" not in seen[-1][2]
+
+
+# Traces: AWAF-HEALTH, AWAF-SILENCE
+@pytest.mark.parametrize("signed_in", [True, False])
+def test_health_still_says_that_the_logs_stopped_after_a_restart_a_day_later(office, capsys, signed_in):
+    office.ready("shop")
+    hide_the_firewall_logs(office, BEGAN + timedelta(minutes=30))
+    assert office.go(BEGAN + timedelta(hours=2), "--firewall", "shop") == 0
+    if not signed_in:
+        office.clouds["shop"].fake.denied["GetCallerIdentity"] = "ExpiredToken"
+    seen, later = looks(office, capsys, "--firewall", "shop", "--late", "3000"), BEGAN + timedelta(hours=32)
+    assert office.go(later + timedelta(minutes=15), "--firewall", "shop", start=later) == 0
+    assert len(seen) == 3
+    for _, code, text in seen:
+        assert code == health.LATE and "No firewall logs have come in since 10 Jan 03:" in text and "awaf first saw this 30 hours ago." in text
+        assert ("Problem: Your AWS sign-in has expired." in text) == (not signed_in)
+
+
+# Traces: AWAF-HEALTH, AWAF-SILENCE, AWAF-CONTAINER
+def test_health_is_not_fine_while_awaf_cannot_look_for_bursts_and_the_container_is_left_alone(office, capsys):
+    office.ready("shop")
+    real, broken = detect.merge, [True]
+
+    def merge(*args):
+        if broken:
+            # The name of the error may change from check to check while nothing is looked at.
+            raise (RuntimeError if office.now.minute % 2 else ValueError)("planted")
+        return real(*args)
+    office.patch.setattr(detect, "merge", merge)
+    seen, more = looks_with_the_container(office, capsys, "--firewall", "shop")
+    assert office.go(SECOND + timedelta(minutes=30), "--firewall", "shop") == 0
+    first = next(n for n, (_, _, text) in enumerate(seen) if "Something went wrong inside awaf" in text)
+    assert seen[first][0] <= FIRST + timedelta(minutes=30) and not office.told("burst")
+    assert [code for _, code, _ in seen] == [health.FINE] * (first + 1) + [health.LATE] * (len(seen) - first - 1)
+    broken.clear()
+    assert office.go(office.now + timedelta(minutes=10), "--firewall", "shop") == 0
+    assert seen[-1][1] == health.FINE and "Problem" not in seen[-1][2] and len(office.told("burst")) == 2
+    assert {running for running, _ in more} == {health.FINE}
+    text = next(text for _, code, text in seen if code == health.LATE)
+    assert "attacks can go by without a message. Something went wrong inside awaf (" in text and "awaf-error.txt" in text
+    assert "start `awaf watch` again" in text and "https://github.com/" in text and text.count("Something went wrong") == 1
+
+
+# Traces: AWAF-HEALTH, AWAF-SILENCE
+def test_health_stays_fine_on_a_quiet_site_until_the_message_about_missing_logs(office, capsys):
+    last = BEGAN + timedelta(hours=2)
+    office.clouds["shop"].stored = files(office.folder / "logs", browsers(BEGAN - timedelta(days=8), last)[::10])
+    seen, more = looks_with_the_container(office, capsys, "--firewall", "shop")
+    assert office.go(last + timedelta(hours=3), "--firewall", "shop") == 0
+    assert [code for _, code, _ in seen] == [health.LATE if told else health.FINE for _, told in more]
+    # One visit every 50 minutes, so no logs for up to 150 minutes is normal there.
+    first = next(now for now, code, _ in seen if code == health.LATE)
+    assert timedelta(minutes=100) < first - last < timedelta(minutes=165)
+    assert all("Problem" not in text for now, _, text in seen if now < first - timedelta(minutes=5))
+
+
+# Traces: AWAF-HEALTH
+def test_health_stays_fine_when_only_the_access_logs_cannot_be_read(office, capsys):
+    office.ready("shop")
+    office.clouds["shop"].fake.closed = {("GetObject", ACCESS_BUCKET)}
+    seen = looks(office, capsys, "--firewall", "shop")
+    assert office.go(BEGAN + timedelta(minutes=40), "--firewall", "shop") == 0
+    assert {code for _, code, _ in seen} == {health.FINE} and "Problem: The access logs cannot be read" in seen[-1][2] and office.told("trouble")
 
 
 # Traces: AWAF-HEALTH, AWAF-ALERT

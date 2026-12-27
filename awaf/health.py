@@ -4,11 +4,13 @@ import pathlib
 from datetime import UTC, datetime, timedelta
 
 from . import files, lock
+from .messages import PROJECT
 
 NAME, LAYOUT, STATE = "health.json", 1, "watch.duckdb"
 FINE, LATE, NEVER, DAMAGED, STOPPED = 0, 3, 4, 5, 6
 MINUTES, MUCH, BEHIND = 30, timedelta(hours=3), timedelta(days=1)
 BUSY = ("setting up", "mending")
+HELP = f" If this does not go away, start `awaf watch` again. If that does not help, open a new issue at {PROJECT}/issues and add the details."
 
 
 def utc_now():
@@ -51,12 +53,18 @@ def refused_since(note):
     return min((t for t in map(when, waits) if t), default=None)
 
 
+def unwatched(note):
+    """The problems with which an attack can go by without a message, from the second check in a row, as with the message about them."""
+    return {kind: x for kind, x in (note.get("unwatched") or {}).items() if x["times"] >= 2}
+
+
 def look(folder, now, late=MINUTES, name=None):
     """The exit code and one plain line for one firewall."""
     note = read(folder)
     name, good = name or note.get("label") or pathlib.Path(folder).name, when(note.get("good"))
     last = f"Its logs were last read {ago(good, now)}." if good else "Its logs were never read."
-    wrong, refused = problems(note), refused_since(note)
+    blind, refused = unwatched(note), refused_since(note)
+    wrong = [p for p in problems(note) if p not in [x["what"] for x in blind.values()]]
     trouble = f" Problem: {' '.join(wrong)}" if wrong else ""
     if not note:
         there = (pathlib.Path(folder) / STATE).is_file()
@@ -67,6 +75,9 @@ def look(folder, now, late=MINUTES, name=None):
         return DAMAGED, f"{name}: the kept logs are damaged. {last}{trouble}"
     if not good:
         return NEVER, f"{name}: not checked yet. " + ("awaf is copying and reading the past week of logs." if note.get("state") in BUSY else "awaf is running, but it could not read the logs so far.") + trouble
+    if blind:
+        what = " ".join(f"{x['what']} {x['then']}{HELP if kind == 'unexpected' else ''} awaf first saw this {ago(when(x['since']), now)}." for kind, x in blind.items())
+        return LATE, f"{name}: attacks can go by without a message. {what} awaf could last look for new logs {ago(good, now)}.{trouble}"
     if now - good > timedelta(minutes=late):
         return LATE, f"{name}: late. {last}{trouble}"
     if refused and now - refused > timedelta(minutes=late):

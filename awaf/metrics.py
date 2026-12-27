@@ -6,10 +6,10 @@ from .health import when
 
 NUMBERS = (
     ("last_check_timestamp_seconds", "gauge", "When awaf last finished a check."),
-    ("last_log_read_timestamp_seconds", "gauge", "When awaf could last read the logs of this firewall."),
+    ("last_log_read_timestamp_seconds", "gauge", "When AWS last let awaf look for new log files, also when there were none."),
     ("newest_log_line_timestamp_seconds", "gauge", "The time of the newest firewall log line awaf has seen."),
     ("log_lag_seconds", "gauge", "How old the newest firewall log line was at the last check."),
-    ("open_problems", "gauge", "Problems the last check ran into."),
+    ("open_problems", "gauge", "Problems the last check ran into, such as no new firewall logs or an error inside awaf."),
     ("state_bytes", "gauge", "Size of the saved state on disk."),
     ("requests_read_total", "counter", "Requests read from the logs."),
     ("bursts_total", "counter", "Bursts found."),

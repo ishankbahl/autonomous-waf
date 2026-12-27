@@ -54,7 +54,7 @@ It finds your firewall and its logs, and says how much it would copy and the mos
 | `awaf alerts` | Sets up where messages go: Slack, PagerDuty, email or any https address |
 | `awaf watch` | Checks the newest logs every 5 minutes and sends a message when a burst starts |
 | `awaf settings FILE` | Checks a [settings file](docs/SETTINGS.md), which lets one `awaf watch` look after several firewalls |
-| `awaf health` | Says if `awaf watch` is still running and reading the logs, for a monitor |
+| `awaf health` | Says if `awaf watch` is still running and getting logs to check, for a monitor |
 | `awaf questions` | Prints, word for word, what the AI check would send about the first burst in the sample, and sends nothing. [Other bursts and your own logs](docs/AI.md#what-it-sends) |
 | `awaf permissions` | Prints the AWS policy it needs |
 

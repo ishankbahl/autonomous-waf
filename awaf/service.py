@@ -15,6 +15,8 @@ from .kept import damaged
 from .messages import Stop
 
 DAMAGE = ("kept_damaged", "kept_newer", "kept_breaks")
+# While one of these is open, an attack can go by without a message although AWS answers.
+UNWATCHED = ("logs", "unexpected")
 LONGEST = 1800
 clock = time.monotonic
 
@@ -169,7 +171,19 @@ class Keeper:
                 raise Stop("kept_damaged", folder=self.folder)
             self.watcher.kept, self.open_now = k, True
             self.watcher.load()
-        return self.watcher.once()
+        fine = self.watcher.once()
+        # Not in `rest`, because a check that was cut off has not seen everything.
+        self.note["unwatched"] = self.unwatched(self.watcher)
+        return fine
+
+    def unwatched(self, w):
+        """What each open problem of these kinds is, since when, and how many checks in a row saw it. What this check could not find out stays."""
+        found = dict(self.note.get("unwatched") or {})
+        for kind in w.seen.keys() & set(UNWATCHED):
+            old, problem = found.pop(kind, None) or {"since": f"{w.at:%Y-%m-%dT%H:%M:%S}", "times": 0}, w.seen[kind]
+            if problem:
+                found[kind] = old | {"what": problem.what, "then": problem.then, "times": old["times"] + 1}
+        return found
 
     def mend(self, error):
         """Moves the damaged file away, reads the past week again, and puts back what was already told."""

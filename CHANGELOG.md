@@ -45,7 +45,7 @@ Running it for months
 
 - `awaf watch --settings FILE` reads everything from one file and can watch several firewalls in several AWS accounts. If one fails, the others go on. `awaf settings FILE` only checks the file.
 - `awaf watch` never guesses which web ACL or AWS profile you mean, also with `--yes`. If several fit, it stops and lists them.
-- `awaf health` says if the logs are still read, with an exit code for a monitor. The container uses it as its health check.
+- `awaf health` says if your site is still watched, with an exit code for a monitor. The code is also not 0 when no new logs come in or an error keeps awaf from looking for attacks. The container's health check, `awaf health --running`, only asks if awaf itself goes round.
 - Each burst can be written as a JSON line with its whole rule: to a file with `--findings`, to the log with `--log json`, and in the webhook message.
 - `--metrics` writes numbers for Prometheus to a file. `--memory` and `--threads` limit the database. By default it now takes half of the memory, at most 4 GB.
 - If the saved state is damaged, awaf puts it aside, tells you, reads the past week again and doesn't repeat old messages. Before, it stopped.

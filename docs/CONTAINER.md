@@ -65,9 +65,9 @@ docker cp awaf:/data/awaf-live ./awaf-live
 - The log says `read ... new requests` every five minutes.
 - The health is `healthy` while awaf goes round. When a round hangs, it turns `unhealthy` about 45 minutes after the last round ended, or after the start if it was the first round.
 - A round that has days of logs to read may take 3 hours, so there it turns `unhealthy` after about 3 hours and 15 minutes. This is the copy of the past week, and the first round after a start when awaf never read the logs before or last read them more than a day ago. With 45 minutes, a busy site could be restarted again and again before it has caught up.
-- Docker shows `unhealthy` but doesn't restart the container for it. ECS does. An AWS sign-in that ran out does not make it `unhealthy`, because a restart can't mend that. awaf sends a message about it.
+- Docker shows `unhealthy` but doesn't restart the container for it. ECS does. An AWS sign-in that ran out, logs that stopped, or an error inside awaf do not make it `unhealthy`, because a restart can't bring back a sign-in or logs, and after an error awaf tries again by itself. It sends a message about each.
 - Keep the volume on a disk that has file locks. On a network disk without them the health is always `unhealthy`, and ECS would start awaf again and again.
-- `awaf health` says for each firewall if its logs are still read, with [an exit code](SETTINGS.md#is-it-still-working) for your monitoring.
+- So don't use `healthy` as the sign that your site is watched. `awaf health`, without `--running`, says that for each firewall, with [an exit code](SETTINGS.md#is-it-still-working) for your monitoring.
 - The last line copies the report and the rule files to your computer.
 - awaf sends one message a day even when nothing happens. If it doesn't come, awaf isn't running.
 
