@@ -27,6 +27,8 @@ MIN_KINDS = 10
 MIN_BUSY = 40
 MIN_HELD_BACK = 0.9
 TRIES_FOR_LIMIT = 5
+WITHOUT_ALERTS = ("spread-out attacks caught", "slow attacks caught", "stages caught", "multi-stage attacks with a safe rule", "one rule for two or more stages")
+NEED_ALERTS = ("stages found", "stages joined", "wrongly joined")
 RUN_DAYS = 30
 
 
@@ -111,6 +113,38 @@ def got_of(line):
     return line["count"] / line["of"] if line["of"] else 0
 
 
+def of(line):
+    return f"{line['count']} of {line['of']}"
+
+
+def without_list(found):
+    """The rows by tool with awaf's score taken from its run without the rule from the name list."""
+    off = {r["tool"]: r["ours"] for r in found["without_name_list"]["tools"]}
+    return [r | {"ours": off[r["tool"]]} for r in found["tools"]]
+
+
+def extra_tables(found, best):
+    """Two tables that no mark is held against: awaf without the borrowed name list, and the simple methods on attacks in several stages."""
+    rows, sites = without_list(found), found["without_name_list"]["sites"]
+    gap, low, high = difference(rows, best)
+
+    def normal(of_sites):
+        return ", ".join(f"{s['site']} {s['hit'] / s['requests']:.4%}" for s in of_sites)
+    alarms = ", ".join(f"{s['site']} {s['false_alarms'] / s['days']:.2f}" for s in sites)
+    lines = ["", f"| Added on 2026-12-27, held against no mark | Attacks caught | Difference to {best}, in points | Normal requests hit | False alarms a day, messages |", "|---|---|---|---|---|",
+             f"| awaf without its rule from the OWASP name list | {sum(r['ours'] for r in rows) / len(rows):.0%} | {100 * gap:+.0f} (95% range {100 * low:+.0f} to {100 * high:+.0f}) "
+             f"| {normal(sites)} | {alarms} |",
+             "", f"| Attacks in several stages, added on 2026-12-27, held against no mark | {' | '.join((*WITHOUT_ALERTS, *NEED_ALERTS))} | Normal requests hit |", "|---|" + "---|" * (len(WITHOUT_ALERTS) + len(NEED_ALERTS) + 1)]
+    for end, words in (("", "without fingerprints"), ("_with_fingerprints", "with fingerprints")):
+        cells = [of(found[f"stages_same_yardstick{end}"][n]) for n in WITHOUT_ALERTS] + [of(found[f"stages{end}"][n]) for n in NEED_ALERTS]
+        lines.append(f"| awaf, {words} | {' | '.join(cells)} | {normal(found[f'stages_sites{end}'])} |")
+    for name, got in found["stages_simple"].items():
+        cells = [of(got[n]) for n in WITHOUT_ALERTS] + ["not measured: no alerts" if got[n] is None else of(got[n]) for n in NEED_ALERTS]
+        hits = ", ".join(f"{site} {hit[name]:.4%}" for site, hit in found["stages_simple_hits"].items())
+        lines.append(f"| {name} | {' | '.join(cells)} | {hits} |")
+    return lines
+
+
 def detection_table(found, best):
     methods = sorted(found["tools"][0]["simple"])
     lines = ["| Site | Tool | Kind | Attacks | Ours | " + " | ".join(methods) + " |", "|---|---|---|---|---|" + "---|" * len(methods)]
@@ -159,7 +193,7 @@ def b_detection(_):
     ours = sum(r["ours"] for r in rows) / len(rows)
     need(sorted((r["tool"], r["attacks"]) for r in rows) == sorted(summed(found["per_site"]).items()), "the table by site doesn't add up to the table by tool")
     missed, lines = missed_marks(found, best)
-    table = detection_table(found, best) + lines
+    table = detection_table(found, best) + lines + extra_tables(found, best)
     text = f"{len(rows)} tools and {sum(r['attacks'] for r in rows)} attacks in the locked part, {found['tools_in_benchmark']} tools in the whole benchmark. Ours {ours:.0%}, best simple method ({best}) {means[best]:.0%}, difference {gap:+.0%} (95% range {low:+.0%} to {high:+.0%})"
     if not missed:
         return "DONE", text, table

@@ -55,7 +55,7 @@ def pretend(tmp_path, monkeypatch):
         lock(name)
     ran = []
 
-    def played(con, begin, days, params):
+    def played(con, begin, days, params, fits=None):
         # The record has to be there, unfinished, by the time the first request is scored.
         held = json.loads((locked.TRIES / "pretend.json").read_text(encoding="utf-8"))
         ran.append((held["runs"][-1]["outcome"], held["result"] is None))
@@ -79,8 +79,8 @@ def refused(words):
 
 def test_the_first_run_writes_its_record_before_it_scores(pretend, capsys):
     measure.main(IDEA)
-    # Once for the tools and twice for the stages.
-    assert pretend == [("started", True)] * 3
+    # Twice for the tools, with and without the rule from the name list, and twice for the stages.
+    assert pretend == [("started", True)] * 4
     held = record()
     assert held["idea"] == "limits learn every day"
     assert held["commit"] == git("rev-parse", "HEAD").strip()
@@ -88,8 +88,14 @@ def test_the_first_run_writes_its_record_before_it_scores(pretend, capsys):
     assert held["result"]["tools"][0]["ours"] == 1.0
     assert held["passed"] is False
     assert any("stages" in m for m in held["missed"])
-    assert "tools 1: ours 1.000" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "tools 1: ours 1.000" in out
+    assert "awaf without its rule from the OWASP name list" in out and "the eleven simple methods on attacks in several stages" in out
+    assert [(r["tool"], r["ours"]) for r in held["result"]["without_name_list"]["tools"]] == [("secret-tool-name", 1.0)]
+    assert len(held["result"]["stages_simple"]) == 11 and set(held["result"]["stages_simple_hits"]) == {"small"}
     assert evidence.load("detection", locked.COVERS) == held["result"]
+    # Answers kept on disk are for the tuning part. None is read or left behind for a locked one.
+    assert not measure.KEPT.exists()
 
 
 @pytest.mark.parametrize("harm", ["a changed log", "a changed list of attacks", "a missing log", "a log too many", "no committed fingerprints", "changed stages"])
@@ -149,7 +155,7 @@ def test_a_second_run_with_other_numbers_stops_shows_none_and_leaves_a_trace(pre
     measure.main(IDEA)
     first = record()
     capsys.readouterr()
-    monkeypatch.setattr(measure.runner, "run", lambda *a: [])
+    monkeypatch.setattr(measure.runner, "run", lambda *a, **k: [])
     text = refused(IDEA)
     assert "gives other numbers in: " in text
     assert "tools" in text
@@ -164,7 +170,7 @@ def test_a_second_idea_is_refused_before_scoring_and_leaves_a_trace(pretend):
     measure.main(IDEA)
     text = refused(["pretend", "--idea", "something new"])
     assert "it was already used for another idea: limits learn every day" in text
-    assert len(pretend) == 3
+    assert len(pretend) == 4
     assert [r["outcome"].split(":")[0] for r in record()["runs"]] == ["first numbers", "refused"]
     assert record()["runs"][1]["idea"] == "something new"
 
@@ -172,7 +178,7 @@ def test_a_second_idea_is_refused_before_scoring_and_leaves_a_trace(pretend):
 def test_a_run_that_broke_off_leaves_a_trace_and_can_only_be_finished_with_the_same_code(pretend, monkeypatch):
     works = measure.runner.run
 
-    def breaks(*a):
+    def breaks(*a, **k):
         raise RuntimeError("power cut")
     monkeypatch.setattr(measure.runner, "run", breaks)
     with pytest.raises(RuntimeError):

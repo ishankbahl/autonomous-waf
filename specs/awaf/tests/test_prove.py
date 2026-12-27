@@ -34,10 +34,14 @@ def repo(tmp_path, monkeypatch):
 def found(ours=0.9, simple=0.3, hit=1, alarms=2, tools=40, joined=8, wrong=0, listed=0, helped=9):
     rows = [{"site": "shop", "tool": f"t{i}", "kind": "fast", "attacks": 3, "ours": ours if i % 4 else simple, "simple": {"failed-request limit": simple, "request limit": 0.1}, "beside": {"two together": 0.5}} for i in range(tools)]
     sites = [{"site": s, "requests": 1_000_000, "hit": hit, "days": 10, "false_alarms": alarms, "small_normal": listed, "scanner_alerts": 17} for s in ("shop", "library", "paper")]
-    stages = {"stages joined": {"count": joined, "of": 10}, "wrongly joined": {"count": wrong, "of": 50}}
+    stages = {"stages found": {"count": 7, "of": 10}, "stages joined": {"count": joined, "of": 10}, "wrongly joined": {"count": wrong, "of": 50}}
     beside = {s["site"]: {"two together": 0.0001} for s in sites}
+    ours_too = {n: {"count": 3, "of": 10} for n in prove.WITHOUT_ALERTS}
+    simple_too = {m: {**{n: {"count": k, "of": 10} for n in prove.WITHOUT_ALERTS}, **dict.fromkeys(prove.NEED_ALERTS)} for m, k in (("failed-request limit", 4), ("request limit", 1))}
     return {"tools_in_benchmark": 60, "tools": rows, "per_site": [dict(r) for r in rows], "sites": sites, "stages": stages,
-            "stages_with_fingerprints": {**stages, "stages joined": {"count": helped, "of": 10}}, "beside_hits": beside}
+            "stages_with_fingerprints": {**stages, "stages joined": {"count": helped, "of": 10}}, "beside_hits": beside, "stages_sites": sites, "stages_sites_with_fingerprints": sites,
+            "without_name_list": {"tools": [{"tool": r["tool"], "ours": r["ours"] / 2, "stopped": 0.2} for r in rows], "sites": [s | {"hit": 3 * hit} for s in sites], "beyond": {}},
+            "stages_same_yardstick": ours_too, "stages_same_yardstick_with_fingerprints": ours_too, "stages_simple": simple_too, "stages_simple_hits": {s["site"]: {"failed-request limit": 0.002, "request limit": 0.0} for s in sites}}
 
 
 def b():
@@ -55,6 +59,27 @@ def test_good_result_is_done_and_shows_every_tool_and_site(repo):
     assert "| shop | t1 | 3 | 0.90 | 0.30 |" in table
     assert "| stages joined | 8 of 10 (80%) | at least 50% | 9 of 10 (90%) |" in table
     assert "| two together | 50% | shop 0.0100%, library 0.0100%, paper 0.0100% |" in table
+
+
+# Traces: AWAF-PROOF, AWAF-BENCH
+def test_the_two_extra_tables_are_shown_and_decide_nothing(repo):
+    evidence.save("detection", COVERS, "score", found())
+    state, _, table = b()
+    # 75% of the tools are caught at 0.9 and the rest at 0.3, so half of that is 0.375, against 0.3 for the simple method.
+    row = next(line for line in table if line.startswith("| awaf without its rule from the OWASP name list | 38% | +8 (95% range "))
+    assert row.endswith(" | shop 0.0003%, library 0.0003%, paper 0.0003% | shop 0.20, library 0.20, paper 0.20 |")
+    assert "| failed-request limit | 4 of 10 | 4 of 10 | 4 of 10 | 4 of 10 | 4 of 10 | not measured: no alerts | not measured: no alerts | not measured: no alerts | shop 0.2000%, library 0.2000%, paper 0.2000% |" in table
+    assert "| awaf, without fingerprints | 3 of 10 | 3 of 10 | 3 of 10 | 3 of 10 | 3 of 10 | 7 of 10 | 8 of 10 | 0 of 50 | shop 0.0001%, library 0.0001%, paper 0.0001% |" in table
+    # Even with nothing left without the list, and every simple method ahead on the stages, the marks are met.
+    worse = found()
+    for r in worse["without_name_list"]["tools"]:
+        r["ours"] = 0.0
+    for s in worse["without_name_list"]["sites"]:
+        s["hit"] = 900_000
+    for lines in worse["stages_simple"].values():
+        lines.update({n: {"count": 10, "of": 10} for n in prove.WITHOUT_ALERTS})
+    evidence.save("detection", COVERS, "score", worse)
+    assert (state, b()[0]) == ("DONE", "DONE")
 
 
 # Traces: AWAF-PROOF, AWAF-BENCH
