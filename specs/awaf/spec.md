@@ -390,6 +390,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
 - False alarms are shown two ways: the ones that send a message, and those plus the small bursts that are only listed. The mark is held against the higher number.
 - `python tools/rename.py <name>` gives the project a new name. The command still runs, and results measured before the rename stay valid. A result still goes out of date when anything but the name changes.
+- `python tools/release.py v<version>` prints the release notes, and stops when the tag, `awaf/__init__.py` and `CHANGELOG.md` don't fit together. Only a pushed version tag publishes, only the files that were signed and tried in the same run, and only when all tests passed on that commit.
 - Every number in a launch text equals the saved evidence it names, or stands beside the address it was read at. Any other number is listed as wrong.
 - A missed detection mark can only close as a limit after five different ideas, each with its own locked part, all listed in `bench/TRIES.md`, with the simple method that does as well named at the top of the README.
 

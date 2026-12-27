@@ -52,6 +52,8 @@ uv run python -m bench.measure tune
 
 We follow [semantic versioning](https://semver.org). While the version starts with 0, a middle number going up can change commands or settings, and the change log says how to move. A new version always opens the saved state of the one before it.
 
+The steps for making one are in [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Security problems
 
 Please don't open a public issue. `SECURITY.md` says how to report one.
