@@ -13,6 +13,8 @@ from awaf.store import family_sql
 MAX_HIT_SHARE = 0.0001
 # A sign-in page can be a tiny part of a site, and closing it locks everyone out. From 10 good answers a week a page counts as used.
 MAX_PAGE_SHARE, PAGE_USED = 0.1, 10
+# An attacker can send a few early requests to a page nobody uses, so visitors who look like the burst make a page used only from here on.
+OWN_USED = 50
 MIN_COVER = 0.8
 MAX_PATHS = 10
 # Blocking on the fingerprint alone needs proof of harm, because one program can serve both good and bad visitors.
@@ -141,6 +143,8 @@ class Replay:
     # Bursts people were told about are left out of the normal traffic, so the ones this advice would also have counted are named apart.
     bursts: int = 0
     burst_days: int = 0
+    # Good answers it would have hit on pages that hardly anyone used but visitors who look like the burst.
+    own_hits: int = 0
 
     @property
     def share(self):
@@ -365,29 +369,53 @@ def replay(con, rules, days, handled=()):
 def page_table(con, base):
     """The good answers of the past week for each page as written, with the page and the folder most sites would see in it."""
     if "pages" not in base:
-        page = f"rtrim(regexp_replace({LOWER.format("split_part(tmpl, '?', 1)")}, '/+', '/', 'g'), '/')"
-        con.execute(f"""CREATE OR REPLACE TEMP TABLE page_good AS SELECT *, regexp_replace(page, '[^/]*$', '') AS folder FROM (
-            SELECT tmpl, method, {page} AS page, sum(n - bad) AS good FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING sum(n - bad) > 0)""")
+        plain = f"rtrim(regexp_replace({LOWER.format("split_part(tmpl, '?', 1)")}, '/+', '/', 'g'), '/')"
+        # Most names are plain already, and rewriting all of them takes ten times as long.
+        page = f"CASE WHEN regexp_matches(tmpl, '[A-Z?]|//|/$') THEN {plain} ELSE tmpl END"
+        con.execute(f"""CREATE OR REPLACE TEMP TABLE page_good AS SELECT *, hash(regexp_replace(page, '[^/]*$', '')) AS folder FROM (
+            SELECT tmpl, method, {page} AS page, good FROM (SELECT tmpl, method, sum(n - bad) AS good FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING sum(n - bad) > 0))""")
         base["pages"] = True
 
 
-def worst_page(con, base, hits, vals, closes=True):
-    """The largest part of the good answers on any page people use that `hits` (tmpl, method, good) would have taken away.
-    A limit holds one visitor for minutes and doesn't close a page, so only a rule has to spare small pages everywhere."""
-    con.execute(f"CREATE OR REPLACE TEMP TABLE page_hit AS SELECT tmpl, method, sum(good) AS hit FROM ({hits}) GROUP BY ALL HAVING sum(good) > 0", vals)
+def own_look(con, total):
+    """What only this burst has: its name, its fingerprint or both together, if hardly any normal request of the past week had it."""
+    looks = []
+    for col, sql in (("fam", family_sql("ua")), ("ja4", "ja4")):
+        value, n = con.execute(f"SELECT {sql}, count(*) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
+        if value is not None and n >= MIN_COVER * total:
+            looks.append((f"{col} = ?", [value]))
+    if len(looks) == 2:
+        looks.append(("(fam = ? AND ja4 = ?)", [v for _, vals in looks for v in vals]))
+    if not looks:
+        return "FALSE", []
+    uses = con.execute(f"SELECT {', '.join(f'coalesce(sum(n) FILTER ({s}), 0)' for s, _ in looks)}, coalesce(sum(n), 0) FROM hist WHERE NOT good_bot", [v for _, vals in looks for v in vals]).fetchone()
+    mine = [look for look, n in zip(looks, uses, strict=False) if n <= MAX_HIT_SHARE * uses[-1]]
+    return " OR ".join(s for s, _ in mine) or "FALSE", [v for _, vals in mine for v in vals]
+
+
+def worst_page(con, base, hits, vals, own, closes=True):
+    """The largest part of the good answers on any page people use that `hits` (tmpl, method, fam, ja4, good) would have taken away,
+    and how many good answers were left out of that because their visitors have the burst's own look."""
+    look, look_vals = own
+    con.execute(f"CREATE OR REPLACE TEMP TABLE page_hit AS SELECT tmpl, method, sum(good) AS hit, coalesce(sum(good) FILTER ({look}), 0) AS hit_own FROM ({hits}) GROUP BY ALL HAVING sum(good) > 0", [*look_vals, *vals])
     if not con.execute("SELECT count(*) FROM page_hit").fetchone()[0]:
-        return 0.0
+        return 0.0, 0
     page_table(con, base)
-    groups = ["FROM g GROUP BY tmpl, method", "FROM g GROUP BY page, method", "FROM g WHERE small GROUP BY folder", *[f"FROM g WHERE small AND hit > 0 HAVING sum(hit) >= {PAGE_USED}"] * closes]
-    return float(con.execute(f"""WITH g AS (SELECT p.*, coalesce(h.hit, 0) AS hit, sum(p.good) OVER (PARTITION BY page, method) < {PAGE_USED} AS small
-        FROM page_good p LEFT JOIN page_hit h USING (tmpl, method) WHERE folder IN (SELECT folder FROM page_good JOIN page_hit USING (tmpl, method)))
-        SELECT coalesce(max(hit / good), 0) FROM ({" UNION ALL ".join(f"SELECT sum(hit) AS hit, sum(good) AS good {x}" for x in groups)}) WHERE good >= {PAGE_USED}""").fetchone()[0])
+    # A limit holds one visitor for minutes and doesn't close a page, so only a rule has to spare small pages everywhere.
+    groups = [(1, "FROM g GROUP BY tmpl, method"), (1, "FROM g GROUP BY page, method"), (1, "FROM g WHERE small GROUP BY folder"), *[(PAGE_USED, "FROM g WHERE small AND hit > 0")] * closes]
+    sums = " UNION ALL ".join(f"SELECT {least} AS least, sum(hit) AS hit, sum(hit_own) AS hit_own, sum(good) AS good, sum(own) AS own {x}" for least, x in groups)
+    share, left = con.execute(f"""WITH mine AS (SELECT tmpl, method, sum(n - bad) AS own FROM hist WHERE NOT good_bot AND ({look}) GROUP BY ALL),
+        g AS (SELECT p.*, coalesce(h.hit, 0) AS hit, coalesce(h.hit_own, 0) AS hit_own, coalesce(m.own, 0) AS own, sum(p.good - coalesce(m.own, 0)) OVER (PARTITION BY page, method) < {PAGE_USED} AS small
+            FROM page_good p LEFT JOIN page_hit h USING (tmpl, method) LEFT JOIN mine m USING (tmpl, method) WHERE folder IN (SELECT folder FROM page_good JOIN page_hit USING (tmpl, method))),
+        s AS (SELECT *, if(own < {OWN_USED}, hit - hit_own, hit) AS h, if(own < {OWN_USED}, good - own, good) AS n FROM ({sums}))
+        SELECT max(h / n) FILTER (n >= {PAGE_USED} AND h >= least), max(hit_own) FILTER (own < {OWN_USED} AND good >= {PAGE_USED} AND hit >= least AND hit > {MAX_PAGE_SHARE} * good) FROM s""", look_vals).fetchone()
+    return float(share or 0), int(left or 0)
 
 
-def page_harm(con, rule, base=None):
-    """The largest part of the good answers on any page people use that this rule would have hit in the past week."""
+def page_harm(con, rule, base=None, own=("FALSE", [])):
+    """`worst_page` for the requests of the past week that this rule would have hit."""
     s, v = rule.sql(family=True)
-    return worst_page(con, {} if base is None else base, f"SELECT tmpl, method, n - bad AS good FROM hist WHERE NOT good_bot AND {s}", v)
+    return worst_page(con, {} if base is None else base, f"SELECT *, n - bad AS good FROM hist WHERE NOT good_bot AND {s}", v, own)
 
 
 def draft(con, flag, base, handled=(), fits=None, events="events", p=DEFAULTS):
@@ -400,10 +428,12 @@ def draft(con, flag, base, handled=(), fits=None, events="events", p=DEFAULTS):
         return None, None
     tests = [t for t in zip(rules, replay(con, rules, base["days"], handled), strict=True) if t[1].covers >= MIN_COVER]
     good = sorted((t for t in tests if t[1].passed), key=lambda t: (t[1].normal_hits > 0, t[0].size(), t[1].normal_hits, -t[1].covers))
+    own = None
     for rule, rep in good:
         # The hits of a rule that is already in are not counted above, but its pages still count.
         if rep.normal_hits or handled:
-            rep.worst_page_share = page_harm(con, rule, base)
+            own = own or own_look(con, total)
+            rep.worst_page_share, rep.own_hits = page_harm(con, rule, base, own)
         if rep.passed:
             return rule, rep
     return None, min((t[1] for t in tests), key=lambda r: r.normal_hits, default=None)

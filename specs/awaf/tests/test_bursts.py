@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import duckdb
 import pytest
-from conftest import CHROME, DAY, TOOL_TLS, tls_scan, tls_site
+from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
 
 from awaf import demo, detect, rules, run
 
@@ -416,7 +416,7 @@ def test_a_rule_may_hit_one_in_ten_of_a_page_at_most(sent, others, harm, passed)
     con = duckdb.connect()
     con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
     con.executemany("INSERT INTO hist VALUES (?, ?, 'POST', '/signin', ?, ?, FALSE)", [("sync/#", "sync/1", sent + 40, 40), ("x", "x", others, 0)])
-    rep = rules.Replay(7, 1_000_000, sent, 0, 1.0, worst_page_share=rules.page_harm(con, rules.Rule(ua="sync/1", method="POST", paths=("/signin",))))
+    rep = rules.Replay(7, 1_000_000, sent, 0, 1.0, worst_page_share=rules.page_harm(con, rules.Rule(ua="sync/1", method="POST", paths=("/signin",)))[0])
     assert rep.worst_page_share == pytest.approx(harm) and rep.passed == passed
 
 
@@ -456,4 +456,44 @@ def test_small_pages_count_together(pages, harm):
     con = duckdb.connect()
     con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
     con.executemany("INSERT INTO hist VALUES (?, ?, 'GET', ?, ?, 0, FALSE)", [row for page, (hit, every) in pages.items() for row in (("sync/#", "sync/1", page, hit), ("x", "x", page, every - hit))])
-    assert rules.page_harm(con, rules.Rule(ua="sync/1")) == pytest.approx(harm)
+    assert rules.page_harm(con, rules.Rule(ua="sync/1"))[0] == pytest.approx(harm)
+
+
+def scanner(tls=TOOL_TLS, early=0, page="/search/", known=True, before="acme-scan/1.0"):
+    """A program's scan of pages with nothing in common, and a few requests that looked the same earlier in the week."""
+    scan = tls_scan("acme-scan/1.0", tls, n=600, clients=20, path=lambda i: f"/{chr(97 + i % 26)}{chr(97 + i // 26)}/{chr(97 + i * 7 % 26)}{chr(97 + i % 23)}")
+    con = busy(tls_site([*scan, *answered([page], early, before, tls)]))
+    if not known:
+        con.execute("UPDATE events SET status = NULL")
+    return run.run(con, DAY, 1)
+
+
+# Traces: AWAF-REPLAY, AWAF-NOTES
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("early", [0, 9, 10, 49, 50])
+def test_a_few_early_requests_cannot_take_the_rule_away(early, known):
+    found = scanner(early=early, known=known)
+    assert found and found[0].flag.n == 600
+    assert bool(found[0].rule) == (early < 50) and (not found[0].rule or found[0].replay.normal_hits == early)
+    assert any(f" {early} answered requests " in s and "small partner" in s for s in found[0].notes) == (10 <= early < 50)
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("own, others, harm, left", [(49, 0, 0, 49), (50, 0, 1, 0), (49, 10, 0, 49), (50, 10, 50 / 60, 0), (5, 95, 0, 0)])
+def test_the_bursts_own_look_counts_on_a_page_from_fifty_on(own, others, harm, left):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
+    con.executemany("INSERT INTO hist VALUES (?, ?, 'GET', '/a', ?, 0, FALSE)", [("sync/#", "sync/1", own), ("x", "x", others)])
+    assert rules.page_harm(con, rules.Rule(ua="sync/1"), own=("fam = ?", ["sync/#"])) == (pytest.approx(harm), left)
+
+
+# Traces: AWAF-REPLAY
+def test_only_a_look_that_hardly_anyone_had_is_the_bursts_own():
+    con = tls_site([*tls_scan(USUAL, TOOL_TLS, n=100), *tls_scan("acme/1", BROWSER_TLS, n=100, at=DAY + 9 * HOUR), *answered(["/search"], 3, "acme/2", BROWSER_TLS), *answered(["/"], 4, USUAL, TOOL_TLS)])
+    detect.build_baseline(con, DAY)
+    looks = []
+    for ua in (USUAL, "acme/1"):
+        con.execute("CREATE OR REPLACE TEMP TABLE suspects AS SELECT * FROM events WHERE ts >= ? AND ua = ? AND client LIKE '99.9.%'", [DAY, ua])
+        looks.append(rules.own_look(con, 100))
+    # Four requests are more than 0.01% of 30,240, and three are not.
+    assert looks == [("FALSE", []), ("fam = ? OR (fam = ? AND ja4 = ?)", ["acme/#", "acme/#", BROWSER_TLS])]

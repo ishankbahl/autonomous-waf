@@ -154,9 +154,9 @@ Many visitors who send fewer than ten requests each and get normal answers look 
 
 **Could try:** sending the attack's own traffic in small amounts first, so that awaf learns it as normal.
 
-**What stops it:** a day is never compared with itself. Scans, and every burst that awaf told you about, stay out of the normal traffic of the next days. Refused requests on a page are compared with the usual day, and not with the busiest one. So are forms, when 12 or more visitors send them. A hundred forms or more on one page within a day are compared with the days before yesterday, whoever sends them. A tool's name stays new until it was there on half of the days.
+**What stops it:** a day is never compared with itself. Scans, and every burst that awaf told you about, stay out of the normal traffic of the next days. Refused requests on a page are compared with the usual day, and not with the busiest one. So are forms, when 12 or more visitors send them. A hundred forms or more on one page within a day are compared with the days before yesterday, whoever sends them. A tool's name stays new until it was there on half of the days. A few early requests also can't make a page look used, so that every rule against the attack would seem to close it: on a page that hardly anyone else used, good answers to the attack's own name or fingerprint count only from 50 a week on. The alert says how many were left out.
 
-**Checked by:** AWAF-BASELINE, AWAF-SPREAD, `test_same_day_traffic_is_not_in_its_own_baseline`, `test_yesterdays_burst_does_not_make_todays_normal`, `test_refused_requests_that_grow_day_by_day_do_not_become_normal`, `test_forms_that_double_every_day_do_not_become_normal`, `test_forms_from_few_visitors_that_double_every_day_are_flagged_from_a_hundred_a_day`, `test_a_new_name_that_many_visitors_use_more_each_day_is_still_new`.
+**Checked by:** AWAF-BASELINE, AWAF-SPREAD, `test_same_day_traffic_is_not_in_its_own_baseline`, `test_yesterdays_burst_does_not_make_todays_normal`, `test_refused_requests_that_grow_day_by_day_do_not_become_normal`, `test_forms_that_double_every_day_do_not_become_normal`, `test_forms_from_few_visitors_that_double_every_day_are_flagged_from_a_hundred_a_day`, `test_a_new_name_that_many_visitors_use_more_each_day_is_still_new`, `test_a_few_early_requests_cannot_take_the_rule_away`.
 
 We measured it on a made-up site, with one burst of ten minutes each day from 60 addresses. The numbers are requests in that burst. "Flagged" is a new alert. The bursts after it are added to that alert, or get a new one when they are far bigger.
 
@@ -168,7 +168,11 @@ We measured it on a made-up site, with one burst of ten minutes each day from 60
 | Four times bigger each day: 1, 4, 18 ... 1,152 | flagged from 72 on | flagged from 72 on | flagged from 18 on |
 | Twice as big each day: 9, 18, 36 ... 1,152 | flagged from 72 on | flagged from 36 on | flagged from 18 on |
 
-**Not covered:** patient attackers who look like your visitors. With the name and the fingerprint of a common browser, and answers that look fine, there is only the number of requests to go by:
+**Not covered:** an attacker who sends 50 or more requests that work to pages nobody else uses, with the name and fingerprint of the later attack. awaf then takes them for a small partner and gives **no rule**, to be on the safe side. The alert still comes. The other way round, a real partner with fewer than 50 good answers a week can be counted by the rule. The alert's note about early requests is there for that case, so find out who it is.
+
+The limit of 1 in 10,000 normal requests can be used up in the same way. On a site with 30,000 requests a week, four early requests that the rule would hit are enough to lose it. On one with 140,000, it takes 15.
+
+Also not covered: patient attackers who look like your visitors. With the name and the fingerprint of a common browser, and answers that look fine, there is only the number of requests to go by:
 
 - Guessing that sends forms is still flagged at 115, 72 and 144 in the rows with ten, four and two times. Forms that grow more slowly than about 1.8 times a day were **never flagged**, up to 1,000 a day, from 11 addresses and from 60. From 4 addresses they were, as soon as one address sent about 70 in ten minutes.
 - Requests for pages are flagged only when they jump to 20 times as many. Smaller steps are **never flagged**, not even ten times as many each day.

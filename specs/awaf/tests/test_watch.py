@@ -639,7 +639,7 @@ def test_a_small_burst_that_later_logs_make_bigger_is_sent(live, tmp_path):
     assert len(live.told("burst")) == 3
 
 
-NEW_FIELDS = {"flag": ("since", "role", "because", "match"), "rule": ("parts", "listed"), "replay": ("bursts", "burst_days")}
+NEW_FIELDS = {"flag": ("since", "role", "because", "match"), "rule": ("parts", "listed"), "replay": ("bursts", "burst_days", "own_hits")}
 
 
 # CloudFront's answer codes come about an hour after the burst, and only they show that most requests worked.
@@ -670,7 +670,7 @@ def test_state_saved_by_version_0_2_0_still_loads(live):
     assert (a.limit, a.stages, a.flag.since, a.flag.role, a.flag.because, a.small) == (None, [], None, "", (), False)
     again = json.loads(watch.pack(item))
     assert {k: v for k, v in again.items() if k not in ("limit", "stages", "flag", "rule", "replay")} == {k: v for k, v in saved.items() if k not in ("flag", "rule", "replay")}
-    assert again["replay"] == saved["replay"] | {"bursts": 0, "burst_days": 0}
+    assert again["replay"] == saved["replay"] | {"bursts": 0, "burst_days": 0, "own_hits": 0}
 
     live.to(FIRST + timedelta(minutes=40))
     con = live.w.kept.con
