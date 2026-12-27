@@ -109,8 +109,8 @@ It prints one plain line for each firewall. It reads small files that `awaf watc
 
 | Exit code | Meaning |
 |---|---|
-| 0 | awaf could look for new logs of every firewall in the last 30 minutes, and nothing below is wrong. `--late MINUTES` changes the 30. |
-| 3 | awaf runs, but an attack could go by without a message. No new firewall logs come in, an error inside awaf keeps it from looking for attacks, or for longer than those minutes it could not read the logs or a place such as Slack took no message. The line says which. |
+| 0 | The logs of every firewall were read in the last 30 minutes, and nothing below is wrong. `--late MINUTES` changes the 30. |
+| 3 | Late or blind: awaf runs, but an attack could go by without a message. No new firewall logs come in, an error inside awaf keeps it from looking for attacks, or for longer than those minutes it could not read the logs or a place such as Slack took no message. The line says which. |
 | 4 | Never checked: nothing was read yet. |
 | 5 | The kept logs are damaged, and awaf could not mend them. |
 | 6 | Not running. |
@@ -148,12 +148,10 @@ Every number has the labels `firewall` and `account`.
 
 These alarms are worth having:
 
-| Alarm | What it means |
-|---|---|
-| `time() - awaf_last_log_read_timestamp_seconds > 1800` | awaf stopped, or AWS doesn't let it look for logs. The file stays when awaf stops, so an alarm on a missing number would not notice. |
-| `min_over_time(awaf_open_problems[15m]) > 0` | Something has been wrong for 15 minutes. That includes logs that no longer come in, by awaf's own limit for your site, and errors inside awaf. |
-| `awaf_log_lag_seconds > 3600` | The newest firewall log line is more than an hour old. If your site has longer quiet times, such as at night, set it higher than the longest one. |
-| `increase(awaf_messages_failed_total[1h]) > 3` | Messages don't arrive. |
+- `time() - awaf_last_log_read_timestamp_seconds > 1800`: awaf stopped, or AWS doesn't let it look for logs. The file stays when awaf stops, so an alarm on a missing number would not notice.
+- `min_over_time(awaf_open_problems[15m]) > 0`: something has been wrong for 15 minutes. That includes logs that no longer come in, by awaf's own limit for your site, and errors inside awaf.
+- `awaf_log_lag_seconds > 3600`: the newest firewall log line is more than an hour old. If your site has longer quiet times, such as at night, set it higher than the longest one.
+- `increase(awaf_messages_failed_total[1h]) > 3`: messages don't arrive.
 
 `awaf health` says in words what is wrong and what to do.
 
