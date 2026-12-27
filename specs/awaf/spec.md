@@ -12,6 +12,7 @@ Each 10-minute window is compared with the 7 days before that day, for the same 
 **Acceptance criteria:**
 - Traffic from the day being scored is not part of its own baseline.
 - A user agent sending its usual volume to its usual pages is not flagged.
+- A day with hardly any requests in the log is not history: fewer than 300, and fewer than a twentieth of the busiest day's. The number of days an alert names leaves such days out.
 - What a scanner did in the past week, and every burst people were told about, stays out of the usual traffic. A tool that attacked yesterday is still unusual today.
 - Refused requests on a page people use are compared with the usual day and not with the busiest one. So guessing that grows from day to day does not become normal.
 - A page that refuses many requests every day is not flagged for a few more.

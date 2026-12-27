@@ -12,6 +12,11 @@ DAY = timedelta(days=1)
 # With fingerprints on fewer requests than this, a normal one would look new.
 MIN_JA4_SHARE = 0.5
 FOLD_FROM = 3
+# A day with 300 requests shows every name that sends 1 in 100 of them. On a small site a twentieth of the busiest day will do.
+FULL_DAY = 300
+FULL_SHARE = 0.05
+# Three days in a row always hold a working day, so fewer can't show how busy a page gets.
+MIN_DAYS = 3
 
 # Tuned only on the tuning part of the benchmark, never on a locked part.
 DEFAULTS = {
@@ -162,7 +167,8 @@ def build_baseline(con, day, events="events", again_from=None, bursts=()):
     # A page counts as known when two ordinary visitors asked for it, even if it is missing (browsers ask for missing icons).
     con.execute("CREATE OR REPLACE TEMP TABLE b_page AS SELECT tmpl FROM d_page GROUP BY tmpl HAVING min(lo) <> max(hi)")
     # The level that half of the days reach, because one or two days can be an attacker getting us used to more.
-    half = con.execute("SELECT count(*) // 2 + 1 FROM d_day WHERE requests > 0").fetchone()[0]
+    full = con.execute(f"SELECT count(*) FROM (SELECT sum(n) AS n FROM d_hist GROUP BY day QUALIFY sum(n) >= least({FULL_DAY}, {FULL_SHARE} * max(sum(n)) OVER ()))").fetchone()[0]
+    half = full // 2 + 1 if full >= MIN_DAYS else 1
     con.execute(f"CREATE OR REPLACE TEMP TABLE b_peak AS SELECT kind, a, b, max(peak) AS peak, max(one) AS one, min(day) AS first, coalesce(max(peak, {half})[{half}], 0) AS usual FROM d_peak GROUP BY kind, a, b")
     con.execute("CREATE OR REPLACE TEMP TABLE b_newest AS SELECT fam, max(major) AS major FROM names WHERE ua IN (SELECT a FROM b_peak WHERE kind = 'ua') GROUP BY fam")
     peak = con.execute("""SELECT coalesce(min(n), 0) FROM (SELECT n, sum(sum(windows)) OVER (ORDER BY n) / sum(sum(windows)) OVER () AS upto FROM d_visit GROUP BY n) WHERE upto >= 0.999""").fetchone()[0]
@@ -171,7 +177,7 @@ def build_baseline(con, day, events="events", again_from=None, bursts=()):
     def share(x):
         return float(x / n) if n else 0.0
 
-    return {"client_peak": float(peak), "error_rate": share(bad), "days": round((z - a) / DAY, 1) if n else 0.0, "requests": int(n), "ja4_share": share(ja4), "asn_share": share(asn), "day": day}
+    return {"client_peak": float(peak), "error_rate": share(bad), "days": min(round((z - a) / DAY, 1), float(full)) if n else 0.0, "requests": int(n), "ja4_share": share(ja4), "asn_share": share(asn), "day": day}
 
 
 # True when a browser name claims a newer version than any seen last week. Its fingerprint may be new for that reason alone.
@@ -249,8 +255,7 @@ def over_longer(con, start, end, base, p, events):
     page, name = "b.a = h.method AND b.b = h.tmpl", "b.a = h.fam"
     # One person can send many forms at work, so a name needs many visitors. The busiest hour of its whole family counts, so an update is not new.
     todo = [(HOUR, TEN, "method_tmpl", f"b.kind = 'hour' AND {page}", p["posts_from"], 1), (HOUR, TEN, "ua", f"b.kind = 'fam_hour' AND {name}", p["posts_from"], p["crowd_from"])]
-    # Three days in a row always hold a working day, so fewer can't show how busy a page gets.
-    if base["days"] >= 3:
+    if base["days"] >= MIN_DAYS:
         todo.append((DAY, HOUR, "method_tmpl", f"b.kind = 'day' AND {page}", p["day_from"], 1))
     made, flags = None, []
     for long, step, kind, before, least, people in todo:

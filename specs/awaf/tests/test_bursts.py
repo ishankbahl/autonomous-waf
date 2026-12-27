@@ -5,7 +5,7 @@ import duckdb
 import pytest
 from conftest import CHROME, DAY, tls_scan, tls_site
 
-from awaf import rules, run
+from awaf import detect, rules, run
 
 USUAL = CHROME.format(140)
 HOUR = timedelta(hours=1)
@@ -83,6 +83,30 @@ def test_requests_without_a_browser_name_do_not_count_as_covered():
 def forms(n, clients, day=0):
     """A burst of forms from visitors who send one or two each, on a page where people sign in every hour."""
     return [(ts, client, ua, "POST", "/signin", 200, None) for ts, client, ua, *_ in tls_scan(USUAL, None, n=n, clients=clients, at=DAY + day * 24 * HOUR + 5 * HOUR)]
+
+
+def thin(extra, days, tiny):
+    """A log of so many days, and on the first ones only one request by a tool was written down."""
+    con = tls_site(extra, history_days=days, tls="NULL")
+    con.execute("DELETE FROM events WHERE ts < ? AND ts > time_bucket(INTERVAL 1 DAY, ts)", [DAY - timedelta(days=days - tiny)])
+    con.execute("UPDATE events SET ua = 'curl/8.0' WHERE ts < ?", [DAY - timedelta(days=days - tiny)])
+    return con
+
+
+# Traces: AWAF-BASELINE
+def test_one_day_with_far_more_requests_leaves_the_other_days_as_history():
+    con = tls_site([], tls="NULL")
+    con.execute(f"INSERT INTO events SELECT e.* REPLACE (ts + INTERVAL (i) SECOND AS ts) FROM events e, range(30) t(i) WHERE ts >= TIMESTAMP '{DAY - timedelta(days=3)}' AND ts < TIMESTAMP '{DAY - timedelta(days=2, hours=1)}'")
+    assert detect.build_baseline(con, DAY)["days"] == 7
+
+
+# Traces: AWAF-BASELINE
+@pytest.mark.parametrize("days, tiny", [(2, 1), (3, 1), (4, 2), (7, 4), (7, 6)])
+def test_days_with_hardly_any_requests_are_not_history(days, tiny):
+    readers = [(DAY + 5 * HOUR + timedelta(seconds=10 * i), f"10.7.0.{i}", USUAL, "GET", ("/", "/search", f"/item/{9000 + i}")[i % 3], 200, None) for i in range(60)]
+    assert run.run(thin(readers, days, tiny), DAY, 1) == []
+    assert detect.build_baseline(thin([], days, tiny), DAY)["days"] == days - tiny
+    assert run.run(thin(tls_scan(USUAL, None), days, tiny), DAY, 1)
 
 
 # Traces: AWAF-SPREAD
