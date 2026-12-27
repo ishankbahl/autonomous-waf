@@ -640,7 +640,8 @@ Behind Cloudflare or CloudFront, every request reaches the firewall from the pro
 **Verification:** test
 
 **Acceptance criteria:**
-- An attack that uses a common browser name but its own fingerprint gets a rule on that fingerprint.
+- An attack that uses a common browser name but its own fingerprint gets a rule on that fingerprint, unless its visitors look like readers.
+- They look like readers when 12 or more of them send fewer than 10 requests each and get normal answers (AWAF-SPREAD). A new browser that opens a new page looks the same, so this gets an alert with a note, and no rule. The rule comes back when they send 10 requests each or when their requests fail.
 - A fingerprint that normal visitors use is never a rule.
 - Fingerprints are ignored until the 7 days of history have them.
 

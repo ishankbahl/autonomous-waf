@@ -1,6 +1,7 @@
 # Attacks that copy a normal browser name but not its connection fingerprint (2026-12-25)
 from datetime import timedelta
 
+import pytest
 from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
 
 from awaf import detect, rules, run
@@ -21,7 +22,7 @@ def test_same_attack_without_fingerprints_has_no_safe_rule():
     alerts = run.run(tls_site(tls_scan(CHROME.format(140), None, n=240, clients=120, path=lambda i: f"/item/{i}"), tls="NULL"), DAY, 1)
     assert alerts and all(a.rule is None for a in alerts)
     scan = run.run(tls_site(tls_scan(CHROME.format(140), None), tls="NULL"), DAY, 1)
-    assert scan and all(a.rule is None or a.rule.ja4 is None for a in scan)
+    assert [a.rule for a in scan] == [rules.Rule(parts=(("ends", ".php"),))]
 
 
 # Traces: AWAF-PIECES
@@ -36,7 +37,7 @@ def test_browser_fingerprint_is_never_a_rule():
     alerts = run.run(tls_site(tls_scan(CHROME.format(140), BROWSER_TLS, n=240, clients=120, path=lambda i: f"/item/{i}")), DAY, 1)
     assert alerts and all(a.rule is None for a in alerts)
     scan = run.run(tls_site(tls_scan(CHROME.format(140), BROWSER_TLS)), DAY, 1)
-    assert scan and all(a.rule is None or a.rule.ja4 is None for a in scan)
+    assert [a.rule for a in scan] == [rules.Rule(parts=(("ends", ".php"),))]
 
 
 # Traces: AWAF-FLAG
@@ -60,13 +61,18 @@ def test_claiming_a_new_browser_version_blocks_the_fingerprint_rule_only():
 
 # Traces: AWAF-JA4
 def test_fingerprint_alone_is_not_enough_when_nothing_failed():
-    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=700, path=lambda i: "/search", status=200))
+    for n, clients in ((400, 40), (700, 60)):
+        con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=n, clients=clients, path=lambda i: "/search", status=200))
+        assert [a.rule for a in run.run(con, DAY, 1)] == [rules.Rule(ua=CHROME.format(140), ja4=TOOL_TLS)]
+
+
+# Traces: AWAF-JA4, AWAF-SPREAD
+@pytest.mark.parametrize("status, rule", [(200, None), (404, rules.Rule(ja4=TOOL_TLS)), (403, rules.Rule(ja4=TOOL_TLS))])
+def test_visitors_with_few_requests_each_get_a_fingerprint_rule_only_when_they_fail(status, rule):
+    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=400, path=lambda i: "/search", status=status))
     alerts = run.run(con, DAY, 1)
-    assert len(alerts) == 1 and alerts[0].rule.ja4 == TOOL_TLS
-    assert alerts[0].rule.ua or alerts[0].rule.paths
-    # With fewer than ten requests from each visitor they may be readers.
-    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=400, path=lambda i: "/search", status=200))
-    assert [a.advice for a in run.run(con, DAY, 1)] == [None]
+    assert [(a.flag.kind, a.rule, a.limit) for a in alerts] == [("ja4", rule, None)]
+    assert rule or "check that first" in alerts[0].notes[0]
 
 
 # Traces: AWAF-JA4
