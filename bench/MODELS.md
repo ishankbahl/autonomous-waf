@@ -54,3 +54,17 @@ A logistic regression on the three answers and model 1's score. No weight can be
 - **Only one planted text** was tried, and it made the reviewers more suspicious, not less.
 - **No JA4.** Neither model has seen a burst found by connection fingerprint.
 - **Password guessing by one visitor** scores close to model 1's cutoff, so it is the first thing a stricter cutoff would lose.
+
+## Practice on harmless busy moments
+A busy moment is made-up harmless traffic on a real log, such as an app update, a partner's new tool or a class that opens one page. It counts as held back only when none of its bursts is sent as an attack.
+
+| Practice round | What changed before it | Held back |
+|---|---|---|
+| 1 | Nothing | 5 of 10 |
+| 2 | A burst whose attack case is weak is never confirmed. Same answers as round 1, decided again | 7 of 10 |
+| 3 | The reviewers see how the visitors behaved. 14 more moments | 20 of 24 |
+
+- **These are practice numbers.** The wording and the rules were changed after reading the answers, so they say little about new moments. The final moments are a separate set, locked by its hash in `bench/busy.py` and asked once.
+- **The rounds can't be compared.** The detector changed between round 2 and round 3, so the reviewers saw other bursts.
+- A sale, a new page and a newsletter each give 16 to 18 bursts. No whole moment of these three kinds was asked in round 3, so the 24 leave them out.
+- Three of the four that were still sent in round 3 are a customer's own export: one visitor who reads numbered pages one by one. That is also what stolen data looks like.

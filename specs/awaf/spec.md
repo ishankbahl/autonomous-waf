@@ -482,6 +482,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 
 **Acceptance criteria:**
 - A result measured on older code is refused, and the command to run again is named.
+- Code counts as older when any file the result depends on has changed, data files too.
 - Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
 - False alarms are shown two ways: the ones that send a message, and those plus the small bursts that are only listed. The mark is held against the higher number.
 - `python tools/rename.py <name>` gives the project a new name. The command still runs, and results measured before the rename stay valid. A result still goes out of date when anything but the name changes.

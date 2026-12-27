@@ -11,9 +11,9 @@ sys.path.insert(0, str(ROOT))
 from awaf import claude_code, detect, model, review, run
 from bench import ai_review, score
 from bench.asking import Answers
-from tools import evidence
+from tools import evidence, prove
 
-COVERS = ("awaf/review.py", "awaf/model.py", "awaf/models.json", "awaf/detect.py", "awaf/rules.py", "awaf/run.py", "awaf/store.py", "bench/old_bursts.py", "bench/score.py", "bench/ai_review.py", "bench/asking.py")
+COVERS = (*prove.REVIEWERS, "bench/old_bursts.py", "bench/score.py", "bench/ai_review.py", "bench/asking.py")
 SAME = ("time_utc", "requests", "different_visitors", "different_networks", "different_pages")
 # Every mark is off, so each group of requests in the window is counted and none is judged.
 EVERY = {"surge": 0, "surge_from": 0, "threshold": -1e9}

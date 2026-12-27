@@ -20,9 +20,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "specs/awaf/tests")]
 
 import evidence  # noqa: E402
+import prove  # noqa: E402
 
 PAGE = ROOT / "docs" / "NETWORK.md"
-COVERS = ("awaf/*.py", "awaf/models.json", "docs/NETWORK.md", "tools/network_calls.py", "specs/awaf/tests/fake_aws.py", "uv.lock")
+COVERS = (*prove.PROGRAM, "docs/NETWORK.md", "tools/network_calls.py", "specs/awaf/tests/fake_aws.py", "uv.lock")
 # Made-up names for the places a person sets up, and what the page calls them.
 YOURS = {"hook.example.com": "<your https address>", "mail.example.com": "<your mail server>", "proxy.example.com": "<your proxy>", "this-computer": "<this computer's own name>"}
 PARTS = {"<region>": r"[a-z]{2}(-[a-z]+)+-\d", "<bucket>": r"[a-z0-9][a-z0-9.-]+"}

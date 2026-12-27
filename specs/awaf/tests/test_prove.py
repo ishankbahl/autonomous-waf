@@ -1,7 +1,9 @@
 # Traces: AWAF-PROOF
 import argparse
+import ast
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import urllib.error
@@ -168,3 +170,35 @@ def test_a_draft_with_an_empty_gap_is_not_done(tmp_path):
     (tmp_path / "post-3.md").write_text("It caught {{caught}} of them.\n", encoding="utf-8")
     with pytest.raises(prove.NotYet, match="post-3.md"):
         prove.i_launch(args)
+
+
+def needed(*names):
+    """These awaf modules, with every awaf module they import and every packaged file they name."""
+    root = evidence.ROOT / "awaf"
+    files = {p.name: p for p in root.rglob("*.*") if "__pycache__" not in p.parts}
+    seen, todo = set(), [root / n for n in names]
+    while todo:
+        path = todo.pop()
+        if path in seen or not path.exists():
+            continue
+        seen.add(path)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if path.suffix == ".py" else ():
+            if isinstance(node, ast.ImportFrom) and node.module == "awaf":
+                todo += [root / f"{a.name}.py" for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("awaf."):
+                todo.append(root / (node.module[5:] + ".py"))
+            elif isinstance(node, ast.Constant) and re.fullmatch(r"[\w/-]+\.(json|txt|css|js|parquet)", str(node.value)):
+                todo += [files[n] for n in [node.value.split("/")[-1]] if n in files]
+    return seen
+
+
+@pytest.mark.parametrize(("part", "modules"), [("DETECTOR", ["run.py"]), ("REVIEWERS", ["review.py", "run.py"]), ("PROGRAM", ["cli.py"])])
+def test_a_change_to_any_file_a_result_depends_on_makes_it_old(part, modules):
+    held = set(evidence.files(getattr(prove, part)))
+    assert sorted(p.name for p in needed(*modules) - held) == []
+
+
+@pytest.mark.parametrize(("script", "part"), [("bench/busy.py", "REVIEWERS"), ("bench/old_bursts.py", "REVIEWERS"), ("bench/measure.py", "DETECTOR"), ("tools/broken_files.py", "PROGRAM"), ("tools/network_calls.py", "PROGRAM")])
+def test_each_script_that_saves_a_result_uses_the_same_list(script, part):
+    text = (evidence.ROOT / script).read_text(encoding="utf-8")
+    assert re.search(rf"^COVERS = .*\*prove\.{part}\b", text, re.MULTILINE)

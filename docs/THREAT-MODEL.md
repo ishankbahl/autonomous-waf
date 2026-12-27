@@ -90,6 +90,17 @@ Not covered at all: somebody who already controls your own account on your compu
 
 **Not covered:** reviewers who are fooled can hold a message back. The burst is then only in the report and in the daily message. We tried one planted text on 59 attacks, and none was held back (`bench/RESULT.md`). It was an obvious text. A clever one may work. If this worries you, run without the AI: then every burst is sent.
 
+The counts can be faked too. The reviewers see how the visitors behaved, and an attacker who knows which counts can shape them:
+
+| What the reviewers see | How to fake it |
+|---|---|
+| How many different browser names, and how many of them the site saw before | Use one or two names that many real visitors have |
+| How much of what they asked for was pictures, styles or scripts | Load those files as well. It costs only traffic |
+| How many were refused and then got in | Needs passwords that work, for several visitors |
+| Requests from each visitor | Spread the same work over more addresses |
+
+The reviewers are told that each count can be faked and that no single one settles it. One gap stays open on purpose. Somebody who copies pages slowly, from ten addresses or fewer on one or two networks, only reads pages that work and does no other harm, looks the same as a customer's own export. That burst is in the daily message and the report, but no message is sent at once.
+
 Private text can also reach the AI. Addresses, emails, long numbers and random codes are blanked out (`test_private_looking_text_does_not_go_to_the_reviewers`), but a name in a page address is not recognized.
 
 ### The messages
