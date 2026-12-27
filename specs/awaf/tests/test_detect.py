@@ -1,6 +1,7 @@
 # What the arithmetic flags, what it leaves alone, and what counts as normal (2026-12-27)
 from datetime import timedelta
 
+import pytest
 from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
 
 from awaf import detect, rules, run
@@ -124,6 +125,28 @@ def test_a_tool_that_loads_the_form_before_and_a_page_after_each_try_is_still_gu
 def test_slow_guessing_that_goes_on_for_hours_is_one_alert():
     found = run.run(tls_site(slowly(240, 40, 240), tls="NULL"), DAY, 1)
     assert len(found) == 1 and len(found[0].again) > 20
+
+
+# Traces: AWAF-ONE-ALERT
+def test_a_run_over_another_table_reads_only_that_table():
+    bursts = tls_scan("tool/1", None, at=DAY + 2 * HOUR) + slowly(240, 40, 240)
+    con = tls_site(bursts, tls="NULL")
+    seen = [[(a.flag.keys, a.flag.window, a.advice, len(a.again)) for a in run.run(con, DAY, 1)]]
+    con.execute("ALTER TABLE events RENAME TO busy")
+    for other in ("SELECT * FROM busy LIMIT 0", "SELECT * FROM busy WHERE client LIKE '10.1.%'"):
+        con.execute(f"CREATE OR REPLACE TABLE events AS {other}")
+        seen.append([(a.flag.keys, a.flag.window, a.advice, len(a.again)) for a in run.run(con, DAY, 1, events="busy")])
+    assert len(seen[0]) == 2 and seen[1] == seen[0] and seen[2] == seen[0]
+
+
+# Traces: AWAF-ONE-ALERT
+@pytest.mark.parametrize("history_days", [0, 1, 7])
+def test_a_site_without_answer_codes_or_a_past_week_still_gets_its_alerts(history_days):
+    rows = tls_scan("tool/1", None, at=DAY + 2 * HOUR) + slowly(240, 40, 240)[len(signing_in(0, 1)) if history_days < 7 else 0:] + day_by_day([1152], None)
+    con = tls_site(rows, history_days=history_days, tls="NULL")
+    con.execute("UPDATE events SET status = NULL")
+    found = run.run(con, DAY, 1)
+    assert "tool/1" in {a.flag.keys.get("ua") for a in found}
 
 
 # Traces: AWAF-SLOW

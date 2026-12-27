@@ -79,7 +79,7 @@ def fastest(flag):
 def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
     alerts_that_count = [a for a in alerts if not a.held or covers(a, f)]
     drafted = [a for a in alerts_that_count if a.advice and f.window - a.flag.window <= timedelta(days=detect.BASE_DAYS)]
-    earlier = covering(con, f, drafted) or going_on(con, f, alerts_that_count, events) or repeated(f, alerts_that_count)
+    earlier = covering(con, f, drafted, events) or going_on(con, f, alerts_that_count, events) or repeated(f, alerts_that_count)
     if earlier and any(covers(a, f, bigger) for a in alerts if a is earlier or a.older is earlier):
         earlier.again.append(f)
         return None
@@ -91,16 +91,16 @@ def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
     limit = advice if isinstance(advice, rules.Limit) else None
     a = Alert(f.window + timedelta(minutes=10), f, None if limit else advice, rep, base["days"], limit=limit)
     if a.rule is None:
-        a.older = covering(con, f, [x for x in alerts_that_count if x.advice])
+        a.older = covering(con, f, [x for x in alerts_that_count if x.advice], events)
     alerts.append(a)
     return a
 
 
 # The earlier alert whose rule or limit handles most of this burst, when the ones so far already handle nearly all of it.
-def covering(con, flag, drafted):
+def covering(con, flag, drafted, events):
     if not drafted:
         return None
-    rules.suspects(con, flag)
+    rules.suspects(con, flag, events)
     parts = [rules.handled(a.advice) for a in drafted]
     vals = [v for _, vs in parts for v in vs]
     hit = " OR ".join(s for s, _ in parts)
@@ -110,7 +110,7 @@ def covering(con, flag, drafted):
 
 
 # The alert that already has most of the requests of a longer burst.
-def going_on(con, flag, alerts, events="events"):
+def going_on(con, flag, alerts, events):
     if not flag.since:
         return None
     near = [(a, g) for a in alerts for g in (a.flag, *a.again) if (g.since or g.window) <= flag.window and g.window >= flag.since]
