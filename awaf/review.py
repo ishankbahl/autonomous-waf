@@ -154,12 +154,16 @@ def claude():
     return anthropic.Anthropic(timeout=60, max_retries=1)
 
 
+def request(role, data, name=MODEL):
+    # In the order the Anthropic library sends them, so `awaf questions` can show the same text.
+    return {
+        "max_tokens": 2000, "messages": [{"role": "user", "content": json.dumps(data, ensure_ascii=True)}], "model": name,
+        "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema(role)}}, "system": PROMPTS[role],
+    }
+
+
 def ask_api(role, data, name=MODEL):
-    reply = claude().messages.create(
-        model=name, max_tokens=2000, system=PROMPTS[role],
-        messages=[{"role": "user", "content": json.dumps(data, ensure_ascii=True)}],
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema(role)}},
-    )
+    reply = claude().messages.create(**request(role, data, name))
     if reply.stop_reason != "end_turn":
         raise NoAnswer("Claude gave no usable answer")
     return json.loads(next(b.text for b in reversed(reply.content) if b.type == "text"))

@@ -1,0 +1,93 @@
+{
+ "part": "final1",
+ "seed": 20261227,
+ "tools": [
+  "API key guesser, name not recorded",
+  "ChatGPT-User",
+  "Claude-User",
+  "Google-Extended",
+  "Mozilla only, no browser name [flypaper]",
+  "Nmap Scripting Engine",
+  "Python-urllib",
+  "SecurityResearch",
+  "Software Security Research",
+  "TLM-Audit-Scanner",
+  "attack text as User-Agent [flypaper]",
+  "browser name: Chrome [flypaper]",
+  "browser name: Chrome [vps]",
+  "browser name: Edge [flypaper]",
+  "browser name: Opera [vps]",
+  "browser name: Samsung Internet [flypaper]",
+  "browser name: Samsung Internet [vps]",
+  "crawler name: Amazonbot",
+  "crawler name: GPTBot",
+  "crawler name: WebCrawler",
+  "fasthttp",
+  "intex-v2-check",
+  "l9scan",
+  "moderate web bot (dataset name)",
+  "no User-Agent [flypaper]",
+  "no User-Agent [vps]",
+  "pathscan",
+  "python-httpx",
+  "web address as User-Agent [flypaper]"
+ ],
+ "attacks": 92,
+ "sites": {
+  "shop": {
+   "first": "2020-01-13T00:00:00",
+   "begin": "2020-01-20T00:00:00",
+   "end": "2020-02-10T00:00:00",
+   "requests": {
+    "attack": 26390,
+    "probe": 196,
+    "scanner": 44,
+    "normal": 4994315
+   },
+   "sha256": "11042248cc14f0e4cbb7b1227d020a4319099748d5af028103e68ee3e3267648",
+   "attacks": 32
+  },
+  "homepage": {
+   "first": "2026-04-13T00:00:00",
+   "begin": "2026-04-20T00:00:00",
+   "end": "2026-07-13T00:00:00",
+   "requests": {
+    "normal": 178323,
+    "probe": 615,
+    "scanner": 50516,
+    "attack": 40151
+   },
+   "sha256": "ed0e60aecc1c28561c28385c1d4878aa8627b38029c065b889f72a43777d0271",
+   "attacks": 32
+  },
+  "students": {
+   "first": "2018-07-31T00:00:00",
+   "begin": "2018-08-07T00:00:00",
+   "end": "2018-08-15T00:00:00",
+   "requests": {
+    "scanner": 162,
+    "attack": 9233,
+    "normal": 18225967
+   },
+   "sha256": "3433a2d8396447f6d43bb1bd6a9c228447bca18f82e29724b7b850921e7073ba",
+   "attacks": 28
+  },
+  "registry": {
+   "first": "2017-07-11T00:00:00",
+   "begin": "2017-07-18T00:00:00",
+   "end": "2017-07-26T00:00:00",
+   "requests": {
+    "normal": 4929655
+   },
+   "sha256": "71eea0a3908c7efc2b795a01d9904a2889093578d965aabec535a465b67e0ef4",
+   "attacks": 0
+  }
+ },
+ "campaigns_sha256": "209d9c3be74ddd7cb47ce9a30ac559c5f15b610c962bbe02db79556df4aae637",
+ "tools_in_benchmark": 97,
+ "tools_a_side": {
+  "final1": 32,
+  "final2": 31,
+  "tune": 34
+ }
+}

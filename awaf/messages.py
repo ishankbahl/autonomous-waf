@@ -64,6 +64,10 @@ STOPS = {
     "no_claude_code": ("`--claude-code` needs the Claude Code program, and it is not on this computer.", "Install it (https://code.claude.com/docs/en/setup), run `claude` once to sign in, or run without `--claude-code`."),
     "no_claude_code_sign_in": ("Claude Code is not signed in on this computer.", "Run `claude auth login`, or run without `--claude-code`."),
     "old_claude_code": ("The Claude Code on this computer did not answer as expected, most likely because it is an older version.", "Run `claude update`, or run without `--claude-code`."),
+    "bedrock_name_model": ("In {region}, Amazon Bedrock only has {model} in a version that can answer in any AWS region in the world, so awaf does not pick it for you.", "If that is fine, add `--bedrock-model global.{model}`. If the questions have to stay in the US or Canada, use `--bedrock` with one of these: {regions}."),
+    "bedrock_not_claude": ("{model} is not the name of a Claude model on Amazon Bedrock.", "Use a model ID with `anthropic.` in it, or the ARN of an inference profile, or leave out `--bedrock-model`."),
+    "bedrock_other_region": ("{model} is not in {region}.", "Give `--bedrock` the region that is in the ARN, or leave out `--bedrock-model`."),
+    "bedrock_other_account": ("You are signed in to AWS account {now}, but the AI questions were set up for account {account}. Nothing was sent.", "Sign in to {account}, or use the profile for it: `--profile NAME`."),
     "no_ai": ("The AI reviewers need an extra package that is not installed.", "Run the install command again with `--with anthropic` added, or run without `--ai`."),
 }
 

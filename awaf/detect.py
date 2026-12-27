@@ -137,7 +137,7 @@ def merge(con, flags):
             if taken:
                 seen = " OR ".join(f"({where(t.keys)[0]})" for t in taken)
                 seen_vals = [v for t in taken for v in t.keys.values()]
-                overlap = con.execute(f"SELECT avg(({seen})::INT) FROM cur WHERE w = ? AND {cond}", seen_vals + [w] + vals).fetchone()[0]
+                overlap = con.execute(f"SELECT avg(coalesce({seen}, false)::INT) FROM cur WHERE w = ? AND {cond}", seen_vals + [w] + vals).fetchone()[0]
                 if overlap >= 0.5:
                     continue
             taken.append(f)
@@ -154,7 +154,7 @@ def fold(con, w, group, taken):
             if f.kind == "client" or any(f is t for t in taken) or f.n <= max(t.n for t in taken):
                 continue
             cond, vals = where(f.keys)
-            sel = ", ".join(f"avg(({cond})::INT) FILTER ({c})" for c, _ in parts)
+            sel = ", ".join(f"avg(coalesce({cond}, false)::INT) FILTER ({c})" for c, _ in parts)
             shares = con.execute(f"SELECT {sel} FROM cur WHERE w = ?", [x for _, vs in parts for x in vals + vs] + [w]).fetchone()
             inside = [t for t, share in zip(taken, shares) if share >= 0.8]
             if len(inside) >= FOLD_FROM and (best is None or (len(inside), f.score) > (len(best[1]), best[0].score)):

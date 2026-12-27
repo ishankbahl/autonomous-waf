@@ -1,0 +1,298 @@
+# Scores our tool and the simple methods on one part of the benchmark (2026-12-27)
+import argparse
+import hashlib
+import json
+import pathlib
+import time
+from datetime import datetime, timedelta
+
+from awaf import detect, model, store
+from awaf import run as runner
+from bench import parts, simple
+from tools import evidence
+from tools.prove import difference, missed_marks
+
+HALF = 0.5
+TRIES = parts.ROOT / "bench/tries"
+COVERS = [*("awaf/" + n for n in ("detect.py", "rules.py", "store.py", "model.py", "models.json", "run.py")), "bench/final/*.json"]
+
+
+def load(part, site, ja4=True, memory="7GB", threads=4):
+    con = store.connect(memory=memory, threads=threads)
+    con.execute(f"CREATE TABLE mixed AS SELECT * FROM '{(parts.DATA / 'parts' / part / site).as_posix()}.parquet' ORDER BY ts")
+    # The tool only ever sees this view, which has no labels.
+    con.execute("CREATE VIEW events AS SELECT * EXCLUDE (label)" + ("" if ja4 else " REPLACE (NULL::VARCHAR AS ja4)") + " FROM mixed")
+    return con
+
+
+def ident(flag):
+    return flag.window, tuple(sorted((k, str(v)) for k, v in flag.keys.items()))
+
+
+def origin(con, flag):
+    """What a burst really was: the attack, scanner or normal traffic that at least half of its requests belong to."""
+    cond, vals = flag.sql() if hasattr(flag, "sql") else detect.where(flag.keys)
+    rows = con.execute(f"SELECT label, count(*) FROM mixed WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY 1",
+                       [getattr(flag, "since", flag.window), flag.window + timedelta(minutes=10), *vals]).fetchall()
+    total = sum(n for _, n in rows)
+    real = sum(n for label, n in rows if label in ("scanner", "probe"))
+    label, n = max(((label, n) for label, n in rows if label not in (None, "scanner", "probe")), key=lambda x: x[1], default=(None, 0))
+    return label if n and n >= HALF * total else "scanner" if real and real >= HALF * total else None
+
+
+def counted(limit):
+    """The requests in a rate limit's scope, each with how many its visitor had sent within the limit's minutes."""
+    cond, vals = limit.sql()
+    return f"""SELECT label, good_bot, ts, rid, client, count(*) OVER (PARTITION BY client ORDER BY ts
+        RANGE BETWEEN INTERVAL {int(limit.minutes)} MINUTE PRECEDING AND CURRENT ROW) AS n FROM mixed WHERE {cond}""", vals
+
+
+def matched(con, alert):
+    """How many requests of each attack the suggested rule counts, or the suggested rate limit stops."""
+    if alert.rule:
+        cond, vals = alert.rule.sql()
+        return dict(con.execute(f"SELECT label, count(*) FROM mixed WHERE {simple.ATTACK} AND {cond} GROUP BY 1", vals).fetchall())
+    rows, vals = counted(alert.limit)
+    return dict(con.execute(f"SELECT label, sum(k) FROM (SELECT label, client, count(*) AS k, max(n) AS most FROM ({rows}) WHERE {simple.ATTACK} GROUP BY 1, 2) WHERE most > ? GROUP BY 1",
+                            [*vals, alert.limit.most]).fetchall())
+
+
+def collect(con, alert):
+    """Notes every request a suggestion would have hit from the moment it was made."""
+    if alert.rule:
+        cond, vals = alert.rule.sql()
+        con.execute(f"INSERT INTO hits SELECT rid, label, good_bot FROM mixed WHERE ts >= ? AND {cond}", [alert.at, *vals])
+    else:
+        rows, vals = counted(alert.limit)
+        con.execute(f"INSERT INTO hits SELECT rid, label, good_bot FROM ({rows}) WHERE ts >= ? AND n > ?", [*vals, alert.at, alert.limit.most])
+
+
+def ours(part, site, camps, ja4, params):
+    """Runs the tool over one site with the AI off and labels every alert it makes."""
+    began = time.time()
+    _, begin, end = parts.window(site, part.removeprefix("stages-"))
+    con = load(part, site, ja4)
+    alerts = runner.run(con, begin, (end - begin).days, params)
+    size = {c["id"]: c["planted"] for c in camps}
+    start = {c["id"]: datetime.fromisoformat(str(c["start"])) for c in camps}
+    con.execute("CREATE TEMP TABLE hits (rid BIGINT, label VARCHAR, good_bot BOOLEAN)")
+    seen, rows, done = {}, [], {}
+    for a in alerts:
+        flags = [a.flag, *getattr(a, "stages", [])]
+        for f in flags:
+            if ident(f) not in seen:
+                seen[ident(f)] = origin(con, f)
+        got = {}
+        if a.rule or getattr(a, "limit", None):
+            key = str((a.rule or a.limit).sql()) + ("" if a.rule else f"{a.limit.minutes} {a.limit.most}")
+            if key not in done:
+                done[key] = matched(con, a)
+                collect(con, a)
+            # An older rule still counts, but a rule made for something else after the attack began does not.
+            chain = (seen[ident(a.flag)] or "").split("/")[0]
+            got = {x: n for x, n in done[key].items() if x.split("/")[0] == chain or a.at <= start[x]}
+        rows.append({"at": str(a.at), "kind": a.flag.kind, "keys": {k: str(v) for k, v in a.flag.keys.items()}, "n": a.flag.n, "score": round(a.flag.score, 2),
+                     "first": round(model.first(a.flag), 3), "ids": [str(ident(f)) for f in flags], "origins": [seen[ident(f)] for f in flags],
+                     "rule": a.rule.as_dict() if a.rule else None, "limit": str(a.limit) if getattr(a, "limit", None) else None, "covers": got})
+    normal, bots = con.execute("SELECT count(*) FILTER (NOT good_bot), count(*) FILTER (good_bot) FROM mixed WHERE label IS NULL AND ts >= ? AND ts < ?", [begin, end]).fetchone()
+    hit, bots_hit = con.execute("SELECT count(DISTINCT rid) FILTER (NOT good_bot), count(DISTINCT rid) FILTER (good_bot) FROM hits WHERE label IS NULL").fetchone()
+    stopped = dict(con.execute(f"SELECT label, count(DISTINCT rid) FROM hits WHERE {simple.ATTACK} GROUP BY 1").fetchall())
+    caught = sorted({x for r in rows for x, n in r["covers"].items() if n >= HALF * size[x]})
+    return {"site": site, "days": (end - begin).days, "requests": normal, "hit": hit, "bots": bots, "bots_hit": bots_hit, "alerts": rows, "caught": caught,
+            "alerted": sorted({r["origins"][0] for r in rows} & set(size)), "stopped": {x: stopped.get(x, 0) / n for x, n in size.items()},
+            "false_alarms": sum(r["origins"][0] is None for r in rows), "scanner_alerts": sum(r["origins"][0] == "scanner" for r in rows), "seconds": round(time.time() - began)}
+
+
+def simple_site(part, site, one_setting):
+    _, begin, end = parts.window(site, part)
+    return site, simple.score(simple.load(part, site, threads=4), begin, end, one_setting)[0]
+
+
+def rivals(part, sites):
+    """The simple methods on this part, kept on disk so that tuning our side does not run them again."""
+    kept = parts.DATA / "parts" / part / "simple.json"
+    used = [parts.ROOT / "bench/simple.py", simple.SETTINGS, parts.DATA / "parts" / part / "campaigns.json"]
+    stamp = hashlib.sha256(b"".join(p.read_bytes() for p in used)).hexdigest()
+    if not kept.exists() or json.loads(kept.read_text())["stamp"] != stamp:
+        one_setting = json.loads(simple.SETTINGS.read_text())["one_setting"]
+        found = dict(parts.side_by_side(simple_site, [(part, s, one_setting) for s in sites]))
+        kept.write_text(json.dumps({"stamp": stamp, "sites": found}))
+    return json.loads(kept.read_text())["sites"]
+
+
+def camps_of(part):
+    return json.loads((parts.DATA / "parts" / part / "campaigns.json").read_text(encoding="utf-8"))
+
+
+def run_ours(part, sites, ja4, params):
+    camps = camps_of(part)
+    return parts.side_by_side(ours, [(part, s, [c for c in camps if c["site"] == s], ja4, params) for s in sites])
+
+
+def tool_rows(camps, mine, theirs):
+    """One row for each tool, and one for each tool on each site."""
+    caught = {x for m in mine for x in m["caught"]}
+    names = list(next(iter(theirs.values())))
+    live = {None: {x: share for m in mine for x, share in m["stopped"].items()}, **{n: {x: share for s in theirs.values() for x, share in s[n]["stopped"].items()} for n in names}}
+    by_simple = {name: {x for s in theirs.values() for x in s[name]["caught"]} for name in names}
+
+    def rows(key):
+        held = {}
+        for c in camps:
+            held.setdefault(key(c), []).append(c)
+        return [{"site": ", ".join(sorted({c["site"] for c in cs})), "tool": cs[0]["tool"], "kind": ", ".join(sorted({c["kind"] for c in cs})), "attacks": len(cs),
+                 "ours": sum(c["id"] in caught for c in cs) / len(cs), "simple": {n: sum(c["id"] in got for c in cs) / len(cs) for n, got in by_simple.items()},
+                 "stopped": {n or "ours": round(sum(got.get(c["id"], 0) for c in cs) / len(cs), 4) for n, got in live.items()}}
+                for _, cs in sorted(held.items())]
+    any_simple = set().union(*by_simple.values())
+    return rows(lambda c: (c["tool"],)), rows(lambda c: (c["tool"], c["site"])), {"ours only": len(caught - any_simple), "simple only": len(any_simple - caught), "both": len(caught & any_simple),
+                                                                                   "neither": len(camps) - len(caught | any_simple)}
+
+
+def stage_lines(camps, mine):
+    """The lines about attacks in several stages. Each is (count, of) against a mark set before any tuning."""
+    size = {c["id"]: c["planted"] for c in camps}
+    chains = {}
+    for c in camps:
+        chains.setdefault(c["chain"], []).append(c)
+    many = {k: cs for k, cs in chains.items() if len(cs) > 1}
+    alerts = [r for m in mine for r in m["alerts"]]
+    found = {o for r in alerts for o in r["origins"] if o}
+    caught = {x for m in mine for x in m["caught"]}
+    # Alerts that share a stage belong to one incident.
+    incidents = []
+    for m in mine:
+        groups = []
+        for r in m["alerts"]:
+            members = dict(zip(r["ids"], r["origins"], strict=True))
+            for g in [g for g in groups if g.keys() & members.keys()]:
+                members |= g
+                groups.remove(g)
+            groups.append(members)
+        incidents += groups
+    joined = lost = links = wrong = scanners = 0
+    for g in incidents:
+        kinds = [(o or f"normal {i}").split("/")[0] for i, o in enumerate(g.values())]
+        most = max(set(kinds), key=lambda k: (kinds.count(k), k != "scanner"))
+        if most == "scanner" and set(kinds) == {"scanner"}:
+            scanners += len(kinds) - 1
+            continue
+        links += len(kinds) - 1
+        wrong += len(kinds) - kinds.count(most)
+    traced = {k: cs for k, cs in many.items() if cs[0]["kept"] != "nothing"}
+    for k, cs in traced.items():
+        best = max((len({o for o in g.values() if o and o.split("/")[0] == k}) for g in incidents), default=0)
+        joined += max(best - 1, 0)
+        lost += len(cs) - 1
+    ruled = {k for k, cs in many.items() if any(sum(r["covers"].get(c["id"], 0) for c in cs) >= HALF * sum(size[c["id"]] for c in cs) for r in alerts)}
+    marked = {k: cs for k, cs in many.items() if cs[0]["kept"] in ("everything", "fingerprint and name", "fingerprint", "name")}
+    two = {k for k, cs in marked.items() if any(sum(r["covers"].get(c["id"], 0) >= HALF * size[c["id"]] for c in cs) >= 2 for r in alerts)}
+
+    def share(what):
+        ids = [c["id"] for c in camps if c["what"] == what]
+        return {"count": sum(x in caught for x in ids), "of": len(ids)}
+    stages = [c["id"] for cs in many.values() for c in cs]
+    lines = {
+        "spread-out attacks caught": share("many addresses"),
+        "stages found": {"count": sum(x in found for x in stages), "of": len(stages)},
+        "stages joined": {"count": joined, "of": lost},
+        "wrongly joined": {"count": wrong, "of": links},
+        "multi-stage attacks with a safe rule": {"count": len(ruled), "of": len(many)},
+        "one rule for two or more stages": {"count": len(two), "of": len(marked)},
+    }
+    recorded = [c["id"] for c in camps if c["what"] in ("recorded", "moved apart")]
+    others = {"slow attacks caught": share("slow"), "links between the log's own scanners": {"count": scanners, "of": scanners},
+              "stages of recorded attacks found": {"count": sum(x in found for x in recorded), "of": len(recorded)}}
+    for kept in sorted({cs[0]["kept"] for cs in many.values()}):
+        ks = {k for k, cs in many.items() if cs[0]["kept"] == kept}
+        whole = sum(any({c["id"] for c in chains[k]} <= {o for o in g.values() if o} for g in incidents) for k in ks)
+        others[f"whole attack in one incident, kept {kept}"] = {"count": whole, "of": len(ks)}
+    return lines, others
+
+
+def spread_out(camps, mine):
+    caught = {x for m in mine for x in m["caught"]}
+    ids = [c["id"] for c in camps if c["visitors"] >= 10]
+    return {"count": sum(x in caught for x in ids), "of": len(ids)}
+
+
+def site_rows(mine):
+    keep = ("site", "requests", "hit", "days", "false_alarms", "scanner_alerts", "bots", "bots_hit")
+    return [{k: m[k] for k in keep} for m in mine]
+
+
+def show(rows, sites):
+    names = list(rows[0]["simple"])
+    mean = {n: sum(r["simple"][n] for r in rows) / len(rows) for n in names}
+    best = max(names, key=mean.get)
+    gap, low, high = difference(rows, best)
+    print(f"tools {len(rows)}: ours {sum(r['ours'] for r in rows) / len(rows):.3f}, best simple {mean[best]:.3f} ({best}), difference {gap:+.3f} ({low:+.3f} to {high:+.3f})")
+    print("  requests stopped from the moment it reacts, each tool once:", ", ".join(f"{n} {sum(r['stopped'][n] for r in rows) / len(rows):.3f}" for n in ("ours", best)))
+    for s in sites:
+        print(f"  {s['site']:9} normal hit {s['hit']:6} of {s['requests']:9} = {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day, "
+              f"scanner alerts {s['scanner_alerts'] / s['days']:.2f} a day, known search engines hit {s['bots_hit']} of {s['bots']}")
+    return best
+
+
+def measure(part, params=None):
+    sites = [s for s in parts.SITES if part in parts.SITES[s][1]]
+    camps, theirs = camps_of(part), rivals(part, sites)
+    mine = run_ours(part, sites, False, params)
+    rows, per_site, beyond = tool_rows(camps, mine, theirs)
+    best = show(rows, site_rows(mine))
+    print("  attacks caught by", beyond, "| recorded attacks from 10 or more addresses", spread_out(camps, mine), "| seconds", max(m["seconds"] for m in mine))
+    for s in theirs:
+        print(f"  {best} on {s}: hits {theirs[s][best]['hit']:.4%} of normal requests")
+    return {"tools": rows, "per_site": per_site, "sites": site_rows(mine), "simple_hits": {s: {n: x["hit"] for n, x in theirs[s].items()} for s in theirs}, "beyond": beyond,
+            "recorded_from_many_addresses": spread_out(camps, mine)}, mine
+
+
+def measure_stages(part, ja4=True, params=None):
+    name = f"stages-{part}"
+    camps = camps_of(name)
+    mine = run_ours(name, sorted({c["site"] for c in camps}), ja4, params)
+    lines, others = stage_lines(camps, mine)
+    print("stages", "with fingerprints" if ja4 else "without fingerprints", "| seconds", max(m["seconds"] for m in mine))
+    for k, v in (lines | others).items():
+        print(f"  {k:62} {v['count']:3} of {v['of']}")
+    for s in site_rows(mine):
+        print(f"  {s['site']:9} normal hit {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day")
+    return {"stages": lines, "stages_other": others, "stages_sites": site_rows(mine)}, mine
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("part")
+    a.add_argument("--idea", help="one line on what is new; needed for a locked part")
+    a.add_argument("--only", choices=("tools", "stages"))
+    a.add_argument("--keep", help="write every alert to this file, tuning part only")
+    a = a.parse_args()
+    locked = a.part != "tune"
+    if locked and (a.only or a.keep or not a.idea):
+        raise SystemExit("A locked part is scored whole, with --idea, and its alerts are not shown.")
+    earlier = TRIES / f"{a.part}.json"
+    result, alerts = {}, {}
+    if a.only != "stages":
+        result, alerts["tools"] = measure(a.part)
+    if a.only != "tools" and (parts.DATA / "parts" / f"stages-{a.part}").exists():
+        found, alerts["stages"] = measure_stages(a.part)
+        bare, _ = measure_stages(a.part, ja4=False)
+        result |= found | {"stages_without_fingerprints": bare["stages"]}
+    if a.keep:
+        pathlib.Path(a.keep).write_text(json.dumps(alerts, indent=1), encoding="utf-8")
+    if locked:
+        names = list(result["tools"][0]["simple"])
+        best = max(names, key=lambda n: sum(r["simple"][n] for r in result["tools"]))
+        lock = json.loads((parts.ROOT / "bench/final" / f"{a.part}.json").read_text(encoding="utf-8"))
+        result |= {"part": a.part, "idea": a.idea, "best_simple": best, "tools_in_benchmark": lock["tools_in_benchmark"]}
+        if earlier.exists() and json.loads(earlier.read_text(encoding="utf-8"))["result"] != result:
+            raise SystemExit(f"{a.part} was scored before and gives other numbers now. A locked part counts once: nothing was written.")
+        if not earlier.exists():
+            missed, _ = missed_marks(result, best)
+            TRIES.mkdir(exist_ok=True)
+            earlier.write_text(json.dumps({"idea": a.idea, "locked_part": a.part, "commit": evidence.commit(), "passed": not missed, "missed": missed, "result": result}, indent=1) + "\n", encoding="utf-8", newline="\n")
+        evidence.save("detection", COVERS, f"python -m bench.measure {a.part} --idea \"{a.idea}\"", result)
+
+
+if __name__ == "__main__":
+    main()

@@ -103,12 +103,18 @@ Bursts that are not confirmed stay in the report, after the confirmed ones. If t
 
 In our test, on bursts it had not learned from, it confirmed all 41 attacks and wrongly confirmed 1 of 4 false alarms. That is a small test on one public log. Read [how far to trust it](bench/MODELS.md).
 
-**What it sends:** the summary goes to Anthropic. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that.
+**What it sends:** the summary goes to Anthropic, or to Amazon Bedrock if you choose that. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that. To read every word that would be sent, run `awaf questions` for the sample or `awaf questions FOLDER` for your own log files. It sends nothing.
 
 **How to turn it on:** say yes when `awaf start` or `awaf watch` asks, or add one of these:
 
 - **With your Claude plan:** `awaf start --claude-code`. You need [Claude Code](https://code.claude.com/docs/en/setup) on this computer, signed in. It is started with its tools off. Your password and sign-in token are never read, only which kind of sign-in it is. AWS keys set in the terminal are not passed to it, unless you use Claude Code through AWS. The questions count towards your plan, and the asking stops when a limit is 90% used. On a Free, Pro or Max plan, Anthropic can train on what you send if [that setting](https://code.claude.com/docs/en/data-usage) is on in your account.
 - **With the Claude API:** `awaf start --ai`. You pay for it. The three reviewers cost about 4 cents a burst in our test, and the explanation adds one more question for each confirmed attack. Install with `uv tool install . --with anthropic`, then sign in: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`
+
+- **With Amazon Bedrock, inside your own AWS account:** `awaf start --bedrock us-east-1`, with the region you want. It uses the same AWS sign-in as the rest of awaf, and AWS bills you for it.
+  - It needs one more permission. `awaf permissions --bedrock us-east-1` prints it with the others.
+  - The questions go to the region you name, but AWS may answer them in another one. For the US regions that is `us-east-1`, `us-east-2` or `us-west-2`. Outside the US and Canada, AWS only has this model in a version that can answer in any region in the world, so awaf asks you to name it yourself: `--bedrock-model global.anthropic.claude-opus-5-6`.
+  - AWS needs the data retention setting `aws_review` on your account for this model, and can then keep the questions for up to 30 days to look for misuse.
+  - This is built to AWS's documentation and tested against a stand-in, but nobody has used it with a real Bedrock account yet. If you do, please say how it went.
 
 To see what it does first, run `awaf demo --claude-code`, which only uses the sample. To turn it off without being asked, add `--no-ai`.
 
@@ -219,7 +225,7 @@ It follows the same steps as [Cloudflare describes](https://blog.cloudflare.com/
 - **No bot or attack score.** Cloudflare gives every request one. AWS does not, unless you pay for those rule groups.
 - **The first small model does not throw bursts away.** It ranks them and feeds the second model. As a filter it only caught more attacks when we also lowered the first alarm level, and then false alarms went up from 1.14 to 1.50 a day. At the normal level it filtered nothing ([numbers](bench/MODELS.md)).
 - **Count, not challenge.** Cloudflare's advice is often to challenge visitors. On AWS that blocks every app and API that is not a browser, so our rules only count until you decide.
-- **The AI check asks first.** It sends a summary to Anthropic and can cost you money, so it is not on by default.
+- **The AI check asks first.** It sends a summary to Anthropic, or to Amazon Bedrock if you choose that, and can cost you money, so it is not on by default.
 - **Much less training.** Cloudflare learns from many sites. Our models learned from one public log.
 
 </details>

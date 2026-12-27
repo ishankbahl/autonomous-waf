@@ -378,6 +378,20 @@ def reviewers_with_an_api_key(log, patch):
 
 
 @scenario
+def reviewers_through_bedrock(log, patch):
+    import boto3
+
+    from awaf import aws_setup, bedrock, review
+    patch.setattr(time, "sleep", lambda _: None)
+    patch.setattr(aws_setup, "sign_in", lambda profile, ask: (aws_setup.Aws(boto3.Session("made-up", "made-up")), "111122223333"))
+    try:
+        bedrock.Asker("us-east-1")("attack", {})
+    except review.NoAnswer as stopped:
+        must("could not reach" in str(stopped))
+    must("bedrock-runtime.us-east-1.amazonaws.com" in log.hosts)
+
+
+@scenario
 def reviewers_through_claude_code(log, patch):
     import test_claude_code
     home = pathlib.Path("bin").resolve()

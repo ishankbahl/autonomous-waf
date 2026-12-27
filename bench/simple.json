@@ -1,0 +1,13 @@
+{
+ "part": "tune",
+ "one_setting": {
+  "request limit": [
+   "5 minutes",
+   15000
+  ],
+  "failed-request limit": [
+   "5 minutes",
+   50
+  ]
+ }
+}

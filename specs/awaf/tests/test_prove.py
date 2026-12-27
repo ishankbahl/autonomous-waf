@@ -31,7 +31,7 @@ def found(ours=0.9, simple=0.3, hit=1, alarms=2, tools=40, joined=8, wrong=0):
     rows = [{"site": "shop", "tool": f"t{i}", "kind": "fast", "attacks": 3, "ours": ours if i % 4 else simple, "simple": {"failed-request limit": simple, "request limit": 0.1}} for i in range(tools)]
     sites = [{"site": s, "requests": 1_000_000, "hit": hit, "days": 10, "false_alarms": alarms} for s in ("shop", "library", "paper")]
     stages = {"stages joined": {"count": joined, "of": 10}, "wrongly joined": {"count": wrong, "of": 50}}
-    return {"tools_in_benchmark": 60, "tools": rows, "sites": sites, "stages": stages}
+    return {"tools_in_benchmark": 60, "tools": rows, "per_site": [dict(r) for r in rows], "sites": sites, "stages": stages}
 
 
 def b():
@@ -45,8 +45,25 @@ def test_good_result_is_done_and_shows_every_tool_and_site(repo):
     evidence.save("detection", COVERS, "score", found())
     state, text, table = b()
     assert state == "DONE" and "failed-request limit" in text
-    assert sum(line.startswith("| shop | t") for line in table) == 40
+    assert sum(line.startswith("| shop | t") and "| fast |" in line for line in table) == 40
+    assert "| shop | t1 | 3 | 0.90 | 0.30 |" in table
     assert "| stages joined | 8 of 10 (80%) | at least 50% |" in table
+
+
+def test_table_by_site_must_hold_the_same_attacks_as_the_table_by_tool(repo):
+    result = found()
+    result["per_site"][0]["attacks"] = 2
+    evidence.save("detection", COVERS, "score", result)
+    with pytest.raises(prove.NotYet, match="doesn't add up"):
+        b()
+
+
+def test_a_line_with_nothing_to_measure_misses_its_mark(repo):
+    result = found()
+    result["stages"]["stages joined"] = {"count": 0, "of": 0}
+    evidence.save("detection", COVERS, "score", result)
+    with pytest.raises(prove.NotYet, match="stages joined: 0%"):
+        b()
 
 
 def test_result_measured_on_older_code_is_refused(repo):

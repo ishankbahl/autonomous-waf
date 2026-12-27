@@ -277,7 +277,7 @@ class Watcher:
     # After late logs the same burst can be described a little differently.
     def same(self, old, flag):
         (mine, values), (cond, vals) = detect.where(old.keys), detect.where(flag.keys)
-        return self.kept.con.execute(f"SELECT coalesce(avg(({mine})::INT), 0) FROM cur WHERE w = ? AND {cond}", values + [flag.window] + vals).fetchone()[0] >= 0.5
+        return self.kept.con.execute(f"SELECT coalesce(avg(coalesce({mine}, false)::INT), 0) FROM cur WHERE w = ? AND {cond}", values + [flag.window] + vals).fetchone()[0] >= 0.5
 
     def again(self, item, flag, base):
         """A burst that is in the report already, scored again with newer logs. Returns it if people must hear of it now."""
