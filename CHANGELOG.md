@@ -29,6 +29,7 @@ Running it
 
 - A container that runs as an ordinary user on a read-only disk, and a Terraform module for AWS Fargate. We ran it against a fake AWS, not yet on a real account.
 - `awaf start` says what the copy from AWS can cost before it asks to go on.
+- When your firewall hides cookies, the `Authorization` header or the query string from its logs, awaf no longer asks you to stop. It doesn't use them.
 - A broken log file is skipped by name, and dropped lines are counted.
 - On Windows, a log named `a.log.` or `a.log ` no longer makes awaf count `a.log` twice.
 

@@ -258,6 +258,19 @@ def test_the_policy_covers_every_call_and_nothing_else():
 
 
 # Traces: AWAF-EASY-START
+@pytest.mark.parametrize("hidden,asked", [
+    ([{"SingleHeader": {"Name": "cookie"}}, {"SingleHeader": {"Name": "authorization"}}, {"QueryString": {}}], ""),
+    ([{"SingleHeader": {"Name": "Cookie"}}, {"SingleHeader": {"Name": "User-Agent"}}, {"QueryString": {}}, {"UriPath": {}}, {"Method": {}}], "The firewall hides User-Agent, UriPath, Method in its logs"),
+])
+def test_only_hidden_fields_that_awaf_reads_are_asked_for(cloud, tmp_path, capsys, hidden, asked):
+    cloud.logging[acl_arn()]["RedactedFields"] = hidden
+    assert start("--yes", "--no-ai") == 0
+    for text in (capsys.readouterr().out, (tmp_path / "awaf-report/report.html").read_text(encoding="utf-8")):
+        assert ("The firewall hides" in text) == bool(asked)
+        assert asked in text
+
+
+# Traces: AWAF-EASY-START
 @pytest.mark.parametrize("closed,says", [(True, "cloudfront:GetDistributionConfig"), (False, "There are no access logs")])
 def test_the_question_says_why_access_logs_are_missing(cloud, monkeypatch, capsys, closed, says):
     if closed:

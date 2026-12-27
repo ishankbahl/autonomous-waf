@@ -467,6 +467,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - `awaf start` finds the firewall, site and logs, says what it will copy and how big it is, and asks before copying.
 - It also says what the copy can cost at most, at AWS's list price for US East, with the price it used. When the size isn't known, it says the cost isn't known.
 - Before it asks, it says what will be missing from the results and why, such as no access logs.
+- When the firewall hides parts of a request from its logs, awaf only asks to see the parts it reads: the page address, the method, and the headers User-Agent, X-Forwarded-For, CF-Connecting-IP and X-Amz-Cf-Id. It never questions hiding anything else, such as cookies, the Authorization header or the query string.
 - A second run copies only what is missing.
 - `awaf start` deletes its working database at the end, also when the run fails. `awaf watch` keeps its own until `--forget`.
 

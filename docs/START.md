@@ -110,6 +110,8 @@ aws wafv2 put-logging-configuration --logging-configuration ResourceArn=WEB_ACL_
 
 For a CloudFront firewall, add `--region us-east-1`. AWS charges for storing the logs. Come back after 4 full days. More in [AWS's guide](https://docs.aws.amazon.com/waf/latest/developerguide/logging-s3.html).
 
+The logs hold every request header, sign-in cookies too. On the same page, under **Redacted fields**, hide the query string and the `Cookie` and `Authorization` headers. awaf doesn't use them. It does need the page address (`UriPath`), the method and the `User-Agent` header, and also `X-Forwarded-For` or `CF-Connecting-IP` if another proxy sits in front.
+
 ## Turn on access logs, if you can
 
 Access logs come from CloudFront or the load balancer, and show which requests failed. awaf finds more with them.

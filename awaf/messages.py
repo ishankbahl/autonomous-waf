@@ -77,7 +77,7 @@ STOPS = {
 NOTES = {
     "short_history": ("Only {days} days of history were available for the first days checked, instead of 7.", "Expect more false alarms. Run it again when there are 8 or more full days."),
     "filtered": ("The firewall is set to keep only some of its logs.", "Results only cover what was kept. To see everything, remove the logging filter in the AWS WAF console."),
-    "redacted": ("The firewall hides {fields} in its logs.", "Rules cannot use hidden fields. If your policy allows it, stop hiding them in the AWS WAF console."),
+    "redacted": ("The firewall hides {fields} in its logs.", "awaf reads these, so it will miss some attacks and suggest fewer rules. If your policy allows it, stop hiding them in the AWS WAF console. Keep hiding everything else you hide: awaf doesn't use it."),
     "no_access_logs": ("There are no access logs, so the tool cannot see which requests failed.", "It still works, but misses some attacks and cannot compare with a failed-request limit. Turn on access logs for the CloudFront distribution or load balancer to fix both."),
     "access_logs_closed": ("The access logs were skipped. {why}", "Results are better with them. Run `awaf permissions` to see what is needed."),
     "access_parquet": ("The access logs of {site} are Parquet files, which this tool cannot read.", "Choose JSON as the output format in its log delivery settings, then run this again after 4 full days."),
