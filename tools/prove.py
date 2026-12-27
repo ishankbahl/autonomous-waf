@@ -15,6 +15,7 @@ REPO = "ishankbahl/autonomous-waf"
 SYSTEMS = ("Linux, Python 3.12", "Windows, Python 3.12", "Mac, Python 3.12")
 DETECTOR = tuple("awaf/" + n for n in ("detect.py", "run.py", "stages.py", "rules.py", "store.py", "model.py", "models.json", "sensitive_names.txt"))
 REVIEWERS = ("awaf/review.py", *DETECTOR)
+SCORER = tuple("bench/" + n for n in ("measure.py", "locked.py", "simple.py", "simple.json", "marks.json", "parts.py", "stages.py", "attacks.py", "sources/attack_common.py", "browsers/fingerprints.json"))
 PROGRAM = ("awaf/*.py", "awaf/*.json", "awaf/*.txt", "awaf/page/*", "awaf/sample/*")
 
 MAX_NORMAL_HIT = 0.0001
@@ -72,6 +73,12 @@ def difference(rows, method, times=10_000):
     return sum(gaps) / len(gaps), means[int(times * 0.025)], means[int(times * 0.975) - 1]
 
 
+def best_simple(rows):
+    """The simple method with the best share of tools caught, and the share of each."""
+    means = {m: sum(r["simple"][m] for r in rows) / len(rows) for m in rows[0]["simple"]}
+    return max(means, key=means.get), means
+
+
 def a_tests(_):
     commit = evidence.commit()
     need(not evidence.changed(), f"files changed since the last commit: {', '.join(evidence.changed()[:3])}")
@@ -96,6 +103,14 @@ def every_alarm(site):
     return (site["false_alarms"] + site["small_normal"]) / site["days"]
 
 
+def rows_beside(found):
+    return list(found["tools"][0]["beside"])
+
+
+def got_of(line):
+    return line["count"] / line["of"] if line["of"] else 0
+
+
 def detection_table(found, best):
     methods = sorted(found["tools"][0]["simple"])
     lines = ["| Site | Tool | Kind | Attacks | Ours | " + " | ".join(methods) + " |", "|---|---|---|---|---|" + "---|" * len(methods)]
@@ -103,37 +118,43 @@ def detection_table(found, best):
         lines.append(f"| {r['site']} | {r['tool']} | {r['kind']} | {r['attacks']} | {r['ours']:.2f} | " + " | ".join(f"{r['simple'][m]:.2f}" for m in methods) + " |")
     lines += ["", f"| Site | Tool | Attacks | Ours | {best} |", "|---|---|---|---|---|"]
     lines += [f"| {r['site']} | {r['tool']} | {r['attacks']} | {r['ours']:.2f} | {r['simple'][best]:.2f} |" for r in sorted(found["per_site"], key=lambda r: (r["site"], r["tool"]))]
-    lines += ["", "| Site | Normal requests | Hit by our rules | False alarms a day, messages | With the ones only listed |", "|---|---|---|---|---|"]
+    lines += ["", "| Site | Normal requests | Hit by our rules | False alarms a day, messages | With the ones only listed | Alerts a day about real scanners in the log |", "|---|---|---|---|---|---|"]
     for s in found["sites"]:
-        lines.append(f"| {s['site']} | {s['requests']:,} | {s['hit'] / s['requests']:.4%} | {s['false_alarms'] / s['days']:.2f} | {every_alarm(s):.2f} |")
+        lines.append(f"| {s['site']} | {s['requests']:,} | {s['hit'] / s['requests']:.4%} | {s['false_alarms'] / s['days']:.2f} | {every_alarm(s):.2f} | {s['scanner_alerts'] / s['days']:.2f} |")
+    lines += ["", "| Beside it, held against no mark | Attacks caught | Normal requests hit |", "|---|---|---|"]
+    for name in rows_beside(found):
+        hits = ", ".join(f"{site} {hit[name]:.4%}" for site, hit in found["beside_hits"].items())
+        lines.append(f"| {name} | {sum(r['beside'][name] for r in found['tools']) / len(found['tools']):.0%} | {hits} |")
     return lines
 
 
 def missed_marks(found, best):
-    """Every mark the locked part missed, and the table of the lines about attacks in several stages."""
+    """Every mark the locked part missed, and the table of the lines about attacks in several stages. The marks hold without fingerprints, which is harder."""
     missed = [] if difference(found["tools"], best)[1] > 0 else ["the range of the difference reaches zero"]
     missed += [f"{s['site']}: {s['hit'] / s['requests']:.4%} of normal requests hit" for s in found["sites"] if s["hit"] / s["requests"] > MAX_NORMAL_HIT]
     missed += [f"{s['site']}: {every_alarm(s):.2f} false alarms a day, the listed ones included" for s in found["sites"] if every_alarm(s) > MAX_FALSE_ALARMS]
     marks = json.loads((evidence.ROOT / "bench" / "marks.json").read_text(encoding="utf-8"))["stages"]
-    table = ["", "| Attacks in several stages | Measured | Mark |", "|---|---|---|"]
+    table = ["", "| Attacks in several stages | Without fingerprints | Mark, held against the column before | With fingerprints |", "|---|---|---|---|"]
     for name, mark in marks.items():
-        line = found["stages"][name]
-        got = line["count"] / line["of"] if line["of"] else 0
+        line, helped = found["stages"][name], found["stages_with_fingerprints"][name]
+        got = got_of(line)
         limit = f"at least {mark['at_least']:.0%}" if "at_least" in mark else f"at most {mark['at_most']:.0%}"
-        table.append(f"| {name} | {line['count']} of {line['of']} ({got:.0%}) | {limit} |")
+        table.append(f"| {name} | {line['count']} of {line['of']} ({got:.0%}) | {limit} | {helped['count']} of {helped['of']} ({got_of(helped):.0%}) |")
         if got < mark.get("at_least", 0) or got > mark.get("at_most", 1):
             missed.append(f"{name}: {got:.0%}, the mark is {limit}")
     return missed, table
 
 
 def b_detection(_):
-    found = evidence.load("detection", DETECTOR + ("bench/final/*.json",))
+    found = evidence.load("detection", (*DETECTOR, *SCORER, "bench/final/*.json"))
+    tries = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((evidence.ROOT / "bench" / "tries").glob("*.json"))]
+    open_tries = [t["locked_part"] for t in tries if t["passed"] is None]
+    need(not open_tries, f"a try was started and never finished: {', '.join(open_tries)}")
     rows, sites = found["tools"], found["sites"]
     need(len({r["tool"] for r in rows}) == len(rows), "a tool is counted twice")
     need(found["tools_in_benchmark"] >= MIN_TOOLS, f"only {found['tools_in_benchmark']} tools in the benchmark, {MIN_TOOLS} needed")
     need(len(sites) >= MIN_SITES, f"only {len(sites)} sites, {MIN_SITES} needed")
-    means = {m: sum(r["simple"][m] for r in rows) / len(rows) for m in rows[0]["simple"]}
-    best = max(means, key=means.get)
+    best, means = best_simple(rows)
     gap, low, high = difference(rows, best)
     ours = sum(r["ours"] for r in rows) / len(rows)
     need(sorted((r["tool"], r["attacks"]) for r in rows) == sorted(summed(found["per_site"]).items()), "the table by site doesn't add up to the table by tool")
@@ -142,7 +163,6 @@ def b_detection(_):
     text = f"{len(rows)} tools and {sum(r['attacks'] for r in rows)} attacks in the locked part, {found['tools_in_benchmark']} tools in the whole benchmark. Ours {ours:.0%}, best simple method ({best}) {means[best]:.0%}, difference {gap:+.0%} (95% range {low:+.0%} to {high:+.0%})"
     if not missed:
         return "DONE", text, table
-    tries = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((evidence.ROOT / "bench" / "tries").glob("*.json"))]
     failed = {t["idea"] for t in tries if t["passed"] is False}
     log = (evidence.ROOT / "bench" / "TRIES.md").read_text(encoding="utf-8") if tries else ""
     first_screen = "\n".join((evidence.ROOT / "README.md").read_text(encoding="utf-8").splitlines()[:45])

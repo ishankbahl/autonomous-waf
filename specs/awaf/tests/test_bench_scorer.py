@@ -1,0 +1,409 @@
+# How the benchmark scores our tool, on two small made-up sites with answers worked out by hand (2026-12-27)
+import json
+from datetime import datetime, timedelta
+
+import pytest
+
+from awaf import detect, rules, run, store
+from bench import data, measure, parts, simple
+from tools import prove
+
+# Traces: AWAF-BENCH
+
+FIRST = datetime(2026, 3, 1)
+BEGIN = FIRST + timedelta(days=7)
+SITES = {"small": ("small.parquet", {"tune": ("2026-03-01", 9)}, "/login", "dotted"), "quiet": ("quiet.parquet", {"tune": ("2026-03-01", 9)}, None, "dotted")}
+ONE = {"one_setting": {"request limit": ["5 minutes", 10], "failed-request limit": ["5 minutes", 5]}, "together": ["OWASP lists"]}
+LISTS = {"scanners-user-agents.data": "nikto\n", "restricted-files.data": ".env\n", "lfi-os-files.data": "etc/passwd\n", "REQUEST-901-INITIALIZATION.conf": "setvar:'tx.restricted_extensions=.bak/ .sql/'\n"}
+
+
+def sent(client, minute, n=1, label=None, ua="Mozilla/5.0", path="/", good_bot=False, status=200, ja4=None, every=1):
+    """n requests, so many seconds apart, counted in minutes after the first scored day began."""
+    return [(BEGIN + timedelta(minutes=minute, seconds=i * every), client, ua, "GET", path, status, good_bot, label, ja4) for i in range(n)]
+
+
+def save(folder, site, *rows):
+    con = store.connect(memory="1GB", threads=1)
+    con.execute("CREATE TABLE t (ts TIMESTAMP, client VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, status INTEGER, good_bot BOOLEAN, label VARCHAR, ja4 VARCHAR)")
+    con.executemany("INSERT INTO t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [r for some in rows for r in some])
+    folder.mkdir(parents=True, exist_ok=True)
+    con.execute(f"""COPY (SELECT *, client AS net, path AS tmpl, NULL::BIGINT AS asn, row_number() OVER (ORDER BY ts, client, path) AS rid FROM t ORDER BY rid)
+        TO '{(folder / site).as_posix()}.parquet' (FORMAT parquet)""")
+
+
+def camp(name, tool, planted, minute, site="small", visitors=1):
+    return {"id": name, "site": site, "tool": tool, "kind": "scan", "planted": planted, "visitors": visitors, "start": (BEGIN + timedelta(minutes=minute)).isoformat()}
+
+
+# Scan "a": ten requests with their own browser name, one a minute. Guessing "b": seven from one visitor and three from another.
+SCAN = sent("a1", 60, 10, "tune-000", ua="evil/1", path="/.env", status=404, every=60)
+GUESS = sent("b1", 120, 7, "tune-001", path="/login") + sent("b2", 120, 3, "tune-001", path="/login")
+# "c" shares its browser name with "a" but starts earlier, "d" is never seen.
+EARLY = sent("c1", 10, 10, "tune-002", ua="evil/1", path="/x")
+MISSED = sent("d1", 300, 10, "tune-003", path="/quiet", every=400)
+SCANNER = sent("s1", 200, 6, "scanner", ua="scan/1", path="/old")
+# Normal people: two use the scan's browser name, one of them before the rule is made; one signs in seven times; a search engine is let through.
+PEOPLE = [*sent("p1", 5, 1, ua="evil/1"), *sent("p2", 400, 2, ua="evil/1"), *sent("p3", 500, 7, path="/login"), *sent("g1", 600, 3, ua="evil/1", good_bot=True), *sent("p4", 700, 8, path="/shop")]
+CAMPS = [camp("tune-000", "a", 10, 60), camp("tune-001", "b", 10, 120, visitors=2), camp("tune-002", "a", 10, 10), camp("tune-003", "d", 10, 300, visitors=12)]
+
+
+FACTS = {"breadth": 1, "volume": 1, "focus": 1, "unseen": 0, "errors": 0, "nets": 1, "clients": 1}
+
+
+def flag(minute, n=60, **keys):
+    return detect.Flag(BEGIN + timedelta(minutes=minute), "name", keys, 9.0, n, FACTS)
+
+
+def alert(minute, burst, rule=None, limit=None, stages=()):
+    return run.Alert(BEGIN + timedelta(minutes=minute), burst, rule, None, 7.0, limit=limit, stages=list(stages))
+
+
+EVIL, LOGIN = rules.Rule(ua="evil/1"), rules.Limit(5, 5, rules.Rule(paths=("/login",)))
+ALERTS = {
+    "small": lambda: [
+        alert(65, flag(60, ua="evil/1"), rule=EVIL),
+        alert(120, flag(120, path="/login"), limit=LOGIN),
+        alert(200, flag(200, ua="scan/1")),
+        alert(700, flag(700, path="/shop")),
+        alert(705, flag(700, n=8, path="/shop")),
+    ],
+    "quiet": lambda: [],
+}
+
+
+@pytest.fixture
+def part(tmp_path, monkeypatch):
+    """The two sites as a built tuning part. What the detector says is fixed, so only the scoring is tested."""
+    folder = tmp_path / "parts/tune"
+    save(folder, "small", sent("w", -5000), SCAN, GUESS, EARLY, MISSED, SCANNER, PEOPLE)
+    save(folder, "quiet", sent("w", -5000), sent("q", 10, 4))
+    (folder / "campaigns.json").write_text(json.dumps(CAMPS), encoding="utf-8")
+    (tmp_path / "crs").mkdir()
+    for name, text in LISTS.items():
+        (tmp_path / "crs" / name).write_text(text, encoding="utf-8")
+    (tmp_path / "simple.json").write_text(json.dumps(ONE), encoding="utf-8")
+    monkeypatch.setattr(parts, "DATA", tmp_path)
+    monkeypatch.setattr(parts, "SITES", SITES)
+    monkeypatch.setattr(parts, "side_by_side", lambda work, jobs: [work(*job) for job in jobs])
+    monkeypatch.setattr(simple, "SETTINGS", tmp_path / "simple.json")
+    monkeypatch.setattr(measure, "KEPT", tmp_path / "kept")
+    monkeypatch.setattr(measure.load, "__defaults__", (True, "1GB", 1))
+    monkeypatch.setattr(simple.load, "__defaults__", ("1GB", 1))
+
+    def played(con, begin, days, params):
+        names = {r[0] for r in con.execute("DESCRIBE events").fetchall()}
+        assert "label" not in names, "the detector must never see the labels"
+        assert (begin, days) == (BEGIN, 2)
+        return ALERTS["small" if con.execute("SELECT count(*) FROM events WHERE ua = 'evil/1'").fetchone()[0] else "quiet"]()
+    monkeypatch.setattr(measure.runner, "run", played)
+    return tmp_path
+
+
+@pytest.fixture
+def scored(part):
+    return measure.measure("tune")
+
+
+def small(mine):
+    return next(m for m in mine if m["site"] == "small")
+
+
+def test_what_counts_as_caught(scored):
+    # The rule holds all ten of "a". The limit stops the visitor with seven, and seven of ten is over half.
+    # The rule holds "c" too, but it was made for something else and after "c" had begun, so that isn't credited.
+    assert small(scored[1])["caught"] == ["tune-000", "tune-001"]
+
+
+def test_a_rule_that_already_stands_when_an_attack_begins_catches_it(part, monkeypatch):
+    monkeypatch.setitem(ALERTS, "small", lambda: [alert(5, flag(700, path="/shop"), rule=EVIL)])
+    assert small(measure.measure("tune")[1])["caught"] == ["tune-000", "tune-002"]
+
+
+def test_less_than_half_of_an_attack_is_not_caught(part, monkeypatch):
+    # The first visitor sent seven of the ten sign-ins. A limit of seven stops neither visitor.
+    monkeypatch.setitem(ALERTS, "small", lambda: [alert(120, flag(120, path="/login"), limit=rules.Limit(7, 5, rules.Rule(paths=("/login",))))])
+    assert small(measure.measure("tune")[1])["caught"] == []
+
+
+def test_normal_requests_hit_are_counted_from_the_moment_of_the_suggestion(scored):
+    got = small(scored[1])
+    # Normal requests: p1 one, p2 two, p3 seven, p4 eight. Hit: p2's two by the rule, and p3's sixth and seventh by the limit. p1 came before the rule.
+    assert (got["requests"], got["hit"]) == (18, 4)
+    assert (got["bots"], got["bots_hit"]) == (3, 3)
+
+
+def test_a_request_hit_by_two_suggestions_counts_once(part, monkeypatch):
+    monkeypatch.setitem(ALERTS, "small", lambda: [alert(65, flag(60, ua="evil/1"), rule=EVIL), alert(66, flag(60, ua="evil/1"), rule=rules.Rule(ua="evil/1", method="GET"))])
+    assert small(measure.measure("tune")[1])["hit"] == 2
+
+
+def test_false_alarms_the_strict_count_and_alerts_about_real_scanners(scored):
+    got = small(scored[1])
+    # /shop is normal traffic: once as a message, once as a small burst that is only listed.
+    assert (got["false_alarms"], got["scanner_alerts"], got["small"], got["small_normal"]) == (1, 1, 1, 1)
+    assert got["alerted"] == ["tune-000", "tune-001"]
+    line = measure.site_line(got)
+    assert "false alarms 0.50 a day (1.00 with the listed ones)" in line
+    assert "own scanners 0.50 a day" in line
+
+
+def test_a_burst_belongs_to_whatever_half_of_it_is(part):
+    con = measure.load("tune", "small")
+    con.execute("DELETE FROM mixed WHERE client IN ('p1', 'g1')")
+    assert measure.origin(con, flag(60, ua="evil/1")) == "tune-000"
+    # In the window of the guessing: ten attack requests, and eleven normal ones are too many.
+    con.execute("INSERT INTO mixed SELECT * REPLACE ('n' AS client, NULL AS label) FROM mixed WHERE label = 'tune-001'")
+    assert measure.origin(con, flag(120, path="/login")) == "tune-001"
+    con.execute("INSERT INTO mixed SELECT * FROM mixed WHERE client = 'n' LIMIT 1")
+    assert measure.origin(con, flag(120, path="/login")) is None
+    # Known search engines take no part in it.
+    con.execute("UPDATE mixed SET good_bot = TRUE WHERE client = 'n'")
+    assert measure.origin(con, flag(120, path="/login")) == "tune-001"
+
+
+def test_requests_stopped_from_the_moment_it_reacts(scored):
+    # The rule stands from minute 65, so five of the scan's ten. The limit stops the sixth and seventh of the ten sign-ins.
+    assert small(scored[1])["stopped"] == {"tune-000": 0.5, "tune-001": 0.2, "tune-002": 0.0, "tune-003": 0.0}
+
+
+def test_our_own_limit_holds_as_long_as_a_simple_one(part):
+    con = measure.load("tune", "small")
+    con.execute("DELETE FROM mixed")
+    rows = [*[0] * 6, 280, 310, 325, 340]
+    con.executemany("INSERT INTO mixed (ts, client, path, tmpl, method, good_bot, label, rid) VALUES (?, 'v', '/login', '/login', 'GET', FALSE, NULL, ?)", [(BEGIN + timedelta(seconds=s), i) for i, s in enumerate(rows)])
+    con.execute("CREATE TEMP TABLE hits (rid BIGINT, label VARCHAR, good_bot BOOLEAN)")
+    measure.collect(con, alert(0, flag(0, path="/login"), limit=LOGIN))
+    # Six at once are over five, and seven at 280 s. At 310 s only two are left, but the count was over thirty seconds ago. At 325 s and 340 s it's free.
+    assert con.execute("SELECT count(*), max(rid) FROM hits").fetchone() == (8, 7)
+    ts = ", ".join(f"(TIMESTAMP '{BEGIN + timedelta(seconds=s)}', 'v')" for s in rows)
+    theirs = con.execute(f"SELECT count(*) FILTER (h > 5) FROM (SELECT {simple.held('n')} AS h FROM (SELECT ts, client, {simple.within('5 MINUTE')} AS n FROM (VALUES {ts}) t(ts, client)))").fetchone()
+    assert theirs == (8,)
+
+
+def test_each_tool_counts_once_however_many_attacks_it_has(scored):
+    found = scored[0]
+    ours = {r["tool"]: (r["attacks"], r["ours"]) for r in found["tools"]}
+    # Tool "a" has two attacks and one was caught.
+    assert ours == {"a": (2, 0.5), "b": (1, 1.0), "d": (1, 0.0)}
+    gap, _, _ = prove.difference([{"ours": o, "simple": {"x": 0.0}} for _, o in ours.values()], "x")
+    assert gap == pytest.approx(0.5)
+
+
+def test_the_simple_methods_see_the_same_traffic(scored):
+    found = scored[0]
+    lists = {r["tool"]: r["simple"]["OWASP lists"] for r in found["tools"]}
+    # The lists hold /.env and nothing else here.
+    assert lists == {"a": 0.5, "b": 0.0, "d": 0.0}
+    assert {r["tool"]: r["beside"][simple.TOGETHER] for r in found["tools"]} == lists
+    assert found["simple_hits"]["small"]["OWASP lists"] == 0
+    # Nobody in the week before sent more than one request, so every limit is five. All four attacks trip one of them, the slow "d" the ones that count an hour or a day.
+    assert found["beyond"] == {"ours only": 0, "simple only": 2, "both": 2, "neither": 0}
+
+
+def test_who_caught_what_over_two_sites():
+    camps = [camp("1", "x", 10, 0), camp("2", "x", 10, 0, "quiet"), camp("3", "y", 10, 0), camp("4", "z", 10, 0), camp("5", "z", 10, 0, "quiet")]
+    mine = [{"caught": ["1", "3"], "stopped": {"1": 0.6, "3": 1.0, "4": 0.0}}, {"caught": ["2"], "stopped": {"2": 0.8, "5": 0.2}}]
+
+    def simple_site(one, two, stopped):
+        return {"methods": {"one": {"caught": one, "stopped": stopped}, "two": {"caught": two, "stopped": {}}}, "beside": {"both": {"caught": sorted({*one, *two}), "stopped": stopped}}}
+    theirs = {"small": simple_site(["1"], ["1", "4"], {"1": 0.5}), "quiet": simple_site([], [], {"2": 0.1})}
+    tools, by_site, beyond = measure.tool_rows(camps, mine, theirs)
+    assert [(r["tool"], r["site"], r["attacks"], r["ours"], r["simple"], r["beside"]) for r in tools] == [
+        ("x", "quiet, small", 2, 1.0, {"one": 0.5, "two": 0.5}, {"both": 0.5}),
+        ("y", "small", 1, 1.0, {"one": 0.0, "two": 0.0}, {"both": 0.0}),
+        ("z", "quiet, small", 2, 0.0, {"one": 0.0, "two": 0.5}, {"both": 0.5}),
+    ]
+    assert tools[0]["stopped"] == {"ours": 0.7, "one": 0.3, "two": 0.0, "both": 0.3}
+    assert [(r["tool"], r["site"], r["ours"]) for r in by_site] == [("x", "quiet", 1.0), ("x", "small", 1.0), ("y", "small", 1.0), ("z", "quiet", 0.0), ("z", "small", 0.0)]
+    # 2 and 3 only by us, 4 only by a simple method, 1 by both, 5 by nobody.
+    assert beyond == {"ours only": 2, "simple only": 1, "both": 1, "neither": 1}
+
+
+def test_the_best_simple_method_is_one_single_method(scored):
+    found = scored[0]
+    best, means = prove.best_simple(found["tools"])
+    assert best == found["best_simple"]
+    assert simple.EVERY not in means
+    assert sum(r["beside"][simple.EVERY] for r in found["tools"]) / 3 >= means[best]
+
+
+def test_attacks_from_ten_or_more_addresses_have_their_own_line(scored):
+    assert scored[0]["recorded_from_many_addresses"] == {"count": 0, "of": 1}
+
+
+def test_the_range_holds_95_percent_of_redraws():
+    # Nine tools: seven where ours is one better, two equal. By the binomial, 7/9 has 0.025 and 0.975 points at 4/9 and 9/9.
+    rows = [{"ours": 1.0, "simple": {"x": 0.0}}] * 7 + [{"ours": 1.0, "simple": {"x": 1.0}}] * 2
+    gap, low, high = prove.difference(rows, "x")
+    assert (gap, low, high) == (pytest.approx(7 / 9), pytest.approx(4 / 9), pytest.approx(1.0))
+
+
+def test_kept_rivals_go_stale_with_the_code_and_the_part(part, monkeypatch):
+    ran = []
+    real = simple.one_site
+    monkeypatch.setattr(simple, "one_site", lambda *a: ran.append(a) or real(*a))
+    first = measure.rivals("tune", ["quiet"])
+    assert measure.rivals("tune", ["quiet"]) == first
+    assert len(ran) == 1
+    monkeypatch.setattr(measure.evidence, "code_hash", lambda patterns: "newer")
+    measure.rivals("tune", ["quiet"])
+    assert len(ran) == 2
+    measure.rivals("tune", ["quiet"], fresh=True)
+    assert len(ran) == 3
+
+
+# Attacks in several stages
+
+def stage(chain, number, kept="everything", what="generated", planted=10, visitors=1):
+    return {"id": f"{chain}/{number}", "chain": chain, "what": what, "kept": kept, "planted": planted, "visitors": visitors, "site": "small", "start": BEGIN.isoformat()}
+
+
+def said(*bursts, covers=None):
+    """One alert that joins these bursts, each given as (its id, what it really was)."""
+    return {"ids": [b[0] for b in bursts], "origins": [b[1] for b in bursts], "covers": covers or {}}
+
+
+CHAINS = [stage("t-00", 0), stage("t-00", 1), stage("t-00", 2), stage("t-01", 0, "network"), stage("t-01", 1, "network"), stage("t-02", 0, "nothing"), stage("t-02", 1, "nothing"),
+          stage("t-03", 0, what="many addresses"), stage("t-04", 0, what="many addresses"), stage("t-05", 0, what="slow")]
+
+
+def test_the_stage_lines_by_hand():
+    mine = [{"caught": ["t-03/0", "t-05/0"], "alerts": [
+        # Two alerts share a burst, so they are one incident with all three stages of t-00.
+        said(("1", "t-00/0"), ("2", "t-00/1"), covers={"t-00/0": 10, "t-00/1": 5}), said(("2", "t-00/1"), ("3", "t-00/2")),
+        # One stage of t-01 with a normal burst joined to it, and the other alone.
+        said(("4", "t-01/0"), ("5", None), covers={"t-01/0": 9}), said(("6", "t-01/1")),
+        # Two of the log's own scanners joined: neither right nor wrong.
+        said(("7", "scanner"), ("8", "scanner"))]}]
+    lines, others = measure.stage_lines(CHAINS, mine)
+    assert lines == {
+        "spread-out attacks caught": {"count": 1, "of": 2},
+        # t-00 has three stages, t-01 two, t-02 two. t-02 was never seen.
+        "stages found": {"count": 5, "of": 7},
+        # t-00 could be joined twice and was. t-01 once and wasn't. t-02 left no trace to join.
+        "stages joined": {"count": 2, "of": 3},
+        # Three links were made and the one to a normal burst was wrong.
+        "wrongly joined": {"count": 1, "of": 3},
+        # A rule for t-00 holds 15 of its 30 requests, exactly half. The one for t-01 holds 9 of 20.
+        "multi-stage attacks with a safe rule": {"count": 1, "of": 3},
+        "one rule for two or more stages": {"count": 1, "of": 1},
+    }
+    assert others["slow attacks caught"] == {"count": 1, "of": 1}
+    assert others["links between the log's own scanners"] == {"count": 1, "of": 1}
+    assert others["whole attack in one incident, kept everything"] == {"count": 1, "of": 1}
+    assert others["whole attack in one incident, kept network"] == {"count": 0, "of": 1}
+
+
+def test_stages_are_scored_without_fingerprints_first_and_then_with_them(part, monkeypatch, capsys):
+    folder = part / "parts/stages-tune"
+    save(folder, "small", sent("w", -5000), sent("x1", 60, 10, "t-00/0", ua="evil/1", ja4="t13"), sent("x2", 90, 10, "t-00/1", ua="evil/1", ja4="t13"), sent("p", 100, 4))
+    (folder / "campaigns.json").write_text(json.dumps([stage("t-00", 0), stage("t-00", 1)]), encoding="utf-8")
+
+    def played(con, begin, days, params):
+        prints, = con.execute("SELECT count(ja4) FROM events").fetchone()
+        return [alert(60, flag(60, ua="evil/1"), rule=rules.Rule(ja4="t13"), stages=[flag(90, ua="evil/1")])] if prints else []
+    monkeypatch.setattr(measure.runner, "run", played)
+    measure.main(["tune", "--only", "stages"])
+    out = capsys.readouterr().out
+    without, helped = out.split("stages with fingerprints")
+    assert without.startswith("stages without fingerprints, which is what the marks are held against")
+    assert " 0 of 2" in without.split("stages found")[1].splitlines()[0]
+    assert " 2 of 2" in helped.split("stages found")[1].splitlines()[0]
+    assert " 1 of 1" in helped.split("one rule for two or more stages")[1].splitlines()[0]
+
+
+# Which part of the log is whose
+
+def test_the_real_scanners_in_a_log_are_labelled_by_the_written_rule(tmp_path, monkeypatch):
+    monkeypatch.setattr(parts, "DATA", tmp_path)
+    (tmp_path / "crs").mkdir()
+    (tmp_path / "crs/restricted-files.data").write_text("# comment\n.env\n", encoding="utf-8")
+    con = store.connect(memory="1GB", threads=1)
+    rows = []
+
+    def visit(client, pages, minute=0, status=404, good_bot=False):
+        rows.extend((BEGIN + timedelta(minutes=minute, seconds=i), client, page, page, status, good_bot, len(rows) + i + 1) for i, page in enumerate(pages))
+    probes = [f"/{x}/.env" for x in "abcde"]
+    visit("ten probes on five pages", probes * 2)
+    visit("nine probes", (probes * 2)[:9])
+    visit("ten probes on four pages", (probes[:4] * 3)[:10])
+    visit("ten probes with a pause", probes)
+    visit("ten probes with a pause", probes, minute=60)
+    visit("search engine", probes * 2, good_bot=True)
+    visit("twenty failed pages", [f"/missing-{x}" for x in "abcdefghijklmnopqrst"])
+    visit("nineteen failed pages", [f"/missing-{x}" for x in "abcdefghijklmnopqrs"])
+    visit("twenty failed pictures", [f"/missing-{x}.png" for x in "abcdefghijklmnopqrst"])
+    visit("someone the page works for", ["/works/.env"], status=200)
+    visit("someone it fails for", ["/works/.env"])
+    con.execute("CREATE TABLE n (ts TIMESTAMP, client VARCHAR, path VARCHAR, tmpl VARCHAR, status INTEGER, good_bot BOOLEAN, rid BIGINT)")
+    con.executemany("INSERT INTO n VALUES (?, ?, ?, ?, ?, ?, ?)", [(*r[:-1], i) for i, r in enumerate(rows)])
+    parts.label_normal(con)
+    got = {}
+    for client, label, n in con.execute("SELECT client, label, count(*) FROM n LEFT JOIN found USING (rid) GROUP BY 1, 2").fetchall():
+        got.setdefault(client, {})[label] = n
+    assert got == {
+        "ten probes on five pages": {"scanner": 10}, "nine probes": {"probe": 9}, "ten probes on four pages": {"probe": 10}, "ten probes with a pause": {"probe": 10}, "search engine": {None: 10},
+        "twenty failed pages": {"scanner": 20}, "nineteen failed pages": {None: 19}, "twenty failed pictures": {None: 20}, "someone the page works for": {None: 1}, "someone it fails for": {None: 1},
+    }
+
+
+def listed(name, tool, pages, source="flypaper"):
+    return {"source": source, "campaign": name, "tool": tool, "pages": frozenset(pages), "kind": "scan"}
+
+
+def test_the_same_list_of_pages_is_the_same_kit():
+    pages = [f"/{i}" for i in range(12)]
+    camps = [listed("1", "x", pages[:8]), listed("2", "y", pages[:4] + pages[8:]), listed("3", "z", pages[:9]), listed("4", "x", pages[:4])]
+    parts.kits(camps)
+    kit = {c["campaign"]: c["kit"] for c in camps}
+    # 1 and 3 share eight of nine pages. 2 shares four of twelve with 1. Four pages are too few to say.
+    assert kit["1"] == kit["3"] != kit["2"]
+    assert len({kit["1"], kit["2"], kit["4"]}) == 3
+
+
+def test_a_tool_and_a_kit_are_only_ever_on_one_side():
+    # Every tenth tool uses the same lists of pages as the one before it.
+    camps = [listed(f"{t}-{i}", f"tool {t}", [f"/{t - (t % 10 == 9)}/{i}/{p}" for p in range(6)]) for t in range(60) for i in range(5)]
+    chosen = {part: parts.choose(camps, part)[0] for part in ("tune", "final1", "final2")}
+    tools = {part: {c["tool"] for c in cs} for part, cs in chosen.items()}
+    pages = {part: {c["kit"] for c in cs} for part, cs in chosen.items()}
+    assert all(len(ts) > 5 for ts in tools.values())
+    for a, b in (("tune", "final1"), ("tune", "final2"), ("final1", "final2")):
+        assert not tools[a] & tools[b]
+        assert not pages[a] & pages[b]
+    for cs in chosen.values():
+        assert max(sum(c["tool"] == t for c in cs) for t in {c["tool"] for c in cs}) <= parts.MOST_CAMPAIGNS
+
+
+def test_planting_keeps_the_order_and_answers_as_the_site_does():
+    import random
+    rows = [(timedelta(seconds=s), client, "x/1", "GET", path, status) for s, client, path, status in ((0, "1.2.3.4", "/.env", 200), (5, "1.2.9.9", "/shop", 404), (9, "1.2.3.4", "/page", 200))]
+    rng = random.Random(1)
+    address = parts.Address(rng, "dotted", [])
+    honeypot = parts.plant(listed("1", "x", []) | {"id": "tune-000"}, rows, {"/shop": 200}, ["/shop"], None, rng, address)
+    assert [(r[0].seconds, r[4], r[5]) for r in honeypot] == [(0, "/.env", 404), (5, "/shop", 200), (9, "/page", 404)]
+    first, second, third = (r[1] for r in honeypot)
+    assert first == third != second
+    assert first.split(".")[:2] == second.split(".")[:2]
+    assert int(first.split(".")[0]) >= 240
+    # In a recording of a real app the page that worked becomes one that works here.
+    real = parts.plant(listed("1", "x", [], "ocatak") | {"id": "tune-001"}, rows, {"/shop": 200}, ["/shop"], None, rng, address)
+    assert [(r[4], r[5]) for r in real] == [("/shop", 200), ("/shop", 200), ("/shop", 200)]
+
+
+# What a run needs before it starts
+
+def test_a_run_without_its_data_says_what_to_download(tmp_path, monkeypatch):
+    monkeypatch.setattr(parts, "DATA", tmp_path)
+    with pytest.raises(SystemExit) as stop:
+        measure.main(["tune", "--only", "tools"])
+    text = str(stop.value)
+    assert "The part tune isn't built yet. Build it first: uv run --group bench python -m bench.parts tune" in text
+    for file, (page, _, size, licence, how) in data.EVERY.items():
+        needed = file in data.for_building("tune")
+        assert (f"- data/{file}\n    from {page}" in text) == needed
+        if needed:
+            assert f"{size:,} bytes, licence {licence}" in text
+            assert how in text
+    assert "sis" not in "".join(data.for_building("tune"))
+    assert "ja4/ua_ja4.parquet" in data.for_building("tune", stages=True)

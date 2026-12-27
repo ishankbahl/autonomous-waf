@@ -42,6 +42,12 @@ def changed():
     return [line[3:] for line in out.splitlines() if not line[3:].startswith("evidence/")]
 
 
+def not_committed(*paths):
+    """Files under these paths that differ from the last commit or were never added to git."""
+    out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", *paths], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    return [line[3:].strip('"') for line in out.splitlines()]
+
+
 def save(name, covers, command, result):
     path = ROOT / "evidence" / f"{name}.json"
     path.parent.mkdir(exist_ok=True)
