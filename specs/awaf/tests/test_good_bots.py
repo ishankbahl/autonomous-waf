@@ -22,3 +22,14 @@ def test_a_crawler_name_counts_only_from_its_owners_addresses():
     rows = con.execute(f"SELECT client, ua, {good_bots.sql()} FROM (SELECT *, {store.net_sql('client')} AS net FROM seen)").fetchall()
     assert {(client, ua): found for client, ua, found in rows} == wanted
     assert set(wanted.values()) == {True, False}
+
+
+def test_a_rented_machine_is_not_a_crawler_whatever_name_it_uses():
+    rented = [("54.208.10.10", "DuckDuckBot/1.1"), ("107.21.1.1", "DuckDuckBot/1.1"), ("50.16.1.1", "DuckDuckBot/1.1"), ("23.21.9.9", "DuckDuckBot/1.1")]
+    rented += [("130.193.40.1", "YandexBot/3.0"), ("178.154.200.1", "YandexBot/3.0")]
+    real = [("20.191.45.212", "DuckDuckBot/1.1"), ("5.255.231.1", "YandexBot/3.0"), ("178.154.171.1", "YandexBot/3.0")]
+    con = store.connect("1GB", 1)
+    con.execute("CREATE TABLE seen (client VARCHAR, ua VARCHAR)")
+    con.executemany("INSERT INTO seen VALUES (?, ?)", rented + real)
+    good = con.execute(f"SELECT client FROM (SELECT *, {store.net_sql('client')} AS net FROM seen) WHERE {good_bots.sql()}").fetchall()
+    assert {client for client, in good} == {client for client, _ in real}

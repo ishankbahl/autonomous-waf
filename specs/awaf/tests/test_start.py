@@ -191,6 +191,17 @@ def test_a_second_run_copies_only_what_is_missing(cloud, tmp_path):
     assert [op for _, op, _ in cloud.calls[before:]].count("GetObject") == 1
 
 
+# Traces: AWAF-HOSTILE-FILES
+def test_a_file_name_in_the_bucket_cannot_choose_where_the_copy_goes(cloud, tmp_path):
+    renamed = {f"{key.rpartition('/')[0]}/../../../../../{key.rpartition('/')[2]}": body for key, body in cloud.buckets[FIREWALL_BUCKET].items()}
+    cloud.buckets[FIREWALL_BUCKET] = renamed
+    assert start("--yes") == 0
+    copies = list(tmp_path.rglob("*.gz"))
+    assert {c.parent for c in copies} == {tmp_path / "awaf-data/shop-acl/logs/waf", tmp_path / "awaf-data/shop-acl/logs/access"}
+    assert all(re.search(r"[.-][0-9a-f]{16}(\.log)?\.gz$", c.name) for c in copies)
+    assert len([c for c in copies if c.parent.name == "waf"]) == len(renamed)
+
+
 def test_a_broken_copy_says_how_far_it_got_and_goes_on_next_time(cloud, monkeypatch, tmp_path, capsys):
     whole, count = cloud.GetObject, []
 
