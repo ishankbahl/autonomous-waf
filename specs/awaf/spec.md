@@ -586,14 +586,15 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - It knows a rule by the name in the JSON. That name ends with a mark made from what the rule matches, so two different rules never share a name. Rules with other names are not looked at.
 - For each rule it says how many requests it counted, on which days, and how many of those look like normal visitors.
 - "Normal" means what it means in the replay (AWAF-REPLAY): the same requests, the same share of 0.01%, and no known good bot. There is no other mark.
+- The pages are checked as in the replay too, for a limit as in AWAF-LIMIT-SAFE: at most one in ten of the good answers that normal visitors got on any page they use, or on small pages together. It is worked out over the last 7 days and over the whole time that can be judged, and the higher share counts. The output says how high it is. When answers were left out because only visitors who look like the attack used a page, it says how many.
 - It gives one next step for each rule:
   - keep counting, with the date to look again: until the rule has counted for 7 days and the site has had 30,000 normal requests in that time. Fewer can't show one in 10,000
   - give it more days of logs: the rule has counted for long enough, but the logs are too short
   - leave it on Count: even 90 days of logs would hold too little normal traffic
-  - safe to try as a challenge: 7 days, enough normal traffic, and no more normal requests than the replay allows
-  - narrow or remove: it counts more normal requests than that or a good bot, with the pages and browsers, in numbers
+  - safe to try as a challenge: 7 days, enough normal traffic, and no more normal requests than the replay allows, on the whole site and on every page
+  - narrow or remove: it counts more normal requests than that or a good bot, with the pages and browsers, in numbers. For one page this doesn't wait until the site has had enough traffic
   - remove: it counted nothing in the last 7 days, or nothing that was part of a burst
-- In the replay the rule's own burst lies outside the days that are checked. Here it lies inside. So a visitor who sent only a few requests in a burst counts as part of it, unless that visitor also read 3 or more other pages that worked. The output says how many requests that is.
+- In the replay the rule's own burst lies outside the days that are checked. Here it lies inside. So a visitor who sent only a few requests in a burst counts as part of it, unless that visitor also read 3 or more other pages that worked. A page whose answer code isn't known counts as one that worked. The output says how many requests that is.
 - It says whether the rule still counts the attack, and the last day it did.
 - A rule inside a rule group is found too. A rule that already challenges or blocks is shown with what it stopped, and gets no step that would make it stricter.
 - For a limit, it says that the logs show only the requests after the limit was reached.

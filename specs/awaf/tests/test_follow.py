@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime, timedelta
 
 import pytest
-from conftest import BROWSER_TLS, DAY, TOOL_TLS, tls_scan, tls_site
+from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
 from test_aws_logs import START, visits, write
 
 from awaf import aws_logs, cli, detect, follow, rules, run
@@ -140,6 +140,76 @@ def test_a_visitor_who_also_reads_other_pages_is_normal_even_in_a_burst():
     assert (f.replay.normal_hits, f.visitors) == (2, 1) and f.light <= f.attack == 960
     con.execute("DELETE FROM events WHERE client = '8.8.4.4' AND status = 200")
     assert one(con)[0].replay.normal_hits == 0
+
+
+@pytest.mark.parametrize("codes", ["as they are", "unknown"])
+def test_a_visitor_who_reads_other_pages_is_normal_with_or_without_answer_codes(codes):
+    at = DAY + timedelta(hours=5, minutes=2)
+    rows = [(at + timedelta(seconds=i), "8.8.4.4", "python-requests/2.31", "GET", f"/oldz{i}.php", 404, TOOL_TLS) for i in range(2)]
+    rows += [(DAY + timedelta(hours=9, seconds=i), "8.8.4.4", CHROME.format(140), "GET", p, 200, BROWSER_TLS) for i, p in enumerate(("/", "/search", "/about"))]
+    con = site(scans(*range(-7, 1)) + rows)
+    if codes == "unknown":
+        con.execute("UPDATE events SET status = 0")
+    matches(con, ATTACK)
+    assert one(con)[0].replay.normal_hits == 2
+
+
+def busy(con):
+    """Enough traffic on the front page that a dozen requests are less than 0.01% of everything."""
+    con.execute("INSERT INTO events SELECT e.* FROM events e, range(12) WHERE path = '/'")
+    return con
+
+
+def staff(n, *days, client="8.8.4.", ua=None, tls=BROWSER_TLS, page="/staff/login", status=200):
+    """Visitors to a small page, a few on each of the days."""
+    return [(DAY + timedelta(days=d, hours=9, minutes=i), f"{client}{i % 5}", ua or CHROME.format(140), "GET", page, status, tls) for d in days for i in range(n)]
+
+
+@pytest.mark.parametrize("hit,other,status,kind,share", [
+    (10, 0, 200, "harm", 1.0), (3, 17, 200, "harm", 0.15), (2, 18, 200, "safe", 0.1), (9, 0, 200, "safe", 0.0), (10, 0, 0, "harm", 1.0), (10, 0, 404, "safe", 0.0)])
+def test_a_rule_that_closes_a_small_page_is_never_called_safe(hit, other, status, kind, share):
+    con = busy(site([*scans(*range(-7, 1)), *staff(hit, -1, status=status), *staff(other, -2, status=status)]))
+    matches(con, f"{ATTACK} OR path = '/staff/login' AND ts > TIMESTAMP '{DAY}' - INTERVAL 1 DAY")
+    f, got, text = one(con)
+    assert f.replay.normal_hits == hit <= rules.MAX_HIT_SHARE * f.replay.normal_requests
+    assert (got, f.replay.worst_page_share) == (kind, pytest.approx(share))
+    assert (f"{share:.0%} of the answered requests" in text) == (share > 0) and ("Narrow it" in follow.line(f)) == (kind == "harm")
+
+
+def test_a_small_page_is_checked_before_a_week_is_over():
+    con = busy(site([*scans(-1, 0), *staff(7, 0), *staff(3, 0, client="8.8.5.")]))
+    matches(con, f"{ATTACK} OR client LIKE '8.8.5.%'")
+    f, kind, _ = one(con)
+    assert kind == "harm" and f.replay.days < 7 and f.replay.normal_hits == 3 <= rules.MAX_HIT_SHARE * rules.QUIET
+
+
+@pytest.mark.parametrize("before,last", [((60, 0), (10, 2)), ((10, 2), (60, 0))], ids=["only in the last week", "only before the last week"])
+def test_a_page_closed_in_a_part_of_the_time_counts(before, last):
+    rows = [staff(n - hit, d, page="/staff/login") + staff(hit, d, client="8.8.5.") for (n, hit), d in ((before, -10), (last, -1))]
+    con = busy(site([*scans(*range(-13, 1)), *rows[0], *rows[1]]))
+    matches(con, f"{ATTACK} OR client LIKE '8.8.5.%'")
+    f, kind, _ = one(con, days=14)
+    share = 0.2 if last[1] else 2 / 70
+    assert f.replay.worst_page_share == pytest.approx(share) and kind == ("harm" if share > rules.MAX_PAGE_SHARE else "safe")
+
+
+@pytest.mark.parametrize("early,kind", [(12, "safe"), (50, "harm")])
+def test_early_requests_that_look_like_the_attack_do_not_make_its_rule_look_harmful(early, kind):
+    con = busy(site([*scans(*range(-7, 1)), *staff(early, -1, ua="python-requests/2.31", tls=TOOL_TLS, page="/zz")]))
+    matches(con, ATTACK)
+    con.execute("INSERT INTO events SELECT e.* FROM events e, range(4) WHERE path = '/'")
+    f, got, text = one(con)
+    assert (got, f.replay.normal_hits, f.replay.own_hits) == (kind, early, early if kind == "safe" else 0)
+    assert (f"{early} answered requests came from visitors with the same name or fingerprint" in text) == (kind == "safe")
+
+
+@pytest.mark.parametrize("answers,kind,left", [(60, "harm", 0), (40, "safe", 10)])
+def test_a_limit_is_judged_on_each_page_that_people_use(answers, kind, left):
+    con = busy(site([*scans(*range(-7, 1)), *staff(10, -1), *staff(answers - 10, -2)]))
+    con.execute(f"INSERT INTO limits_seen SELECT '{LIMIT}', d::DATE FROM range(TIMESTAMP '{DAY}' - INTERVAL 7 DAY, TIMESTAMP '{END}', INTERVAL 1 DAY) t(d)")
+    matches(con, f"{ATTACK} OR path = '/staff/login' AND ts > TIMESTAMP '{DAY}' - INTERVAL 1 DAY", name=LIMIT)
+    f, got, text = one(con)
+    assert f.limit and (got, f.replay.own_hits) == (kind, left) and (f"{left} answered requests on pages with little use" in text) == (kind == "safe")
 
 
 @pytest.mark.parametrize("how,kind,word", [("CHALLENGE", "on", "stopped by the challenge"), ("BLOCK", "on", "blocked"), ("ALLOW", "allow", "Set it back to Count")])
