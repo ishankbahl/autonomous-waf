@@ -85,3 +85,12 @@ def test_the_readme_has_the_commands_and_what_they_print(written, capsys):
     printed = capsys.readouterr().out
     [shown] = re.findall(r"`(Done\. [^`]+)`", page)
     assert shown in printed
+
+
+# Traces: AWAF-MESSAGES
+def test_a_file_in_the_way_is_named_and_kept(cut_off, capsys):  # noqa: F811
+    (cut_off / FOLDER).write_text("mine", encoding="utf-8")
+    assert cli.main(["sample-logs"]) == 1
+    said = capsys.readouterr().out
+    assert f"There is a file called {FOLDER} here, and the made-up logs need a folder with that name.\nNext: Rename that file or move it, then run `awaf sample-logs` again." in said
+    assert "Writing" not in said and [p.name for p in cut_off.iterdir()] == [FOLDER] and (cut_off / FOLDER).read_text("utf-8") == "mine"

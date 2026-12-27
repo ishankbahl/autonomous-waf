@@ -726,6 +726,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - `awaf start awaf-sample-logs --no-ai` finishes with no network, lists that burst and no other, and names its tool and its pages. Its rule counts the whole burst and none of the normal requests before it.
 - The command says which burst is planted, and what to type next.
 
+- When a file is called `awaf-sample-logs`, the command changes nothing. It names the file and says to rename or move it.
 ### AWAF-MESSAGES: Every stop says what to do next
 **Verification:** test
 

@@ -199,6 +199,8 @@ def confirm(plan, folder, args):
 
 def write_samples(args):
     from awaf import sample_logs as made
+    if pathlib.Path(made.FOLDER).is_file():
+        raise Stop("file_in_the_way", folder=made.FOLDER, command=args.command)
     say("Writing made-up AWS WAF logs...")
     files, requests = made.write(made.FOLDER)
     say(f"Done. {files} small files with {requests:,} requests over {made.DAYS} days are in {pathlib.Path(made.FOLDER).resolve()}")
