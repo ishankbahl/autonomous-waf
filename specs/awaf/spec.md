@@ -124,7 +124,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 
 **Acceptance criteria:**
 - When AWS logs the network number (ASN), a rule can use it. When it doesn't, nothing changes.
-- It is not used when the site is behind another proxy.
+- It is not used when the site is behind Cloudflare or CloudFront, because it would be the proxy's network.
 - The report comes with a ready-made Count rule that makes AWS log it.
 
 ### AWAF-WATCH: Live watching finds the same bursts
@@ -178,13 +178,14 @@ A small burst has fewer than 50 requests, no safe rule or limit, and no earlier 
 ### AWAF-LIMIT-ADVICE: A limit when no rule is safe
 **Verification:** test
 
-Some attacks look like normal visitors in every way but their speed. For those the tool can suggest a limit on requests from one address.
+Some attacks look like normal visitors in every way but their speed. For those the tool can suggest a limit on requests from one address. AWAF-PROXY says which address that is.
 
 **Acceptance criteria:**
 - The message and the report say the limit in plain words: how many requests, in how many minutes, on which pages, and which pages are not counted.
 - They say how many normal requests would have been over it, and what share of the burst came from visitors who went over it. A limit that reaches only a part of the burst is described that way.
 - The report gives the JSON file for AWS, which only counts.
 - The reviewers get the same figures for a limit as for a rule, and no address.
+- When AWS can't count the address that the replay counted, no limit is given. The message and the report say why, and what to do next.
 
 ### AWAF-STAGES-SHOWN: A longer attack is shown as one
 **Verification:** test
@@ -384,6 +385,21 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - Query text, cookies and other headers are never stored.
 - Only whole days are scored.
 
+### AWAF-PROXY: Which address is the visitor's
+**Verification:** test
+
+Behind Cloudflare or CloudFront, every request reaches the firewall from the proxy's address, and the visitor's address is in a header. Anybody can send such a header, so it counts only when the proxy really sent it.
+
+**Acceptance criteria:**
+- A header is believed only when the request came from an address that Cloudflare or CloudFront publishes as its own. The package holds a copy of both lists, with their source and date.
+- From Cloudflare, the visitor is the address in `CF-Connecting-IP`. From CloudFront, it is the last address in `X-Forwarded-For`, which CloudFront adds itself. The ones before it are the visitor's own text.
+- In every other case the visitor is the address that connected. When most requests have an `X-Forwarded-For` that can't be believed, a note says that a proxy may be in front, and that the connecting address is counted.
+- What is in front of a site is what most requests came through on most days. So a flood on one day can't change it.
+- A limit counts the same address in AWS as in the replay:
+  - with no known proxy in front: the address that connected;
+  - behind Cloudflare: `CF-Connecting-IP`, but only when every allowed request came through Cloudflare. A visitor who can go around Cloudflare can write any address there. `awaf watch` keeps checking this, and stops giving limits when it is no longer true;
+  - behind CloudFront: no limit. AWS counts by the first address in `X-Forwarded-For`, which the visitor can choose. The next step is a web ACL on the CloudFront distribution itself, where the visitor's address is the one that connects.
+
 ### AWAF-JA4: Connection fingerprints
 **Verification:** test
 
@@ -407,7 +423,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 
 **Acceptance criteria:**
 - Each rule and each limit passes Amazon's own definition of a WAF rule, and only counts.
-- The AWS version hits the same requests as the rule that was replayed. That holds for pieces of page names, for the list of sensitive names in any mix of capitals, and for the pages a limit counts.
+- The AWS version hits the same requests as the rule that was replayed. That holds for pieces of page names, for the list of sensitive names in any mix of capitals, and for the pages a limit counts. A limit also counts by the same address (AWAF-PROXY).
 - A percent-encoded name (`%2egit`) is not the plain name (`.git`), in the replay and in AWS.
 - A rule or limit AWS cannot hold is not offered, and the next best one is tried. AWS takes at most 200 characters in a text or a pattern, 5,000 capacity units, spans of 1, 2, 5 or 10 minutes, and limits from 10 requests. The API reference allows patterns of 512 characters, but the quotas page says 200, so 200 is used.
 - A piece of a page name that the replay can't check, because it holds a number or cuts into a name that may hold one, is not offered.
@@ -423,7 +439,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 
 **Acceptance criteria:**
 - The file holds a whole rule group that works on its own. The `rule` block inside it can be pasted into a web ACL. Both only count.
-- Read back, the Terraform code hits the same requests as the JSON.
+- Read back, the Terraform code hits the same requests as the JSON, and a limit counts by the same address.
 - Text from traffic can't end the text it stands in, and can't start a piece of Terraform code.
 - When Terraform can't hold a rule, the `.tf` file says so in plain words and names the JSON file. Nothing is left out silently.
 - Terraform's AWS provider takes three levels of "and", "or" and "not" inside each other, and two inside a limit. A rule is first written with as few levels as possible, and with the same meaning.

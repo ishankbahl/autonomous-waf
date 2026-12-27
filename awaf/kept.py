@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import duckdb
 
-from . import aws_logs, store
+from . import aws_logs, proxies, store
 from .messages import Stop
 
 TEN = timedelta(minutes=10)
@@ -91,6 +91,9 @@ class Kept:
             # CloudWatch periods are read twice, the second time for lines that came late.
             con.execute("""CREATE OR REPLACE TEMP TABLE new_visits AS SELECT * FROM new_visits EXCEPT ALL
                 SELECT * FROM visits WHERE ts BETWEEN (SELECT min(ts) FROM new_visits) AND (SELECT max(ts) FROM new_visits)""")
+        # Somebody got around Cloudflare, so the header that AWS would count by can be made up from now on.
+        if proxies.key(self.get("facts")) == proxies.HEADER and con.execute("SELECT count(*) FROM new_visits WHERE client = ip").fetchone()[0]:
+            self.set(facts=self.get("facts") | {"limit_by": None})
         con.execute("INSERT INTO visits SELECT * FROM new_visits")
         self.set(read=self.get("read", 0) + con.execute("SELECT count(*) FROM new_visits").fetchone()[0])
         by_id, at = self.get("by_id"), "SELECT ts FROM new_visits"
@@ -164,7 +167,7 @@ def begin(logs, until, start, names, repeats=False, **settings):
     def work():
         facts = logs.facts
         has_access = kept.con.execute("SELECT count(*) > 0 FROM access").fetchone()[0]
-        kept.set(site=logs.site, proxy=facts["behind_proxy"], by_id=facts["joined_by_id"], has_access=has_access, access_by_site=logs.access_by_site,
+        kept.set(site=logs.site, proxy=facts["proxy"], by_id=facts["joined_by_id"], has_access=has_access, access_by_site=logs.access_by_site,
                  repeats=repeats, facts=facts, notes=logs.notes, start=start, raw_from=until - timedelta(days=RAW_DAYS), **settings)
         kept.later("newest_firewall", "visits")
         kept.later("newest_access", "access")
