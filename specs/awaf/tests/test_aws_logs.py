@@ -189,4 +189,4 @@ def test_a_wrong_site_name_lists_the_right_ones(tmp_path):
     write(tmp_path, visits(days=5), shape=None)
     with pytest.raises(Stop) as e:
         aws_logs.load(tmp_path, site="nope")
-    assert e.value.name == "no_such_site" and "EDFDVBD6EXAMPLE" in e.value.next
+    assert e.value.name == "no_such_site" and "`--site` and one of these: 123456789012:EDFDVBD6EXAMPLE." in e.value.next

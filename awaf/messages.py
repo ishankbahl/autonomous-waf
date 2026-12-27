@@ -1,6 +1,8 @@
 # Every message a person can get when something is missing: what is wrong, then the exact next step (2026-12-25)
 
 SHARE_PERMISSIONS = "Run `awaf permissions` and send what it prints to whoever manages your AWS account. It only allows reading."
+PROJECT = "https://github.com/ishankbahl/autonomous-waf"
+BUG = f"This is a bug in awaf. Please report it: {PROJECT}/issues"
 
 
 class Stop(Exception):
@@ -19,12 +21,12 @@ STOPS = {
                    "Sign in the way you normally do for the AWS command line (`aws login`, or `aws sso login --profile NAME`), then run the same command. If you use a profile, add `--profile NAME`. If this computer has no `aws` command yet, install it first: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html. If you already have the log files, run `awaf start FOLDER` instead: that needs no sign-in."),
     "sign_in_expired": ("Your AWS sign-in has expired.", "Sign in again (`aws login`, or `aws sso login --profile NAME`), then run the same command."),
     "bad_sign_in_setting": ("Your AWS settings name a sign-in program or file that does not work.", "Look at `credential_process` and `web_identity_token_file` in the settings for your profile (`~/.aws/config`), then run the same command."),
-    "no_profile": ("There is no AWS profile called {profile} on this computer.", "Run it again with one of these: {names}."),
+    "no_profile": ("There is no AWS profile called {profile} on this computer.", "Run it again with `--profile` and one of these: {names}."),
     "no_profiles": ("There is no AWS profile called {profile} on this computer, and no others are set up.", "Set one up with `aws login`, `aws configure sso` or `aws configure`, then run the same command. If you already have the log files, run `awaf start FOLDER` instead: that needs no sign-in."),
     "no_key": ("The files in {place} are encrypted with a KMS key that your AWS sign-in cannot use.", "Ask the person who manages AWS to allow `kms:Decrypt` on that key for you, then run the same command."),
     "gone": ("{place} is not there any more.", "Run the same command again. It lists the files afresh."),
     "no_permission": ("Your AWS sign-in is not allowed to do {action}.", SHARE_PERMISSIONS),
-    "no_firewall": ("There is no AWS WAF web ACL in account {account}.", "If the firewall is in another account, run `awaf start --profile NAME` with that account's profile."),
+    "no_firewall": ("There is no AWS WAF web ACL in account {account}.", "If the firewall is in another account, run the same command with `--profile NAME` and that account's profile. If you have none yet, make one in the AWS WAF console, turn on its logging, and come back after 4 full days."),
     "no_such_firewall": ("There is no web ACL called {name}.", "Run it again with `--firewall` and one of these: {names}."),
     "many_profiles": ("There are several AWS profiles on this computer.", "Run it again with `--profile` and one of these: {names}."),
     "many_firewalls": ("Several web ACLs save their logs.", "Run it again with `--firewall` and one of these: {names}."),
@@ -38,14 +40,14 @@ STOPS = {
     "no_logs_in_bucket": ("Logging is on for {acl}, but there are no log files for the last {days} days in {place}.", "If logging was only just turned on, come back after 4 full days. Otherwise check in the AWS WAF console where {acl} sends its logs."),
     "no_folder": ("The folder {folder} does not exist.", "Check the spelling, or drag the folder onto this window to paste its full path."),
     "extra_words": ("`awaf {command}` takes one folder, but got more words after it: {extra}.", 'If the folder name has a space in it, put quotes around it: awaf {command} "{whole}"'),
-    "file_not_folder": ("{folder} is a file, not a folder.", "Put the log files in a folder, and run `awaf start` with the name of that folder."),
+    "file_not_folder": ("{folder} is a file, not a folder.", "Put the log files in a folder, and run `awaf {command}` with the name of that folder."),
     "no_files": ("There are no AWS log files in {folder}.", "Put the AWS WAF log files (.log.gz) in it. CloudFront or load balancer access logs also work, alone or beside them."),
     "damaged_files": ("Some log files are damaged, only partly copied, or packed in an unusual way: {files}.", "Copy them again, unpack them or delete them, then run it again."),
     "only_parquet": ("The log files in {folder} are Parquet files, which this tool cannot read.", "In the log delivery settings, choose JSON as the output format, or ask for the AWS WAF logs instead."),
-    "no_such_site": ("The logs have no site called {site}.", "Run it again with one of these: {names}."),
+    "no_such_site": ("The logs have no site called {site}.", "Run it again with `--site` and one of these: {names}."),
     "no_visitor_requests": ("The logs only have requests the firewall already stopped, so there is no normal traffic to compare with.",
                             "Check the logging filter in the AWS WAF console: it must also keep allowed requests. Come back after 4 full days."),
-    "too_few_days": ("The logs cover {have} full days. At least {need} are needed: {history} to learn what is normal and 1 to check.", "Come back when there are {need} full days, or use `--days` to copy more if older logs exist."),
+    "too_few_days": ("The logs cover {have} full days. At least {need} are needed: {history} to learn what is normal and 1 to check.", "If older logs exist, add `--days` to `awaf start`, or put their files in the folder you named. Otherwise come back when there are {need} full days."),
     "wrong_shape": ("The first files from {place} do not look like AWS logs.", "Check that nothing rewrites the files after AWS saves them. If they were converted, use the original files."),
     "disk_full": ("There is not enough free space: the logs need about {need} and {folder} has {free}.", "Free some space, run it with `--days 8`, or pick another drive with `--data FOLDER`."),
     "file_in_use": ("Another run is still using {folder}.", "Wait for it to finish, or pick another folder with `--data FOLDER`."),
@@ -55,7 +57,7 @@ STOPS = {
     "bad_alert_file": ("{file} cannot be read. It holds where your alerts go.", "Delete that file, then run `awaf alerts` to set it up again."),
     "bad_alert_setting": ("The setting {names} cannot be used: {why}", "Fix it, or remove it and run `awaf alerts` instead."),
     "no_places": ("No place for alerts is set up yet.", "Run `awaf alerts` in your own terminal."),
-    "no_terminal": ("This asks for secrets, so it only runs in a terminal where you can type.", "Open a terminal yourself and run `awaf alerts` there. On a server, set the AWAF_ settings from the README instead."),
+    "no_terminal": ("This asks for secrets, so it only runs in a terminal where you can type.", f"Open a terminal yourself and run `awaf alerts` there. On a server, set the AWAF_ settings instead: {PROJECT}/blob/main/docs/WATCH.md"),
     "wrong_account": ("You are signed in to AWS account {now}, but this watcher was set up for {account}.", "Sign in to {account}, or use the profile for it: `awaf watch --profile NAME`."),
     "many_watched": ("Several firewalls are set up here: {names}.", "Say which one: `awaf watch --firewall NAME`."),
     "other_site": ("This watcher was set up for {have}, not {site}.", "Run `awaf watch --forget` first, or use another folder: `--data FOLDER`."),
@@ -72,7 +74,7 @@ STOPS = {
     "bad_settings": ("The settings file {file} has {count}:\n{list}", "Correct them, then check the file with `awaf settings FILE`. Nothing was read from AWS."),
     "no_such_block": ("No firewall in the settings file is called {name}. It has: {names}.", "Give one of these names after `--firewall`."),
     "one_firewall_only": ("`--site` and `--profile` only fit one firewall, and the settings file has several: {names}.", "Add `--firewall NAME` to pick one, or write the site and the profile into the file."),
-    "copy_said_no": ("Nothing was copied.", "Run `awaf start` again when you are ready, or `awaf demo` to see what the result looks like."),
+    "copy_said_no": ("Nothing was copied.", "Run `awaf {command}` again when you are ready, or `awaf demo` to see what the result looks like."),
     "copy_failed": ("Copying stopped after {done} of {total} files: {why}.", "Run the same command again. It carries on where it stopped."),
     "no_ai_sign_in": ("The AI reviewers need a Claude API sign-in, and none works on this computer.", "Run `ant auth login`, or set ANTHROPIC_API_KEY, or run without `--ai`. How to: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart"),
     "no_claude_code": ("`--claude-code` needs the Claude Code program, and it is not on this computer.", "Install it (https://code.claude.com/docs/en/setup), run `claude` once to sign in, or run without `--claude-code`."),

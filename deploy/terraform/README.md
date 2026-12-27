@@ -52,7 +52,7 @@ The first start copies about a week of logs, so give it time. Then:
 aws logs tail /awaf/awaf --follow
 ```
 
-Every line is one JSON object. You should see one with `"event": "check"` every five minutes, and get one message a day even when nothing happens. If the daily message stops, awaf isn't running. ECS restarts the task by itself about 45 minutes after awaf stops going round. Copying the first week, and the first check after a start, may take up to 3 hours before it does that. For plain lines instead, set `log_form = "text"`.
+Every line is one JSON object. You should see one with `"event": "check"` every five minutes, and get one message a day even when nothing happens. If the daily message stops, awaf isn't running. ECS restarts the task by itself about 45 minutes after awaf stops going round. Copying the first week, and the first check after more than a day without reading the logs, may take up to 3 hours before it does that. For plain lines instead, set `log_form = "text"`.
 
 ## Get a rule out
 

@@ -115,6 +115,14 @@ def test_two_firewalls_are_set_up_and_watched_each_with_its_own_messages_and_rep
     assert "Stopped." in capsys.readouterr().out
 
 
+# Traces: AWAF-MESSAGES
+def test_saying_no_to_the_copy_names_the_command_that_was_run(office, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+    office.at(BEGAN)
+    assert cli.main(["watch", "--no-ai", "--firewall", "shop-acl"]) == 1
+    assert "Nothing was copied.\nNext: Run `awaf watch` again when you are ready" in capsys.readouterr().out
+
+
 # Traces: AWAF-SEVERAL
 def test_only_the_firewall_that_is_checked_has_its_saved_logs_open(office):
     office.ready()
@@ -140,7 +148,8 @@ def test_forgetting_also_deletes_a_file_that_was_put_aside_when_nothing_else_is_
         (folder / name).write_text("192.0.2.1", "utf-8")
         assert cli.main(["watch", "--forget", *words]) == 0 and "Deleted the kept logs" in capsys.readouterr().out
         assert not (folder / name).exists()
-    assert cli.main(["watch", "--forget", *words]) == 0 and "nothing to delete" in capsys.readouterr().out
+    assert cli.main(["watch", "--forget", *words]) == 0
+    assert "nothing to delete. If you started `awaf watch` elsewhere, run this there or add `--data FOLDER`." in capsys.readouterr().out
 
 
 # Traces: AWAF-MEND
@@ -583,21 +592,22 @@ def test_health_says_how_each_firewall_is(office, capsys):
 
 # Traces: AWAF-HEALTH, AWAF-CONTAINER
 @pytest.mark.parametrize("words", [(), ("--firewall", "shop")])
-def test_a_long_first_check_after_a_restart_counts_as_running(office, words):
+@pytest.mark.parametrize("off, limit", [(timedelta(minutes=20), 0.5), (timedelta(hours=5), 0.5), (timedelta(hours=26), 3)])
+def test_a_first_check_after_a_restart_gets_hours_only_when_a_day_or_more_is_missing(office, words, off, limit):
     office.ready()
     office.go(BEGAN + timedelta(minutes=10), *words)
-    office.at(BEGAN + timedelta(hours=5))
+    office.at(BEGAN + timedelta(minutes=10) + off)
     real, seen = kept.reopen, []
 
     def reopen(*args):
         if not seen:
-            for later in (0, 1, 2.9, 3.1):
+            for later in (0, limit - 0.1, limit + 0.1):
                 office.patch.setattr(health, "utc_now", lambda later=later: office.now + timedelta(hours=later))
                 seen.append(office.health("--running"))
         return real(*args)
     office.patch.setattr(kept, "reopen", reopen)
-    office.go(BEGAN + timedelta(hours=5, minutes=10), *words)
-    assert seen == [health.FINE, health.FINE, health.FINE, health.STOPPED]
+    office.go(BEGAN + timedelta(minutes=20) + off, *words)
+    assert seen == [health.FINE, health.FINE, health.STOPPED]
     held = lock.take(office.state("shop").parent)
     office.patch.setattr(health, "utc_now", lambda: office.now + timedelta(minutes=31))
     assert office.health("--running") == health.STOPPED

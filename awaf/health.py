@@ -7,7 +7,7 @@ from . import files, lock
 
 NAME, LAYOUT, STATE = "health.json", 1, "watch.duckdb"
 FINE, LATE, NEVER, DAMAGED, STOPPED = 0, 3, 4, 5, 6
-MINUTES, FIRST_COPY = 30, timedelta(hours=3)
+MINUTES, MUCH, BEHIND = 30, timedelta(hours=3), timedelta(days=1)
 BUSY = ("setting up", "mending")
 
 
@@ -75,11 +75,17 @@ def look(folder, now, late=MINUTES, name=None):
     return FINE, f"{name}: fine. {last}" + (f" The newest log line is from {newest:%d %b %H:%M} UTC." if newest else "") + trouble
 
 
+def behind(note, now):
+    """Whether the next check has days of logs to read. On a busy site that can take hours."""
+    good = when(note.get("good"))
+    return not good or now - good > BEHIND
+
+
 def works(folder, now):
     """Whether the program itself still goes round. A sign-in that ended does not count, because a restart cannot mend that."""
     note = read(folder)
     alive = when(note.get("alive"))
-    limit = FIRST_COPY if note.get("starting") or note.get("state") in BUSY else timedelta(minutes=MINUTES)
+    limit = MUCH if note.get("starting") or note.get("state") in BUSY else timedelta(minutes=MINUTES)
     return bool(alive) and lock.taken(folder) and now - alive <= limit
 
 

@@ -14,8 +14,6 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 import boto3
-from moto.moto_server.werkzeug_app import DomainDispatcherApplication, create_backend_app
-from werkzeug.serving import make_server
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from bench import aws_files
@@ -144,10 +142,12 @@ class Account:
                 for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=bucket) for o in page.get("Contents", [])}
 
 
-def wrong_with(message, site, burst):
-    """What a person would miss, or should never see, in the message about the burst."""
+def wrong_with(message, site, burst, name=None):
+    """What a person would miss, or should never see, in the message about the burst. A settings file gives the site a name."""
     text, minutes = message["title"] + "\n" + message["text"], f"{burst:%H:%M} to {burst + TEN:%H:%M} UTC"
-    wrong = [f"it does not say {part!r}" for part in (site, minutes, TOOL, "60 visitors", "Nothing was blocked") if part not in text]
+    wrong = [f"it does not say {part!r}" for part in (name or site, minutes, TOOL, "60 visitors", "Nothing was blocked") if part not in text]
+    if (told := message.get("finding", {}).get("site")) != (logged := f"{aws_files.ACCOUNT}:{site}"):
+        wrong.append(f"its finding is about the site {told!r}, not {logged!r}")
     count = re.search(r"([\d,]+) requests in 10 minutes", message["title"])
     if not count or not REQUESTS <= int(count[1].replace(",", "")) <= REQUESTS + 2:
         wrong.append(f"its title does not give the {REQUESTS} requests")
@@ -176,7 +176,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--minutes", type=int, default=40, help="how long to wait for the message")
     p.add_argument("--port", type=int, default=4566, help="port of the fake AWS; the next two are used too")
+    p.add_argument("--name", help="the name that awaf's settings file gives this firewall, if there is such a file")
     args = p.parse_args()
+    # Loaded only here, so the tests can use the check above without moto.
+    from moto.moto_server.werkzeug_app import DomainDispatcherApplication, create_backend_app
+    from werkzeug.serving import make_server
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     moto = DomainDispatcherApplication(create_backend_app)
     front, hook = Front(moto), Hook()
@@ -187,7 +191,7 @@ def main():
     print(f"Ready: a fake AWS with {account.publish(floor(now(), DAY))} log files on http://{HERE}:{args.port}, messages to http://{HERE}:{args.port + 1}/hook", flush=True)
     when, message = wait_for_burst(front, hook, account, now() + timedelta(minutes=args.minutes))
     print(json.dumps(message, indent=2), flush=True)
-    wrong = [f"The message is wrong: {w}." for w in wrong_with(message, account.site, account.burst)] + [f"awaf tried to write: {w}." for w in front.writes()]
+    wrong = [f"The message is wrong: {w}." for w in wrong_with(message, account.site, account.burst, args.name)] + [f"awaf tried to write: {w}." for w in front.writes()]
     if hook.got[0][1]["type"] != "start":
         wrong.append("The first message was not the one that says watching has begun.")
     if account.stored() != account.put:

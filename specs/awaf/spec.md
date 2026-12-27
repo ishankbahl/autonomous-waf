@@ -247,7 +247,8 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - `awaf health` prints one plain line for each firewall. Exit code 0 means that the logs of every firewall were read in the last 30 minutes, or in the time given with `--late MINUTES`. 3 means late, 4 never checked, 5 damaged, 6 not running. With several problems the highest number counts.
 - A place that refuses messages stays an open problem in the line until a message arrives there. When that lasts longer than the same 30 minutes, the exit code is 3.
 - It reads small files that `awaf watch` writes. It uses no network and no AWS sign-in, and works while `awaf watch` runs.
-- With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this. The first check after a start, and a copy of the past week, may take 3 hours; every later round 30 minutes.
+- With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this. A round may take 30 minutes, counted from the end of the one before or from the start. It may take 3 hours when there are days of logs to read: a copy of the past week, and the first check after a start when the logs were never read or last read more than a day ago.
+- `awaf health` and `awaf health --running` also work for someone who may only read the folder, such as a monitor with a read-only mount.
 
 ### AWAF-MEMORY: Memory and threads can be limited
 **Verification:** test
@@ -466,6 +467,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - A call to AWS that is not on the fixed list of read calls is refused before it is sent. The one exception is asking the AI through Amazon Bedrock, and only when the person chose that.
 - `awaf permissions` prints a policy with every call the tool makes and no others, and `docs/START.md` shows the same policy.
+- It also says that `cloudfront:GetDistributionConfig` can read secret headers, that it can be left out, and what awaf then does without it.
 
 ### AWAF-LOGS: AWS log files become one table
 **Verification:** test
@@ -565,6 +567,8 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 
 **Acceptance criteria:**
 - Each missing piece (no sign-in, a sign-in program that does not work, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes, a second `awaf watch` on the same folder, a damaged log file) gives a plain sentence and a next step, with no error trace.
+- The next step can be typed as it is: it names the command that was run and the option that is missing. This also holds for an unknown word, Ctrl+C, reviewers that did not finish, and nothing to delete.
+- A call that awaf refuses to make is a bug in awaf, and the message says where to report it.
 - An unexpected error saves a note with the error type and code places only, and no log contents.
 
 ### AWAF-PROOF: Published results come from saved evidence
@@ -609,7 +613,7 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 - Every image it is built from is named with its digest, and every package with its hash. The package itself is installed from its own built wheel.
 - It runs as user 10001. It writes only to `/data` and `/tmp`, so it works with a read-only disk. It has no open port, and starting it needs no shell.
 - Only the files the build needs are sent to it.
-- The health check is `awaf health --running`. It fails when awaf has not gone round for 30 minutes, or for 3 hours while it copies the past week.
+- The health check is `awaf health --running`. It fails when awaf has not gone round for 30 minutes, or for 3 hours when there are days of logs to read (AWAF-HEALTH).
 - Only a pushed version tag publishes the image, after every check in the workflow. It publishes the image that was checked and builds nothing.
 
 ### AWAF-ALWAYS-ON: Always on in AWS, with the rights `awaf permissions` prints

@@ -64,7 +64,7 @@ Before you use it:
 
 - Put the name of the bucket with your access logs where it says `YOUR-ACCESS-LOG-BUCKET`. If you have no access logs, take out those two lines and the comma before each.
 - If a log bucket uses its own KMS key, the role also needs `kms:Decrypt` on that key.
-- `cloudfront:GetDistributionConfig` can read a CloudFront site's whole setup, including any secret headers it sends to your servers. awaf only uses the log settings from it. You can leave it out. awaf then skips the access logs and finds less.
+- `cloudfront:GetDistributionConfig` can read a CloudFront site's whole setup, including any secret headers it sends to your servers. awaf only uses the log settings from it. You can leave it out. awaf then skips the access logs and finds less, and `awaf watch` reports that it can't read them.
 
 ## 2. Make a report
 

@@ -1,4 +1,5 @@
 """The settings file, memory and threads, and the lock on a folder (2026-12-27)."""
+import errno
 import pathlib
 import re
 import subprocess
@@ -298,6 +299,20 @@ def test_the_lock_is_free_again_when_the_other_run_ends_even_by_a_crash(tmp_path
     while lock.taken(tmp_path) and time.monotonic() < until:
         time.sleep(0.1)
     lock.take(tmp_path).close()
+
+
+# Traces: AWAF-HEALTH
+@pytest.mark.parametrize("wrong", [OSError(errno.EROFS, "Read-only file system"), PermissionError(errno.EACCES, "Permission denied")])
+def test_health_finds_out_if_awaf_runs_where_it_may_only_read(tmp_path, monkeypatch, wrong):
+    def may_only_read(place, mode):
+        if mode != "rb":
+            raise wrong
+        return open(place, mode)
+    held = lock.take(tmp_path)
+    monkeypatch.setattr(lock, "open", may_only_read, raising=False)
+    assert lock.taken(tmp_path)
+    held.close()
+    assert not lock.taken(tmp_path)
 
 
 # Traces: AWAF-SETTINGS, AWAF-HEALTH, AWAF-METRICS, AWAF-JSON-LOG

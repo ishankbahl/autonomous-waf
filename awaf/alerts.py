@@ -36,7 +36,7 @@ def checked(said):
     if not said:
         return [NO_AI]
     if said["label"] == review.NOT_REVIEWED:
-        return [f"The AI could not check this one ({unlinked(said.get('why') or 'no reason given')}), so it may be normal traffic."]
+        return [f"The AI could not check this one ({unlinked(said.get('why') or 'no reason given')}), so it may be normal traffic. Look at the report before you act."]
     level = f", severity {said['severity']}" if said["severity"] in model.ALERT else ""
     return [f"The AI reviewers say: {said['label']}{level}."] + ([unlinked(said["words"])] if said["words"] else []) + [f"- {unlinked(r)}" for r in said["reasons"][:3]]
 

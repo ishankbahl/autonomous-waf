@@ -17,7 +17,7 @@ from botocore import xform_name
 from botocore.config import Config
 
 from awaf import aws_logs
-from awaf.messages import Stop, note
+from awaf.messages import BUG, Stop, note
 
 DAYS, FEWER_DAYS, BIG = 14, 8, 10 * 1024**3
 A_GB, A_THOUSAND = 0.09, 0.0004  # AWS's public price list, us-east-1, 2026-12-16
@@ -63,7 +63,7 @@ def policy():
 
 def only_reads(model, **_):
     if (model.service_model.service_name, model.name) not in READS:
-        raise RuntimeError(f"Refused {model.name}: this tool only reads.")
+        raise RuntimeError(f"Refused {model.name}: this tool only reads. {BUG}")
 
 
 def explain(error, action, bucket=""):

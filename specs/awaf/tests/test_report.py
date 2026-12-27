@@ -80,7 +80,8 @@ def test_spreadsheet_does_not_run_visitor_text(tmp_path):
 
 def test_new_fingerprint_gets_a_warning(tmp_path):
     _, page = build(tmp_path, tls_scan(CHROME.format(140), TOOL_TLS))
-    assert "never seen here in the days before" in page
+    assert "never seen here in the days before" in page and "It can be an attacker's program, but a new browser version or a new app looks the same." in page
+    assert "probably the attacker" not in page
 
 
 def test_without_status_it_does_not_claim_a_comparison(tmp_path):

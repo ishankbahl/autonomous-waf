@@ -22,7 +22,7 @@ The lines are plain JSON, so any tool that reads JSON lines should take them. We
 | `id` | The same for all lines about one burst: the firewall and the name of its rule file. |
 | `firewall` | The name from the settings file. Without one, the name of the web ACL. |
 | `account` | The account name from the settings file. Without one, the number of the AWS account. |
-| `site` | The site that is watched: a CloudFront distribution or a load balancer. |
+| `site` | The site that is watched, a CloudFront distribution or a load balancer, exactly as `httpSourceId` in the AWS WAF logs. For CloudFront that is the account number, a colon and the ID of the distribution. |
 | `number` | The number of the burst in the report. |
 | `from` | When it began, in UTC. awaf looks at ten minutes at a time. |
 | `to` | When it ended, as far as awaf knows now. |

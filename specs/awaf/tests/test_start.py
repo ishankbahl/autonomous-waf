@@ -152,7 +152,7 @@ def test_firewall_logs_in_cloudwatch(cloud, files, tmp_path, capsys):
 def test_saying_no_copies_nothing(cloud, monkeypatch, tmp_path, capsys, typed):
     answers(monkeypatch, *typed)
     assert start() == 1
-    assert messages.STOPS["copy_said_no"][0] in capsys.readouterr().out
+    assert messages.STOPS["copy_said_no"][0] + "\nNext: Run `awaf start` again" in capsys.readouterr().out
     assert "GetObject" not in {op for _, op, _ in cloud.calls}
     assert not (tmp_path / "awaf-data").exists()
 
@@ -180,6 +180,15 @@ def test_the_ai_question_is_asked_again_when_the_chosen_way_is_not_ready(cloud, 
     said = capsys.readouterr().out
     assert said.count(cli.AI_QUESTION) == 2 and messages.STOPS["no_claude_code"][0].split("{")[0] in said
     assert len(asked) == 1 and "confirmed 1 of them" in said
+
+
+# Traces: AWAF-MESSAGES
+def test_unfinished_ai_checks_say_what_to_do(cloud, monkeypatch, capsys):
+    def fails(role, data):
+        raise review.NoAnswer("Claude gave no usable answer")
+    monkeypatch.setattr(cli, "ai_reviewer", lambda args, told=False: review.Reviewers(fails))
+    assert start("--yes", "--claude-code") == 0
+    assert "did not finish 1 of them: Claude gave no usable answer.\nNext: Run the same command again, or use `--no-ai` to leave the AI out." in capsys.readouterr().out
 
 
 # Traces: AWAF-OFFLINE
@@ -245,10 +254,11 @@ def test_a_broken_copy_says_how_far_it_got_and_goes_on_next_time(cloud, monkeypa
     assert start("--yes") == 0
 
 
+# Traces: AWAF-READONLY, AWAF-MESSAGES
 def test_writing_to_aws_is_refused():
     aws = aws_setup.Aws(FakeAws().session())
     for service, call, sent in (("s3", "put_object", {"Bucket": "b", "Key": "k", "Body": b""}), ("wafv2", "delete_logging_configuration", {"ResourceArn": acl_arn()}), ("wafv2", "get_web_acl", {"Name": "a", "Scope": "REGIONAL", "Id": "1"})):
-        with pytest.raises(RuntimeError, match="this tool only reads"):
+        with pytest.raises(RuntimeError, match="this tool only reads.*bug in awaf.*https://github.com/.*/issues"):
             getattr(aws.client(service, "us-east-1"), call)(**sent)
 
 
@@ -269,6 +279,15 @@ def test_the_question_says_why_access_logs_are_missing(cloud, monkeypatch, capsy
     assert start() == 1
     said = capsys.readouterr().out
     assert says in said.split("Copy them?")[0]
+
+
+# Traces: AWAF-READONLY
+def test_the_policy_says_which_permission_shows_secrets_and_can_be_left_out(capsys):
+    assert cli.main(["permissions"]) == 0
+    said = capsys.readouterr()
+    assert "cloudfront:GetDistributionConfig" in json.dumps(json.loads(said.out))
+    told = said.err.split("cloudfront:GetDistributionConfig")[1]
+    assert "secret headers" in told and "You can leave it out" in told and "skips the access logs" in told and "`awaf watch` reports" in told
 
 
 def test_access_logs_that_are_closed_to_us_are_skipped(cloud, tmp_path, capsys):
@@ -368,6 +387,8 @@ def full_disk(cloud):
 
 @pytest.mark.parametrize("name,setup,args,says", [
     ("no_firewall", no_firewalls, (), aws_files.ACCOUNT),
+    ("no_firewall", no_firewalls, (), "run the same command with `--profile NAME`"),
+    ("no_firewall", no_firewalls, (), "If you have none yet, make one in the AWS WAF console"),
     ("no_such_firewall", None, ("--firewall", "nope"), "shop-acl"),
     ("many_firewalls", two_firewalls, (), "shop-acl (CloudFront), second-acl (eu-west-1)"),
     ("same_name", two_with_one_name, ("--firewall", "shop-acl", "--yes"), acl_arn()),
@@ -387,7 +408,7 @@ def full_disk(cloud):
     ("sign_in_expired", answer_with(b"<Error><Code>ExpiredToken</Code><Message>The token has expired.</Message></Error>"), (), "sign in"),
     ("aws_error", answer_with(b"<html><body>Blocked by the company proxy</body></html>"), (), "an unknown error"),
     ("disk_full", full_disk, ("--yes",), "GB"),
-    ("too_few_days", None, ("--yes", "--days", "4"), "days"),
+    ("too_few_days", None, ("--yes", "--days", "4"), "add `--days` to `awaf start`, or put their files in the folder you named"),
 ])
 def test_each_missing_piece_says_what_to_do(cloud, monkeypatch, tmp_path, capsys, name, setup, args, says):
     monkeypatch.setattr(aws_setup.shutil, "disk_usage", aws_setup.shutil.disk_usage)
@@ -420,7 +441,7 @@ def own_config(monkeypatch, tmp_path, text=""):
     ("", (), "no_sign_in", "awaf start FOLDER"),
     ("[profile a]\nregion=us-east-1\n[profile b]\nregion=us-east-1\n", (), "many_profiles", "a, b"),
     ("", ("--profile", "zz"), "no_profiles", "aws configure"),
-    ("[profile a]\nregion=us-east-1\n", ("--profile", "zz"), "no_profile", "one of these: a"),
+    ("[profile a]\nregion=us-east-1\n", ("--profile", "zz"), "no_profile", "`--profile` and one of these: a"),
     ("[profile a]\nregion=us-east-1\nsso_start_url=https://x.awsapps.com/start\nsso_region=us-east-1\nsso_account_id=123456789012\nsso_role_name=r\n", ("--profile", "a"), "sign_in_expired", "sign in"),
     ("[profile a]\nregion=us-east-1\ncredential_process=not-a-program-here\n", (), "bad_sign_in_setting", "credential_process"),
     ("[profile a]\nregion=us-east-1\ncredential_process=not-a-program-here\n", ("--profile", "a"), "bad_sign_in_setting", "credential_process"),
@@ -474,13 +495,31 @@ def test_an_unknown_option_shows_the_options_of_that_command(capsys):
     with pytest.raises(SystemExit):
         start("--nope")
     said = capsys.readouterr().err
-    assert "--firewall" in said and "--nope" in said
+    assert "--firewall" in said and "--nope" in said and "run `awaf start --help`" in said
+
+
+# Traces: AWAF-MESSAGES
+@pytest.mark.parametrize("words,says", [(["--nope"], "`awaf --help`"), (["demo", "extra"], "`awaf demo --help`"), (["watch", "extra"], "`awaf watch --help`")])
+def test_words_that_no_command_takes_point_to_the_help(capsys, words, says):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(words)
+    assert stop.value.code == 2 and f"run {says}" in capsys.readouterr().err
+
+
+# Traces: AWAF-MESSAGES
+@pytest.mark.parametrize("command", ["start", "rules", "questions"])
+def test_a_file_in_place_of_a_folder_names_the_command_that_was_run(tmp_path, monkeypatch, capsys, command):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "one.log").write_text("{}", encoding="utf-8")
+    assert cli.main([command, "one.log", *(["--no-ai"] if command == "start" else [])]) == 1
+    assert f"Put the log files in a folder, and run `awaf {command}` with the name of that folder." in capsys.readouterr().out
 
 
 # Traces: AWAF-EASY-START
-def test_a_failed_run_leaves_no_database(cloud, monkeypatch, tmp_path):
+def test_a_failed_run_leaves_no_database(cloud, monkeypatch, tmp_path, capsys):
     def stopped(*_, **__):
         raise KeyboardInterrupt
     monkeypatch.setattr(cli, "finish", stopped)
     assert start("--yes") == 1
+    assert "Stopped. Nothing was changed in AWS. Run the same command to start again." in capsys.readouterr().out
     assert list(tmp_path.glob("awaf-data/*/logs")) and not list(tmp_path.glob("awaf-data/**/awaf.duckdb*"))

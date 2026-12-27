@@ -538,10 +538,10 @@ def test_one_block_that_cannot_be_checked_does_not_hide_the_attacks_after_it(liv
     assert len(live.told("fixed")) == 1
 
 
-# Traces: AWAF-SILENCE
-@pytest.mark.parametrize("call", ["GetObject", "ListObjectsV2"])
-def test_closed_access_logs_do_not_stop_the_check_of_the_firewall_logs(live, call):
-    live.cloud.fake.closed = {(call, ACCESS_BUCKET)}
+# Traces: AWAF-SILENCE, AWAF-READONLY
+@pytest.mark.parametrize("call, bucket", [("GetObject", ACCESS_BUCKET), ("ListObjectsV2", ACCESS_BUCKET), ("GetDistributionConfig", None)])
+def test_closed_access_logs_do_not_stop_the_check_of_the_firewall_logs(live, call, bucket):
+    live.cloud.fake.closed = {(call, bucket)}
     live.to(FIRST + timedelta(minutes=40))
     assert len(live.told("burst")) == 1
     [trouble] = live.told("trouble")

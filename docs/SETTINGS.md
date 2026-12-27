@@ -117,7 +117,7 @@ It prints one plain line for each firewall. It reads small files that `awaf watc
 
 With several problems, the highest number counts. The code 1 means that the command itself failed, for example over a mistake in the settings file, and 2 that a word was mistyped.
 
-`awaf health --running` only asks if the program still goes round, and ends with 0, 4 or 6. Use this one where a wrong answer restarts awaf: a restart does not mend an AWS sign-in that ran out.
+`awaf health --running` only asks if the program still goes round, and ends with 0, 4 or 6. Use this one where a wrong answer restarts awaf: a restart does not mend an AWS sign-in that ran out. It ends with 6 when no round of any firewall has ended for 30 minutes, or for 3 hours while there are days of logs to read. That is the copy of the past week, and the first round after a start when awaf never read the logs before or last read them more than a day ago.
 
 **The disk needs file locks.** That is how `awaf health` sees that awaf runs, and how a second run on the same folder is refused. Some network disks have none. There `awaf health` always says "not running", with exit code 6, also when all is well. Keep the `data` folder on another disk then, or watch the metrics file or the daily message in place of `awaf health`.
 

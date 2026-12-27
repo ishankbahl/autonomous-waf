@@ -507,7 +507,7 @@ class Report:
         star = "<p class=\"sub\">* stands for a number or a long id.</p>" if starred(on) else ""
         warn = ""
         if i["tls_seen"] == 0:
-            warn = '<p class="note">This connection fingerprint was never seen here in the days before. It is probably the attacker\'s program, but a brand new browser version or app would look the same.</p>'
+            warn = '<p class="note">This connection fingerprint was never seen here in the days before. It can be an attacker\'s program, but a new browser version or a new app looks the same.</p>'
         if on.ua == "-":
             warn += '<p class="note">AWS does not say how it treats a missing browser name. Check that the count goes up before you rely on this rule.</p>'
         if a.rule:

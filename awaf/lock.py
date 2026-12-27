@@ -19,10 +19,10 @@ else:
         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def take(folder):
+def take(folder, mode="ab"):
     """The open lock file, or None when another run has it. The system lets go of it when a run ends, also after a crash."""
     pathlib.Path(folder).mkdir(parents=True, exist_ok=True)
-    file = open(pathlib.Path(folder) / NAME, "ab")
+    file = open(pathlib.Path(folder) / NAME, mode)
     try:
         grab(file)
     except OSError as error:
@@ -38,8 +38,12 @@ def taken(folder):
         return False
     try:
         file = take(folder)
-    except PermissionError:
-        return True
+    except OSError:
+        try:
+            # Someone who may only read there can still try the lock.
+            file = take(folder, "rb")
+        except PermissionError:
+            return True
     if file:
         file.close()
     return file is None

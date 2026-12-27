@@ -40,6 +40,7 @@ Running it for months
 - `--metrics` writes numbers for Prometheus to a file. `--memory` and `--threads` limit the database. By default it now takes half of the memory, at most 4 GB.
 - If the saved state is damaged, awaf puts it aside, tells you, reads the past week again and doesn't repeat old messages. Before, it stopped.
 - `awaf watch` says how many log lines and files it could not read, and that it leaves out access logs in parquet form.
+- When something stops awaf, the message names the exact command or option to try next.
 - Ctrl+C now also stops it in the middle of a check. A second `awaf watch` on the same folder is refused from the first moment.
 
 Trust

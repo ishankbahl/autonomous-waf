@@ -186,7 +186,7 @@ def test_a_slow_or_missing_server_is_given_up_in_time(server, monkeypatch):
 
 # Traces: AWAF-BEDROCK
 def test_the_bedrock_client_can_do_nothing_but_ask(server):
-    with pytest.raises(RuntimeError, match="only asks questions"):
+    with pytest.raises(RuntimeError, match="only asks questions.*bug in awaf.*https://github.com/.*/issues"):
         bedrock.Asker("us-east-1").sign_in().converse(modelId=US, messages=[])
 
 

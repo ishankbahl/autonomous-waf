@@ -66,8 +66,8 @@ class Keeper:
         self.lock, self.folder, so_far, old = taken, folder.resolve(), self.note, health.read(folder)
         self.note = old | self.names(folder.name) | {"once": bool(self.args.once)}
         self.note |= {"trouble": (old.get("trouble") or {}) | (so_far.get("trouble") or {}), "waiting": [*(old.get("waiting") or []), *so_far.get("waiting", [])]}
-        # Without this, a slow first check after a restart looks like a program that hangs.
-        self.mark(starting=True)
+        # Without this, the time before a restart would count as part of the first check.
+        self.mark(starting=health.behind(old, live.utc_now()))
 
     def mark(self, **facts):
         self.note |= {"alive": f"{live.utc_now():%Y-%m-%dT%H:%M:%S}"} | facts

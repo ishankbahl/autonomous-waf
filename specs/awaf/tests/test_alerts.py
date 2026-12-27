@@ -121,7 +121,7 @@ def test_a_confirmed_burst_says_what_why_how_serious_and_what_the_rule_would_hit
     assert "Nothing was blocked." in text and str(tmp_path / "report.html") in text
 
 
-@pytest.mark.parametrize("verdict,words", [(None, "No AI checked this"), (FAILED, "The AI could not check this one (the daily limit of 50 AI checks is used up)")])
+@pytest.mark.parametrize("verdict,words", [(None, "No AI checked this"), (FAILED, "The AI could not check this one (the daily limit of 50 AI checks is used up), so it may be normal traffic. Look at the report before you act.")])
 def test_a_burst_the_ai_did_not_check_is_marked_as_not_confirmed(tmp_path, verdict, words):
     m = one(tmp_path, verdict=verdict)
     assert "not confirmed" in m["title"] and (m["severity"], m["confirmed"]) == ("medium", False)
@@ -298,7 +298,8 @@ def test_the_test_command_tells_which_place_failed(web, monkeypatch, capsys):
 def test_no_place_and_no_terminal_say_what_to_do(monkeypatch, capsys):
     monkeypatch.setattr(places.sys.stdin, "isatty", lambda: False, raising=False)
     assert cli.main(["alerts", "--test"]) == 1 and cli.main(["alerts"]) == 1
-    assert "awaf alerts" in "".join(capsys.readouterr())
+    said = "".join(capsys.readouterr())
+    assert "awaf alerts" in said and "docs/WATCH.md" in said and "README" not in said
 
 
 @pytest.mark.skipif("os.name == 'nt'", reason="Windows keeps the home folder private in another way")
