@@ -28,6 +28,14 @@ def test_a_scan_next_to_a_bigger_burst_is_not_one_alert_for_each_page():
 
 
 # Traces: AWAF-ONE-ALERT
+@pytest.mark.parametrize("pages, told", [(2, 2), (3, 1)])
+def test_a_scan_is_one_wider_alert_from_three_pages_on(pages, told):
+    loader = [(DAY + 5 * HOUR + timedelta(seconds=i * 0.3), "98.7.0.1", "loader/2", "GET", "/item/77", 200, None) for i in range(1900)]
+    found = alerts([*tls_scan(USUAL, None, n=590, clients=120, path=lambda i: f"/old{chr(97 + i % pages)}.php"), *loader])
+    assert [a.flag.keys.get("ua") == "loader/2" for a in found] == [True] + [False] * told and all(a.rule for a in found)
+
+
+# Traces: AWAF-ONE-ALERT
 def test_a_scan_over_a_few_pages_is_one_alert_when_one_rule_covers_it():
     for visitors in (40, 120):
         found = alerts(tls_scan(USUAL, None, n=590, clients=visitors, path=lambda i: f"/old{chr(97 + i % 12)}.php"))

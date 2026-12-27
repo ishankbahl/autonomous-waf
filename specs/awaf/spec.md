@@ -635,7 +635,7 @@ Behind Cloudflare or CloudFront, every request reaches the firewall from the pro
 
 **Acceptance criteria:**
 - A scan over many new pages is one alert, not one for each page.
-- A scan next to a bigger burst is one alert too.
+- A scan next to a bigger burst is one alert too, from three pages on. On two pages each page has its own alert.
 - A scan over a few pages, by many addresses, is one alert when one rule covers it.
 - Joining alerts never replaces a rule or a limit with nothing.
 - A burst that would get word for word the same rule or limit as an alert of the past day joins that alert, also when the rule stops only a part of it.
