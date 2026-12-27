@@ -101,6 +101,8 @@ def names(con, events, span):
 # A big file fetched in pieces (answer 206) is one request for it, so that watching a film is not a flood.
 ASKS = "count(*) FILTER (status IS DISTINCT FROM 206) + count(DISTINCT path) FILTER (status = 206)"
 # Missing pages have a count of their own, and answers from 500 up are the site's own trouble.
+# The log has no status, or 0, for a request whose answer is not known yet.
+ANSWER = "nullif(status, 0)"
 REFUSED = "status BETWEEN 400 AND 499 AND status NOT IN (404, 410)"
 SUMMARIES = {
     "d_day": "day TIMESTAMP, requests BIGINT, bad BIGINT, with_ja4 BIGINT, with_asn BIGINT, a TIMESTAMP, z TIMESTAMP",
@@ -328,7 +330,7 @@ def scored(con, kind, base, p, strong="strong", rows="cur", cells="cells"):
         focus = f"s.n / (SELECT sum(n) FROM {cells} c WHERE c.w = s.w AND c.{who} IS NOT DISTINCT FROM s.{who})"
     cur = con.execute(f"""
         WITH t AS (SELECT s.w, {', '.join('s.' + k for k in KEYS)}, any_value(s.n) AS n, count(DISTINCT c.client) AS clients, any_value(s.probes) AS probes, any_value(s.peak) AS peak, any_value(s.volume) AS volume,
-                any_value(s.newagent)::INT AS newagent, any_value(s.posts)::INT AS posts, any_value(s.crowd)::INT AS crowd, count(DISTINCT c.net) AS nets, count(DISTINCT c.path) AS paths, count(DISTINCT c.ua) AS uas, avg(c.unseen::INT) AS unseen, coalesce(avg((c.status >= 400)::INT), 0) AS errors, avg(coalesce(c.status < 400, FALSE)::INT) AS fine,
+                any_value(s.newagent)::INT AS newagent, any_value(s.posts)::INT AS posts, any_value(s.crowd)::INT AS crowd, count(DISTINCT c.net) AS nets, count(DISTINCT c.path) AS paths, count(DISTINCT c.ua) AS uas, avg(c.unseen::INT) AS unseen, coalesce(avg((c.status >= 400)::INT), 0) AS errors, avg(coalesce({ANSWER} < 400, FALSE)::INT) AS fine,
                 greatest(count(DISTINCT c.path) FILTER (c.unseen OR c.status >= 400), count(DISTINCT c.client) FILTER (c.unseen OR c.status >= 400)) AS breadth
             FROM {strong} s JOIN {rows} c ON c.w = s.w AND {same} WHERE s.kind = '{kind}' GROUP BY s.w, {', '.join('s.' + k for k in KEYS)}),
         s AS (SELECT *, greatest(0, errors - {base['error_rate']}) AS err, least(1, ln(1 + breadth) / ln(11)) AS spread, least(1, ln(n / {p['min_requests']}.0) / ln(50)) AS size FROM t),

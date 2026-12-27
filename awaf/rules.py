@@ -7,7 +7,7 @@ from functools import cache
 from importlib.resources import files
 from itertools import combinations
 
-from awaf.detect import DEFAULTS, inside, newer_sql
+from awaf.detect import ANSWER, DEFAULTS, inside, newer_sql
 from awaf.store import family_sql
 
 MAX_HIT_SHARE = 0.0001
@@ -225,9 +225,9 @@ def one_tool(con, ua, p):
     """Whether many visitors at once share a name this site never saw and do what readers don't; it is neither a browser nor a crawler that says who it is."""
     if ua in (None, "", "-") or known_name(con, ua):
         return False
-    visitors, total, asked, new, failed = con.execute("""SELECT count(DISTINCT client), count(*), count(DISTINCT path), count(DISTINCT tmpl) FILTER (unseen),
-        avg(coalesce(status >= 400, unseen)::INT) FROM suspects""").fetchone()
-    known = con.execute("SELECT coalesce(avg((status IS NOT NULL)::INT), 0) >= 0.5 FROM suspects").fetchone()[0]
+    visitors, total, asked, new, failed = con.execute(f"""SELECT count(DISTINCT client), count(*), count(DISTINCT path), count(DISTINCT tmpl) FILTER (unseen),
+        avg(coalesce({ANSWER} >= 400, unseen)::INT) FROM suspects""").fetchone()
+    known = con.execute(f"SELECT coalesce(avg(({ANSWER} IS NOT NULL)::INT), 0) >= 0.5 FROM suspects").fetchone()[0]
     # Visitors who get what they ask for, all from the same few pages, may be using the site's own new app.
     # Without answers in the log, pages that nobody read last week count as failing. One new page can be the site's own.
     failing = failed >= MIN_BROKEN and (known or new >= p["probes"])
@@ -469,7 +469,7 @@ def slow_down(con, flag, base, events="events", fits=None):
 
 def like_readers(con, p):
     """Whether many visitors each asked for a little and nearly all of it was answered fine, as with a new page or app of the site itself."""
-    fine, visitors, total = con.execute("SELECT avg(coalesce(status < 400, FALSE)::INT), count(DISTINCT client), count(*) FROM suspects").fetchone()
+    fine, visitors, total = con.execute(f"SELECT avg(coalesce({ANSWER} < 400, FALSE)::INT), count(DISTINCT client), count(*) FROM suspects").fetchone()
     return fine >= FINE and visitors >= p["crowd_from"] and total < FEW_EACH * visitors
 
 

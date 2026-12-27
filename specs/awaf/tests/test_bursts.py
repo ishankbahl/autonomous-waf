@@ -222,7 +222,7 @@ def app(n, clients, at=DAY + 5 * HOUR, status=200, path="/graphql"):
 # Traces: AWAF-SPREAD
 @pytest.mark.parametrize("each", [1, 2, 5, 15])
 @pytest.mark.parametrize("known", ["never", "page", "page and name"])
-@pytest.mark.parametrize("status", [200, None])
+@pytest.mark.parametrize("status", [200, None, 0])
 def test_the_sites_own_new_app_gets_no_rule_on_its_name(each, known, status):
     tested = [r for d in range(2, 5) for r in app(1, 1, at=DAY - d * 24 * HOUR)] if known == "page and name" else []
     found = alerts([*(GRAPHQL if known != "never" else []), *tested, *app(40 * each, 40, status=status)])
@@ -235,9 +235,10 @@ def test_a_new_name_on_many_visitors_whose_forms_mostly_fail_gets_a_rule_on_its_
 
 
 # Traces: AWAF-SPREAD
-def test_a_tool_that_says_it_is_not_a_browser_can_get_a_rule_on_its_name():
+@pytest.mark.parametrize("unknown", [None, 0])
+def test_a_tool_that_says_it_is_not_a_browser_can_get_a_rule_on_its_name(unknown):
     name = "Mozilla/5.0 (compatible; Gather/8.7)"
-    found = alerts(tls_scan(name, None, n=60, clients=45, path=lambda i: f"/item/{i}", status=None))
+    found = alerts(tls_scan(name, None, n=60, clients=45, path=lambda i: f"/item/{i}", status=unknown))
     assert [a.rule for a in found] == [rules.Rule(ua=name)]
 
 
@@ -266,17 +267,26 @@ def test_many_visitors_who_get_what_they_ask_for_get_no_rule(launch):
     (crowd(120, 40, lambda i: f"/item/{i % 40}", tls="t13d1516h2_8daaf6152771_ffffffffffff"), True),
     (crowd(45, 45, lambda i: "/survey", method="POST"), True),
     (crowd(45, 45, lambda i: "/survey", method="POST", status=None), True),
+    (crowd(45, 45, lambda i: "/survey", method="POST", status=0), True),
     (crowd(200, 40, lambda i: "/graphql", ua=APP, method="POST"), True),
     (crowd(200, 40, lambda i: "/graphql", ua=APP, method="POST", status=401), False),
     (crowd(900, 40, lambda i: "/graphql", ua=APP, method="POST"), False),
     (crowd(120, 40, lambda i: f"/old{i}.php", status=404), False),
     (crowd(120, 40, lambda i: f"/old{chr(97 + i % 26)}{chr(97 + i // 26)}.php", ua="tool/1", status=None), True),
     (crowd(120, 40, lambda i: f"/x{i % 3}/.git/config", ua="tool/1", status=None), False),
-], ids=["browser", "form", "form without answers", "app", "refused", "many each", "scan", "scan without answers", "known names without answers"])
+], ids=["browser", "form", "form without answers", "form with answers to come", "app", "refused", "many each", "scan", "scan without answers", "known names without answers"])
 def test_what_could_be_the_sites_own_launch_is_said_next_to_the_rule(launch, own):
     found = run.run(tls_site(launch), DAY, 1)
     assert found and all(any(OWN in s for s in a.notes) == own for a in found)
     assert not any(row[1] in s for a in found for s in a.notes for row in launch)
+
+
+# Traces: AWAF-NOTES, AWAF-SPREAD
+@pytest.mark.parametrize("unknown", [None, 0])
+def test_a_scan_whose_answers_are_not_known_yet_still_gets_a_rule(unknown):
+    scan = crowd(300, 60, lambda i: f"/old{chr(97 + i % 26)}{chr(97 + i // 26)}.php", ua="tool/1", status=unknown)
+    found = run.run(tls_site(scan), DAY, 1)
+    assert [a.rule for a in found] == [rules.Rule(ua="tool/1")] and "does not say how the site answered" in " ".join(found[0].notes)
 
 
 # Traces: AWAF-NOTES
