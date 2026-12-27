@@ -401,6 +401,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - A machine that anybody can rent at Amazon or Yandex Cloud does not count as DuckDuckGo's or Yandex's crawler, whatever name it uses.
 - A crawler's name counts only from addresses its owner publishes, or from blocks registered to that company. A name with neither, such as Baiduspider or DotBot, is treated like any visitor.
 - A rule that hits more than 0.01% of normal requests in the past 7 days is rejected.
+- A rule that would have hit more than one in ten of the good answers on any one page is rejected, however few requests that page gets. A sign-in page can be a tiny part of a busy site, and such a rule, turned into a block, would lock everyone out. A page counts from 10 good answers in the past 7 days, and a request whose answer code isn't known counts as one. The report names this reason.
 - A rule on a user agent is replayed against every version of that browser, so a newly released version of a common browser is rejected.
 - A name that asked for more than 10 different pages and nearly always got a normal answer is never a rule of its own, only together with pages that nobody read in the past week. It can be a program library, and other people's programs then have the same name. The replay cannot show that when none of them came in the past week.
 - With under 7 days of logs, the result says how many days were used.

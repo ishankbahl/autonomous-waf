@@ -140,7 +140,7 @@ Private text can also reach the AI. Addresses, emails, numbers of 7 or more digi
 
 **Could try:** requests shaped so that the rule awaf writes blocks your real visitors, or lets the attacker through.
 
-**What stops it:** ordinary code writes the rule. It is tried on your past week first, and thrown away if it hits more than 1 in 10,000 normal requests. It can never name a visitor's address. It only counts: it blocks nobody. Amazon's own definition of a rule is used to check its shape. awaf cannot put it in, so a person has to.
+**What stops it:** ordinary code writes the rule. It is tried on your past week first, and thrown away if it hits more than 1 in 10,000 normal requests, or more than one in ten of the good answers on any one page. So it cannot close a small page that people need, such as the sign-in page. It can never name a visitor's address. It only counts: it blocks nobody. Amazon's own definition of a rule is used to check its shape. awaf cannot put it in, so a person has to.
 
 **Checked by:** AWAF-REPLAY, AWAF-NO-IP, AWAF-AWS-JSON, AWAF-APPROVE (by hand), `test_limit_is_one_in_ten_thousand`, `test_common_browser_name_alone_is_never_a_rule`, `test_a_rule_only_counts`, `test_what_aws_cannot_hold_is_refused`, `test_amazons_own_definition_accepts_the_rule`.
 

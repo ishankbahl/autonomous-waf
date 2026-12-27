@@ -11,6 +11,8 @@ from awaf.detect import ANSWER, BROWSER, DEFAULTS, inside, newer_sql
 from awaf.store import family_sql
 
 MAX_HIT_SHARE = 0.0001
+# A sign-in page can be a tiny part of a site, and closing it locks everyone out. From 10 good answers a week a page counts as used.
+MAX_PAGE_SHARE, PAGE_USED = 0.1, 10
 MIN_COVER = 0.8
 MAX_PATHS = 10
 # Blocking on the fingerprint alone needs proof of harm, because one program can serve both good and bad visitors.
@@ -146,7 +148,7 @@ class Replay:
 
     @property
     def passed(self):
-        return self.normal_requests > 0 and self.good_bot_hits == 0 and self.share <= MAX_HIT_SHARE
+        return self.normal_requests > 0 and self.good_bot_hits == 0 and self.share <= MAX_HIT_SHARE and self.worst_page_share <= MAX_PAGE_SHARE
 
 
 def suspects(con, flag, events="events", others=()):
@@ -361,8 +363,9 @@ def replay(con, rules, days, handled=()):
 
 
 def page_harm(con, rule):
+    """The largest part of the good answers on any one page that this rule would have hit in the past week."""
     s, v = rule.sql(family=True)
-    return float(con.execute(f"SELECT coalesce(max(share), 0) FROM (SELECT coalesce(sum(n) FILTER ({s}), 0) / sum(n) AS share FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING sum(n) >= 50)", v).fetchone()[0])
+    return float(con.execute(f"SELECT coalesce(max(share), 0) FROM (SELECT coalesce(sum(n - bad) FILTER ({s}), 0) / sum(n - bad) AS share FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING sum(n - bad) >= {PAGE_USED})", v).fetchone()[0])
 
 
 def draft(con, flag, days, handled=(), fits=None, events="events", p=DEFAULTS):
@@ -375,10 +378,10 @@ def draft(con, flag, days, handled=(), fits=None, events="events", p=DEFAULTS):
         return None, None
     tests = [t for t in zip(rules, replay(con, rules, days, handled), strict=True) if t[1].covers >= MIN_COVER]
     good = sorted((t for t in tests if t[1].passed), key=lambda t: (t[1].normal_hits > 0, t[0].size(), t[1].normal_hits, -t[1].covers))
-    if good:
-        rule, rep = good[0]
+    for rule, rep in good:
         rep.worst_page_share = page_harm(con, rule)
-        return rule, rep
+        if rep.passed:
+            return rule, rep
     return None, min((t[1] for t in tests), key=lambda r: r.normal_hits, default=None)
 
 

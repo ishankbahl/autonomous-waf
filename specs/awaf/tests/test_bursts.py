@@ -386,3 +386,26 @@ def test_earlier_bursts_that_a_new_rule_would_have_counted_are_said():
 def test_too_few_days_to_compare_with_is_said(days, words):
     found = run.run(tls_site(tls_scan("tool/1", None), history_days=days, tls="NULL"), DAY, 1)
     assert found and all(any(words in s for s in a.notes) if words else not any("full day" in s for s in a.notes) for a in found)
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("status, used", [(200, True), (404, False), (None, True)])
+def test_a_rule_never_closes_a_small_page_that_people_use(status, used):
+    few = [(DAY - timedelta(hours=3 * i), f"10.1.0.{i}", USUAL, "POST", "/signin", status, None) for i in range(1, 51)]
+    guesses = [(DAY + 5 * HOUR + timedelta(seconds=10 * i), f"98.7.0.{i % 8}", USUAL, "POST", "/signin", status, None) for i in range(50)]
+    con = tls_site([*few, *guesses], tls="NULL")
+    # On a busy site 50 forms a week are less than 0.01% of everything.
+    con.execute("INSERT INTO events SELECT e.* FROM events e, range(70) WHERE path = '/' AND ts < ?", [DAY])
+    found = run.run(con, DAY, 1)
+    assert len(found) == 1 and bool(found[0].rule) != used
+    assert found[0].replay.normal_requests > 500_000 and found[0].replay.normal_hits <= 50
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("sent, others, harm, passed", [(5, 95, 0.05, True), (20, 80, 0.2, False), (9, 0, 0, True), (10, 0, 1, False)])
+def test_a_rule_may_hit_one_in_ten_of_a_page_at_most(sent, others, harm, passed):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
+    con.executemany("INSERT INTO hist VALUES (?, ?, 'POST', '/signin', ?, ?, FALSE)", [("sync/#", "sync/1", sent + 40, 40), ("x", "x", others, 0)])
+    rep = rules.Replay(7, 1_000_000, sent, 0, 1.0, worst_page_share=rules.page_harm(con, rules.Rule(ua="sync/1", method="POST", paths=("/signin",))))
+    assert rep.worst_page_share == pytest.approx(harm) and rep.passed == passed

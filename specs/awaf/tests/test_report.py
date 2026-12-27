@@ -8,7 +8,7 @@ from datetime import timedelta
 import pytest
 from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, fast_visitors, small_visitor, tls_scan, tls_site
 
-from awaf import aws_rules, compare, detect, report, run
+from awaf import aws_rules, compare, detect, report, rules, run
 from awaf.aws_logs import Logs
 from awaf.messages import note
 from awaf.report import Report
@@ -287,6 +287,16 @@ def test_visitors_like_readers_are_named_as_the_reason_for_no_rule(tmp_path):
 def test_the_time_that_was_counted_in_the_days_before_is_named(since, peak, facts, words):
     f = detect.Flag(DAY + timedelta(hours=5), "ua", {"ua": "tool/1"}, 2.0, 120, {"peak": peak, "unseen": 0, "errors": 0, "newagent": 0, "clients": 3} | facts, since and DAY + timedelta(hours=5, minutes=-since))
     assert report.reasons(f)[0] == words
+
+
+# Traces: AWAF-REPLAY, AWAF-REPORT
+def test_a_page_that_people_use_is_named_as_the_reason_for_no_rule():
+    f = detect.Flag(DAY, "tmpl", {"tmpl": "/signin"}, 2.0, 50, {"peak": 5, "unseen": 0, "errors": 0, "newagent": 0, "clients": 3})
+    a = run.Alert(DAY, f, None, rules.Replay(7, 1_000_000, 92, 0, 1.0, worst_page_share=1.0), 7)
+    assert report.no_advice(a) == ("The closest one we tried would have hit 100% of this burst, but also 100% of the normal, answered requests to one page that your visitors use. "
+                                   "Turned into a block, it would keep them away from that page.")
+    small = replace(a, replay=replace(a.replay, covers=0.5, worst_page_share=0.1))
+    assert report.no_advice(small) == "The closest one we tried would have hit only 50% of this burst."
 
 
 # Traces: AWAF-REPORT, AWAF-FLAG

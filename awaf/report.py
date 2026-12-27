@@ -220,6 +220,9 @@ def no_advice(alert):
                 "If you started nothing new on your site then, it can still be an attack, such as password guessing from many addresses, so look at its requests.")
     if r.passed:
         return f"The closest one we tried would have hit only {r.covers:.0%} of this burst."
+    if r.worst_page_share > rules.MAX_PAGE_SHARE:
+        return (f"The closest one we tried would have hit {r.covers:.0%} of this burst, but also {r.worst_page_share:.0%} of the normal, answered requests to one page that your visitors use. "
+                "Turned into a block, it would keep them away from that page.")
     bots = f", and {count(r.good_bot_hits, 'request')} from known good bots such as search engines" if r.good_bot_hits else ""
     return f"The closest one we tried would have hit {r.covers:.0%} of this burst, but also {r.normal_hits:,} of {r.normal_requests:,} normal requests ({percent(r.share)}){bots}."
 
