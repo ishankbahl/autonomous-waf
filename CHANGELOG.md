@@ -29,7 +29,8 @@ AI check
 - A burst is never confirmed when the reviewer who looks for an attack found little.
 - The AI check is told how the visitors behaved, such as how many were refused and then got in, so it holds back more harmless busy moments.
 - Up to 10 addresses on one or two networks that only read many different pages, most of which work, are now "unclear" instead of an attack, unless the AI check says the harm is high. The daily message and the report ask you "Is this yours?".
-- A burst that wasn't confirmed now gets its answer codes in the report when they come later, as they do on CloudFront.
+- On CloudFront the answer codes come later than the firewall logs. So `awaf watch` now waits for them, up to 60 minutes, before it asks the AI about a burst that seems to only read pages. If they don't come in time, the message says so. No other burst waits. [How long it takes](docs/WATCH.md#how-long-it-takes).
+- A burst that wasn't confirmed gets its answer codes in the report when they come after the AI check, and the next daily message asks "Is this yours?" about it, once.
 
 Running it
 

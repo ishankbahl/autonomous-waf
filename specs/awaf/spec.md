@@ -118,11 +118,25 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - When the attack reviewer itself finds the case for an attack weak or missing, the burst is never confirmed. At most it is "unclear".
 - A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a visitor was refused (401 or 403), because pages that refuse people aren't public. It also never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
 - When such a burst is "unclear", only the owner can say whose tool it was. So the daily message asks "Is this yours?", with how many addresses read how many different pages, how long it took, when it began, and its number in the report. It names no address. At most 3 bursts get a line of their own, and the others are named by number. The burst in the report asks the same. A burst saved by an older version, without these numbers, gets no question.
-- Answer codes can come after the AI check, as they do on CloudFront. A burst that was not confirmed takes them over when they come, so the question can still be asked. If they are not there when the daily message goes out, only the report asks.
+- When answer codes come after the AI check, a burst that was not confirmed takes them over. The question about it is then asked in the first daily message after its codes are in, and in one daily message only, also when an earlier daily message already named the burst.
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
 - With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.
 - `awaf start` and `awaf watch` ask once whether to use the AI. No answer means no.
+
+### AWAF-WAIT-FOR-CODES: No verdict on a page reader before its answer codes
+**Verification:** test
+
+CloudFront delivers its access logs, with the answer codes, up to an hour or more after the firewall logs. Without them the reviewers can't tell somebody who reads pages from a scanner, and a harmless reader could go out as a confirmed attack. So `awaf watch` waits for them, and only for this kind of burst.
+
+**Acceptance criteria:**
+- A burst waits when only its answer codes are missing for the question "Is this yours?" (AWAF-CONFIRM): few addresses on few networks, mostly different pages, only GET and HEAD, and a status for fewer than 9 in 10 requests. The codes that are known must not rule the question out already.
+- It waits only when the AI check is on and this site's access logs normally come. If they can't be read, or the newest ones are more than 25 hours older than the firewall logs, nothing waits.
+- When the codes are in, the AI is asked once, with them. At most 60 minutes after the burst was first found, it is asked with what is known by then. The message and the report then say that the codes were missing.
+- All other bursts are judged and sent as if the waiting one were not there, also those from the same 10 minutes. A small burst (AWAF-SMALL) doesn't wait, because the AI isn't asked about it. If it grows and is no longer small, it can wait from then on, and stays listed as small until it is judged.
+- While it waits, a burst has no number and is not in the report. The log says that it waits.
+- A waiting burst survives a restart, a stop in the middle of a check, a stop of more than a day, and damaged state that is made again (AWAF-MEND). The 60 minutes go on while awaf is off.
+- When newer logs change a waiting burst so much that the detector no longer finds it, it is still judged.
 
 ### AWAF-NETWORK: The visitor's network in rules
 **Verification:** test

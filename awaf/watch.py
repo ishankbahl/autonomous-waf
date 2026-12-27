@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from . import alerts, aws_logs, aws_rules, aws_setup, detect, findings, output, places, proxies, report, review, rules, run, stopping
 from .kept import ITEM_DAYS, TEN, damaged, midnight
 from .messages import Stop
+from .waiting import Waits
 
 EVERY, HOUR, LATE = timedelta(minutes=5), timedelta(hours=1), timedelta(days=1)
 OFF, GIVE_UP = timedelta(minutes=30), timedelta(days=1)
@@ -108,7 +109,7 @@ def pack(item):
     return json.dumps({k: item[k] for k in SAME} | {
         "flag": pack_flag(a.flag), "again": [pack_flag(f) for f in a.again], "stages": [pack_flag(f) for f in a.stages],
         "rule": asdict(a.rule) if a.rule else None, "limit": asdict(a.limit) if a.limit else None,
-        "replay": asdict(a.replay) if a.replay else None, "history_days": a.history_days, "held": a.held}, default=float)
+        "replay": asdict(a.replay) if a.replay else None, "history_days": a.history_days, "held": a.held} | ({} if a.codes is None else {"codes": a.codes}), default=float)
 
 
 def unpack(text):
@@ -116,7 +117,7 @@ def unpack(text):
     flag = unpack_flag(x["flag"])
     alert = run.Alert(
         flag.window + TEN, flag, unpack_rule(x["rule"]) if x["rule"] else None, rules.Replay(**x["replay"]) if x["replay"] else None, x["history_days"],
-        unpack_limit(x["limit"]) if x.get("limit") else None, [unpack_flag(f) for f in x["again"]], held=x["held"], stages=[unpack_flag(f) for f in x.get("stages", ())])
+        unpack_limit(x["limit"]) if x.get("limit") else None, [unpack_flag(f) for f in x["again"]], held=x["held"], stages=[unpack_flag(f) for f in x.get("stages", ())], codes=x.get("codes"))
     return {k: x[k] for k in SAME} | {"alert": alert}
 
 
@@ -158,7 +159,7 @@ class Watcher:
             item["no_limit"] = proxies.no_limit(logs.facts)
             if item["aws"] and not (self.out / "rules" / f"{item['name']}.json").exists():
                 self.page.save_rule(item["name"], item["aws"])
-        self.number = k.get("number", 0)
+        self.number, self.waits = k.get("number", 0), Waits(k, pack_flag, unpack_flag)
         if not (self.base_day and self.base_made and k.put_back(self.base_day, self.base_made)):
             self.base_day, self.base_made = None, start
 
@@ -281,8 +282,9 @@ class Watcher:
         too_old = [w for w in waiting if w < oldest]
         if too_old:
             k.together(self.skip, too_old, oldest, done, now)
-        for w in waiting:
-            if w >= oldest:
+        due = self.waits.over(now, self.codes_come())
+        for w in sorted({*waiting, *due}):
+            if w >= oldest or w in due:
                 try:
                     self.block(w, now)
                 except Exception as error:
@@ -315,7 +317,8 @@ class Watcher:
     def block(self, w, now):
         con, base = self.kept.con, self.baseline(midnight(w), now)
         self.page.logs.facts = self.kept.get("facts")
-        found = detect.merge(con, detect.score_range(con, w, w + TEN, base))
+        found, wait = detect.merge(con, detect.score_range(con, w, w + TEN, base)), self.waits.at(w, now, self.codes_come())
+        found += wait.lost(con, found, self.same)
         for a in self.alerts:
             a.again = [f for f in a.again if f.window != w]
             if a.flag.window < w:
@@ -329,17 +332,20 @@ class Watcher:
             elif item["n"] not in seen:
                 seen.add(item["n"])
                 before = way(item)
-                item = self.again(item, flag, base)
+                item = self.again(item, flag, base, wait)
                 if before not in ("told", way(item)):
                     new[way(item)].append(item)
-        for a in run.judge_all(con, fresh, self.alerts, base, aws_rules.fits_for(self.page.logs.facts), run.BIGGER):
+        fits = aws_rules.fits_for(self.page.logs.facts)
+        for a in wait.judge(con, fresh, self.alerts, base["days"], lambda flags: run.judge_all(con, flags, self.alerts, base, fits, run.BIGGER)):
             self.number += 1
             item = self.page.add(con, a, n=self.number)
             new[way(item)].append(item)
         # A part scored again can come back to an alert that had taken it over from an earlier one.
         for a in self.alerts:
             a.stages = list({(f.window, f.kind, *sorted(f.keys.items())): f for f in a.stages}.values())
-        self.kept.together(self.save, w, new, now)
+        self.kept.together(self.save, w, new, now, wait)
+        for f in wait.news(self.same):
+            self.log("waiting", f"{now:%d %b %H:%M} UTC: a burst of {report.count(f.n, 'request')} from {report.count(f.facts['clients'], 'visitor')} looks like somebody who only reads pages. awaf waits for the answer codes from your access logs, 60 minutes at most, before it asks the AI.")
 
     # After late logs the same burst can be described a little differently.
     def same(self, old, flag):
@@ -349,7 +355,7 @@ class Watcher:
         mine, values = old.sql()
         return self.kept.con.execute(f"SELECT coalesce(avg(coalesce({mine}, false)::INT), 0) FROM {table} WHERE {cond}", [*values, *vals]).fetchone()[0] >= 0.5
 
-    def again(self, item, flag, base):
+    def again(self, item, flag, base, wait):
         """A burst that is in the report already, scored again with newer logs."""
         con, a = self.kept.con, item["alert"]
         others = [x.rule for x in self.alerts if x.rule and x is not a]
@@ -361,8 +367,12 @@ class Watcher:
                 if a.held and item["summary"].get("share_with_a_known_status", 1) < 0.9:
                     self.page.refresh(con, item, a.flag)
                 return item
+            before = vars(a).copy()
             a.flag, a.held, a.older = flag, False, None
             self.advise(a, flag, base, others)
+            if not a.small and wait.holds(con, a, base["days"]):
+                vars(a).update(before)
+                return item
             self.page.drop([item])
             item = self.page.add(con, a, n=item["n"])
             self.page.items.sort(key=lambda i: i["n"])
@@ -381,8 +391,9 @@ class Watcher:
         a.limit = advice if isinstance(advice, rules.Limit) else None
         a.rule = None if a.limit else advice
 
-    def save(self, w, new, now):
+    def save(self, w, new, now, wait):
         k = self.kept
+        wait.save(k)
         k.con.execute("DELETE FROM dirty WHERE w = ?", [w])
         k.set(scored_to=max(w + TEN, k.time("scored_to") or w), number=self.number)
         self.save_items()
@@ -452,6 +463,14 @@ class Watcher:
         self.seen["ai"] = Problem("ai", f"The AI could not check the newest burst ({alerts.unlinked(said.why or 'no reason given')}).", "Bursts are still sent, marked as not confirmed. It asks the AI again for the next one.") if failed else None
         return said
 
+    def access_late(self):
+        newest, access = self.kept.time("newest_firewall"), self.kept.time("newest_access")
+        return bool(newest and access and newest - access > ACCESS_SILENT)
+
+    def codes_come(self):
+        k = self.kept
+        return bool(self.ai and k.get("has_access") and k.get("newest_access") and not self.closed and not self.access_late())
+
     def silence(self, now):
         if "aws" not in self.seen or self.seen["aws"]:
             return
@@ -460,9 +479,8 @@ class Watcher:
         limit = max(HOUR, timedelta(minutes=3 * k.get("longest_gap", 0)))
         self.seen["logs"] = Problem("logs", f"No firewall logs have come in since {newest:%d %b %H:%M} UTC.", "Check that the site is up, and that logging is still on for this web ACL in AWS. " + RETRY) if newest and now - newest > limit else None
         if k.get("has_access"):
-            late = newest and access and newest - access > ACCESS_SILENT
             closed = Problem("closed", f"The access logs cannot be read, so failed requests cannot be seen. {self.closed}", PERMISSIONS) if self.closed else None
-            self.seen["access"] = closed or (Problem("access", f"No access logs have come in since {access:%d %b %H:%M} UTC, so failed requests cannot be seen.", "Check that access logs are still on in AWS. " + RETRY) if late else None)
+            self.seen["access"] = closed or (Problem("access", f"No access logs have come in since {access:%d %b %H:%M} UTC, so failed requests cannot be seen.", "Check that access logs are still on in AWS. " + RETRY) if self.access_late() else None)
 
     def write(self, now):
         logs = self.page.logs
@@ -478,7 +496,7 @@ class Watcher:
             return
         stats, items = k.get("stats", {}), {i["n"]: i for i in self.page.items}
         held, small = ([alerts.brief(items[n]) for n in stats.get(kind, []) if n in items and way(items[n]) == kind] for kind in ("held", "small"))
-        yours = [items[n] for n in stats.get("held", []) if n in items and way(items[n]) == "held" and report.yours(items[n])]
+        unasked = [items[n] for n in dict.fromkeys([*k.get("ask_later", []), *stats.get("held", [])]) if n in items and way(items[n]) == "held"]
         broken = [t["what"] for t in k.get("troubles", {}).values() if t["told"]]
         lines = [f"Still broken: {what}" for what in broken]
         if found := [str(n) for n in stats.get("rules", []) if n in items]:
@@ -494,8 +512,8 @@ class Watcher:
             due += LATE
 
         def tell():
-            self.tell(alerts.daily({"requests": k.get("read", 0) - stats.get("read", 0), "sent": stats.get("sent", 0), "held": held, "yours": yours, "small": small, "lines": lines, "open": broken}, self.site, self.out, now))
-            k.set(next_daily=due, stats={"read": k.get("read", 0)})
+            self.tell(alerts.daily({"requests": k.get("read", 0) - stats.get("read", 0), "sent": stats.get("sent", 0), "held": held, "yours": [i for i in unasked if report.yours(i)], "small": small, "lines": lines, "open": broken}, self.site, self.out, now))
+            k.set(next_daily=due, stats={"read": k.get("read", 0)}, ask_later=[i["n"] for i in unasked if report.yours_later(i)])
         k.together(tell)
 
     def deliver(self, now):
@@ -574,6 +592,7 @@ class Watcher:
         for item in old:
             self.saved.pop(item["n"], None)
         k.forget_old(now)
+        self.waits.forget(k, now - timedelta(days=ITEM_DAYS))
         if k.con.execute("SELECT count(asn) FROM events").fetchone()[0]:
             self.page.logs.notes[:] = [n for n in self.page.logs.notes if n["name"] != "no_networks"]
         gone = {str(i["n"]) for i in old}

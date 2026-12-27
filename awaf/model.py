@@ -46,12 +46,29 @@ def votes(first, answers):
     }
 
 
+# The most addresses that can still be one reader.
+FEW = 10
+
+
 # A partner's tool or a crawler and a stranger copying the site look the same in logs.
-def only_reads(data):
+def seems_to_read(data):
     return (
-        "earlier_stages" not in data and data["different_visitors"] <= 10 and data["different_networks"] <= 2 and data["different_pages"] >= data["requests"] / 2
-        and data["share_that_failed"] != "unknown" and data["share_with_a_known_status"] >= 0.9 and data["share_that_failed"] <= 0.2
-        and data["visitors"]["refused"] == 0 and all(m["text"] in ("GET", "HEAD") for m in data["visitor_text"]["methods"]))
+        "earlier_stages" not in data and data["different_visitors"] <= FEW and data["different_networks"] <= 2 and data["different_pages"] >= data["requests"] / 2
+        and all(m["text"] in ("GET", "HEAD") for m in data["visitor_text"]["methods"]))
+
+
+def known(data):
+    return 0 if data["share_with_a_known_status"] == "unknown" else data["share_with_a_known_status"]
+
+
+def only_reads(data):
+    return seems_to_read(data) and data["share_that_failed"] != "unknown" and known(data) >= 0.9 and data["share_that_failed"] <= 0.2 and data["visitors"]["refused"] == 0
+
+
+# True when it could still turn out to only read, once the rest of the answer codes are in.
+def lacks_codes(data):
+    failed = 0 if data["share_that_failed"] == "unknown" else data["share_that_failed"]
+    return seems_to_read(data) and known(data) < 0.9 and known(data) * failed <= 0.2 and data["visitors"]["refused"] in (0, "unknown")
 
 
 # One reviewer alone may neither confirm nor dismiss a burst.

@@ -8,7 +8,7 @@ from .kept import BLOCK
 
 NAME, LAYOUT = "told.json", 1
 KEPT = ("firewall", "account", "profile", "asked", "site", "start", "ai", "bedrock", "out", "hello", "next_daily", "stats", "burst_times", "more",
-        "more_told", "ai_used", "troubles", "number", "scored_to", "last_check", "read", "findings", "mended")
+        "more_told", "ai_used", "troubles", "number", "scored_to", "last_check", "read", "findings", "mended", "waits", "ask_later")
 AS_BEFORE = tuple(key for key in KEPT if key not in ("firewall", "account", "profile", "asked", "site", "ai", "bedrock", "out"))
 
 
