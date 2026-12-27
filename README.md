@@ -21,7 +21,7 @@ The demo makes a report from a public web log with some attacks added. It needs 
 
 ![What the demo prints](docs/demo.svg)
 
-The one command in the picture, `uvx autonomous-waf demo`, will work once awaf is on PyPI, the public store for Python packages. It isn't there yet. The package called `awaf` on PyPI is somebody else's.
+The picture shows what `awaf demo` prints. `uvx autonomous-waf demo`, which needs no install first, will work once awaf is on PyPI, the public store for Python packages. It isn't there yet. The package called `awaf` on PyPI is somebody else's.
 
 ## How well it works
 
@@ -97,7 +97,7 @@ Using Claude Code? Open it in the project's folder and paste in [prompt.txt](pro
 
 ## What it can't see
 
-It looks for bursts: a lot more of something than usual within 10 minutes. It doesn't see slow attacks, a single bad request, or an attack that was already going on in the days it learns from. A burst can also be harmless, such as a sale or a new partner, so look before you block. Don't use awaf as your only defence. [The threat model](docs/THREAT-MODEL.md) says how somebody could get around it.
+It looks for bursts: a lot more of something than usual, mostly within 10 minutes. It misses most slow attacks. It does notice some slow password guessing, when a page gets far more forms than usual within an hour or a day. It doesn't see a single bad request, and it can miss an attack that was already going on in the days it learns from. A burst can also be harmless, such as a sale or a new partner, so look before you block. Don't use awaf as your only defence. [The threat model](docs/THREAT-MODEL.md) says how somebody could get around it.
 
 ## What hasn't been done yet
 
@@ -105,7 +105,7 @@ awaf is new, and it was built with AI help. No outside security firm has reviewe
 
 It has only been tested on public and made-up logs, with real and made-up attacks mixed in. It has never watched a company's live site, read from a real AWS account, asked Amazon Bedrock a question, or sent a message to a real Slack, PagerDuty or mail server. Those parts were tested against stand-ins on our own computer. If you try one, please [say how it went](https://github.com/ishankbahl/autonomous-waf/issues).
 
-Rules on connection fingerprints haven't been tested on the real visitors of a live site. A fingerprint is a short code for how a program opens its secure connection. The public logs have none, so we added them ourselves, in our tests and in the demo. Two of the demo's four suggestions rest on them.
+Rules on connection fingerprints haven't been tested on the real visitors of a live site. A fingerprint is a short code for how a program opens its secure connection. The public logs have none, so we added them ourselves, in our tests and in the demo. The demo finds four bursts, and both of the rules it suggests rest on fingerprints. One of the other two bursts gets a limit. The last one gets no advice, because its visitors look like normal readers.
 
 The code is plain Python in the `awaf` folder, so your team can read it first.
 

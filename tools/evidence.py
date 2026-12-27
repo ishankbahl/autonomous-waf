@@ -16,9 +16,12 @@ def first_name(text):
     return text
 
 
+def name_now(pattern):
+    return pattern if pattern.startswith("specs/") else pattern.replace("aw" + "af/", f"{NAME}/")
+
+
 def files(patterns):
-    now = [pattern.replace("aw" + "af/", f"{NAME}/") if not pattern.startswith("specs/") else pattern for pattern in patterns]
-    found = {p for pattern in now for p in ROOT.glob(pattern) if p.is_file() and "__pycache__" not in p.parts}
+    found = {p for pattern in map(name_now, patterns) for p in ROOT.glob(pattern) if p.is_file() and "__pycache__" not in p.parts}
     if not found:
         raise ValueError(f"no files match {patterns}")
     return sorted(found, key=lambda p: first_name(p.relative_to(ROOT).as_posix().encode()))
@@ -69,6 +72,8 @@ def load(name, must_cover):
     path = ROOT / "evidence" / f"{name}.json"
     if not path.exists():
         raise LookupError(f"evidence/{name}.json isn't there")
+    if gone := [n for n in map(name_now, must_cover) if "*" not in n and not (ROOT / n).is_file()]:
+        raise LookupError(f"{', '.join(gone[:3])} isn't there, and evidence/{name}.json must cover it")
     held = json.loads(path.read_text(encoding="utf-8"))
     missing = {p.relative_to(ROOT) for p in files(must_cover)} - {p.relative_to(ROOT) for p in files(held["covers"])}
     if missing:

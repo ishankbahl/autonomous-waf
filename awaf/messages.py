@@ -40,6 +40,7 @@ STOPS = {
     "no_logs_in_bucket": ("Logging is on for {acl}, but there are no log files for the last {days} days in {place}.", "If logging was only just turned on, come back after 4 full days. Otherwise check in the AWS WAF console where {acl} sends its logs."),
     "no_folder": ("The folder {folder} does not exist.", "Check the spelling, or drag the folder onto this window to paste its full path."),
     "extra_words": ("`awaf {command}` takes one folder, but got more words after it: {extra}.", 'If the folder name has a space in it, put quotes around it: awaf {command} "{whole}"'),
+    "file_in_the_way": ("There is a file called {folder} here, and the made-up logs need a folder with that name.", "Rename that file or move it, then run `awaf {command}` again."),
     "file_not_folder": ("{folder} is a file, not a folder.", "Put the log files in a folder, and run `awaf {command}` with the name of that folder."),
     "no_files": ("There are no AWS log files in {folder}.", "Put the AWS WAF log files (.log.gz) in it. CloudFront or load balancer access logs also work, alone or beside them."),
     "damaged_files": ("Some log files are damaged, only partly copied, or packed in an unusual way: {files}.", "Copy them again, unpack them or delete them, then run it again."),

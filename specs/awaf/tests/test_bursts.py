@@ -5,7 +5,7 @@ import duckdb
 import pytest
 from conftest import CHROME, DAY, TOOL_TLS, tls_scan, tls_site
 
-from awaf import detect, rules, run
+from awaf import demo, detect, rules, run
 
 USUAL = CHROME.format(140)
 HOUR = timedelta(hours=1)
@@ -325,6 +325,15 @@ def test_what_could_be_the_sites_own_launch_is_said_next_to_the_rule(launch, own
     found = run.run(tls_site(launch), DAY, 1)
     assert found and all(any(OWN in s for s in a.notes) == own for a in found)
     assert not any(row[1] in s for a in found for s in a.notes for row in launch)
+
+
+# Traces: AWAF-NOTES
+@pytest.mark.parametrize("name, status, told", [("PartnerSync/2.1 (stock)", 200, True), ("PartnerSync/2.1 (stock)", 404, False), (IPHONE, 200, False)])
+def test_a_partners_tool_found_by_its_fingerprint_gets_the_note_too(name, status, told):
+    logs = demo.load()
+    tls = logs.con.execute("UPDATE events SET ua = ?, status = ? WHERE ua LIKE 'CatalogueHarvester/%' RETURNING ja4", [name, status]).fetchone()[0]
+    noted = [a for a in run.run(logs.con, logs.first_day, logs.days) if any("find out who it is" in s for s in a.notes)]
+    assert [(a.rule.ja4, a.flag.kind != "ua") for a in noted] == [(tls, True)] * told
 
 
 # Traces: AWAF-FLAG, AWAF-SLOW, AWAF-NOTES

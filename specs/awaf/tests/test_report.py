@@ -2,6 +2,7 @@
 import csv
 import json
 import re
+from copy import copy
 from dataclasses import replace
 from datetime import timedelta
 
@@ -182,6 +183,10 @@ def test_bursts_the_ai_does_not_confirm_come_last_and_are_still_shown(tmp_path):
 # Traces: AWAF-CONFIRM
 def test_without_the_ai_the_page_says_nothing_is_confirmed(made):
     assert "Not confirmed." in made[2] and 'id="held"' not in made[2]
+    live = copy(made[1])
+    live.live = DAY
+    for page, whom in ((made[2], "them"), (live.confirmed(), "the next ones")):
+        assert f"with <code>--claude-code</code> to have {whom} checked. That sends a short summary of each burst to Anthropic." in page
 
 
 def test_an_attack_that_looks_like_normal_visitors_gets_a_limit(tmp_path):

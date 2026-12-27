@@ -109,6 +109,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - With no AI program and no connection, `demo` and `start` give every burst its own part in the report, its requests as a file, and a rule file when a safe rule was found.
 - The rules and the request files are the same, byte for byte, as with the AI on.
 - The report, the last lines printed and every message say that no AI looked at the bursts, so some may be normal traffic. None of them calls a burst an attack.
+- Where the report or the terminal says how to turn the AI on, it also says that this sends a short summary of each burst, and to whom: Anthropic, or Amazon with `--bedrock`.
 - `watch` sends every burst except small ones (AWAF-SMALL), marked as not confirmed, and says so when it starts. A day with nothing new is reported as "No new unusual bursts".
 - `alerts`, `permissions` and `questions` never need an AI.
 
@@ -260,7 +261,7 @@ Some attacks look like normal visitors in every way but their speed. For those t
 ### AWAF-STAGES-SHOWN: A longer attack is shown as one
 **Verification:** test
 
-When the detector links a burst to earlier ones, each part has a time, a size, a role (looking around, guessing, using what it found) and the reasons why it belongs.
+The detector doesn't link bursts yet, so nobody sees this today. Before it does, `docs/AI.md` and the notice before the AI check must say that the times and counts of earlier bursts are sent too. Then each part has a time, a size, a role (looking around, guessing, using what it found) and the reasons why it belongs.
 
 **Acceptance criteria:**
 - The message says when the attack began and lists its last 5 parts in order of time.
@@ -415,7 +416,7 @@ Some ordinary things look like an attack. Each alert says so when one of them fi
 **Acceptance criteria:**
 - With fewer than 3 full days of traffic before the burst, the note says how many there were.
 - Many visitors with a few requests each and nearly only normal answers: the note says that it can be a new page, form or app of the site itself.
-- A name that is new to the site and gets nearly only normal answers: the note says that it can be a search engine, a partner or a tool of the site's owner, and to find out who it is first.
+- A name that is new to the site and gets nearly only normal answers: the note says that it can be a search engine, a partner or a tool of the site's owner, and to find out who it is first. This holds for whatever the burst was found by, such as its fingerprint, when at least 90% of it came from a program's name that is new to the site.
 - When the log has no answers, awaf can't tell such visitors from an attack. The rule or limit stays, and the note says that the log does not say how the site answered.
 - When the same burst, or an earlier one that this advice would have counted too, was seen on other days, the note says how many bursts and on how many days, and that it can be a daily job of the site or a partner. It also says that the check against normal traffic can leave these bursts out.
 - A note never holds a visitor's address.
@@ -725,6 +726,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - One burst is planted on the last day: 300 requests for pages the site doesn't have, from 60 visitors, all by a tool called `sample-scanner/1.0`.
 - `awaf start awaf-sample-logs --no-ai` finishes with no network, lists that burst and no other, and names its tool and its pages. Its rule counts the whole burst and none of the normal requests before it.
 - The command says which burst is planted, and what to type next.
+- When a file is called `awaf-sample-logs`, the command changes nothing. It names the file and says to rename or move it.
 
 ### AWAF-MESSAGES: Every stop says what to do next
 **Verification:** test
@@ -743,12 +745,13 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 **Acceptance criteria:**
 - A result measured on older code is refused, and the command to run again is named.
 - Code counts as older when any file the result depends on has changed, data files too.
+- A result is also refused when one of the files it must cover isn't in the repository, and that file is named.
 - For the detection result that includes the scorer: `bench/measure.py`, the simple methods and their settings, the scripts that build the parts, the marks and the saved fingerprints of the parts.
 - Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
 - False alarms are shown two ways: the ones that send a message, and those plus the small bursts that are only listed. The mark is held against the higher number.
 - `python tools/rename.py <name>` gives the project a new name. The command still runs, and results measured before the rename stay valid. A result still goes out of date when anything but the name changes.
 - `python tools/release.py v<version>` prints the release notes, and stops when the tag, `awaf/__init__.py` and `CHANGELOG.md` don't fit together. Only a pushed version tag publishes, only the files that were signed and tried in the same run, and only when all tests passed on that commit.
-- `python tools/record.py` draws `docs/demo.svg` from a real run of the demo. A test fails when the picture shows other lines than the demo prints today.
+- `python tools/record.py` draws `docs/demo.svg` from a real run of the demo. A test fails when the picture shows other lines than the demo prints today, or a command other than the last install step in the README.
 - Every number in a launch text equals the saved evidence it names, or stands beside the address it was read at. Any other number is listed as wrong.
 - `python tools/readme_table.py` writes the benchmark table in the README from the saved result, and `--check` says if the two match. The table has our share of attacks caught, the best simple method and the difference with its range, the simple methods together, the share of attack requests stopped from the moment each reacts, the normal requests hit, the false alarms and the alerts about real scanners at each site, the lines about attacks in several stages without and with fingerprints, and every mark that was missed. Beside them, held against no mark, stand awaf without its rule from the OWASP name list and the highest result of any simple method on the stage lines it can be measured on. With no saved result the README gives the numbers of the first test, those of awaf beside those of a limit on failed requests, and says what the advice was after it. Both ways it says that nothing was compared with the rules AWS manages, and why.
 - Every link from one page of this project to another leads to a file that is there, and to a heading that is there. Every command on those pages is one that awaf has.
