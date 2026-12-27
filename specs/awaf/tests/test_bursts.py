@@ -1,0 +1,104 @@
+# Bursts the first detector got wrong, from its own runs over real logs (2026-12-27)
+from datetime import timedelta
+
+import duckdb
+from conftest import CHROME, DAY, tls_scan, tls_site
+
+from awaf import rules, run
+
+USUAL = CHROME.format(140)
+HOUR = timedelta(hours=1)
+SIGN_IN = [(DAY + timedelta(hours=h, minutes=12 * i), f"10.1.0.{(7 * h + i) % 250}", USUAL, "POST", "/signin", 200, None) for h in range(-168, 120) for i in range(5)]
+
+
+def alerts(extra, days=1, keep=1):
+    """Every keep-th request of the made-up site, and the extra ones."""
+    con = tls_site(extra, tls="NULL")
+    con.execute("DELETE FROM events WHERE client LIKE '10.1.0.%' AND (epoch(ts)::BIGINT // 20) % ? > 0", [keep])
+    return run.run(con, DAY, days)
+
+
+# Traces: AWAF-ONE-ALERT
+def test_a_scan_next_to_a_bigger_burst_is_not_one_alert_for_each_page():
+    scan = tls_scan(USUAL, None, n=590, clients=120, path=lambda i: f"/old{chr(97 + i % 9)}.php")
+    loader = [(DAY + 5 * HOUR + timedelta(seconds=i * 0.3), "98.7.0.1", "loader/2", "GET", "/item/77", 200, None) for i in range(1900)]
+    found = alerts([*scan, *loader])
+    assert len(found) == 2 and all(a.rule for a in found)
+
+
+# Traces: AWAF-FLAG
+def test_a_big_download_in_pieces_is_not_an_attack():
+    assert alerts(tls_scan(USUAL, None, n=590, clients=1, path=lambda i: "/search", status=206)) == []
+
+
+# Traces: AWAF-BASELINE
+def test_a_scan_in_the_past_week_does_not_make_its_name_normal():
+    reading = [tls_scan("tool/1", None, n=300, clients=3, path=lambda i: f"/item/{i}", at=at, status=200) for at in (DAY - 19 * HOUR, DAY + 5 * HOUR)]
+    scan = tls_scan("tool/1", None, n=300, clients=3, at=DAY - 19 * HOUR)
+    assert [a.flag.n for a in alerts([*scan, *reading[0], *reading[1]])] == [300]
+
+
+# Traces: AWAF-BASELINE
+def test_yesterdays_burst_does_not_make_todays_normal():
+    found = alerts([*SIGN_IN, *forms(590, 295), *forms(590, 295, 1)], days=2)
+    assert [[f.window - DAY for f in a.again] for a in found] == [[29 * HOUR]]
+
+
+# Traces: AWAF-FLAG
+def test_one_visitor_who_fails_again_and_again_on_a_few_pages_is_flagged():
+    found = alerts(tls_scan(USUAL, None, n=90, clients=1, path=lambda i: f"/old{chr(97 + i % 3)}.php"))
+    assert len(found) == 1 and found[0].advice
+
+
+# Traces: AWAF-REPLAY
+def test_requests_without_a_browser_name_do_not_count_as_covered():
+    cond, vals = rules.Rule(ua="tool/1").sql()
+    assert duckdb.execute(f"SELECT avg(({cond})::INT) FROM (VALUES ('tool/1'), (NULL)) t(ua)", vals).fetchone()[0] == 0.5
+
+
+def forms(n, clients, day=0):
+    """A burst of forms from visitors who send one or two each, on a page where people sign in every hour."""
+    return [(ts, client, ua, "POST", "/signin", 200, None) for ts, client, ua, *_ in tls_scan(USUAL, None, n=n, clients=clients, at=DAY + day * 24 * HOUR + 5 * HOUR)]
+
+
+# Traces: AWAF-ONE-ALERT
+def test_a_small_burst_does_not_hide_a_far_bigger_one():
+    found = alerts([*SIGN_IN, *forms(40, 40), *[(ts + 2 * HOUR, *rest) for ts, *rest in forms(590, 295)]])
+    assert [a.advice for a in found] == [None, None] and found[0].small and found[1].flag.n >= 590
+
+
+# Traces: AWAF-ONE-ALERT
+def test_a_small_burst_that_comes_back_within_a_week_is_the_same_alert():
+    found = alerts([*SIGN_IN, *(r for day in (0, 2, 4) for r in forms(40, 40, day))], days=5)
+    assert [(a.advice, len(a.again)) for a in found] == [(None, 2)]
+
+
+# Traces: AWAF-NAMES
+def test_one_rule_for_the_listed_names_also_covers_the_next_names_tried():
+    first = ("/.env", "/.git/config", "/wp-config.php.bak")
+    later = ("/.aws/credentials", "/.git/HEAD", "/.env.local")
+    found = alerts([*tls_scan(USUAL, None, n=240, path=lambda i: first[i % 3]), *tls_scan(USUAL, None, n=240, path=lambda i: later[i % 3], at=DAY + 9 * HOUR)])
+    assert len(found) == 1 and found[0].rule.listed and found[0].replay.normal_hits == 0
+    assert {"/.aws/credentials", "/.git/HEAD", "/.env.local"} <= {f.keys["tmpl"] for f in found[0].again}
+
+
+# Traces: AWAF-QUIET
+def test_a_quiet_site_gets_no_rule_on_page_names_alone():
+    scan = tls_scan(USUAL, None)
+    assert [a.rule for a in alerts(scan)] == [rules.Rule(parts=(("ends", ".php"),))]
+    assert [a.rule for a in alerts(scan, keep=4)] == [None]
+
+
+# Traces: AWAF-LIMIT
+def test_on_a_quiet_site_only_a_name_never_seen_before_is_slowed_down():
+    reading = [tls_scan(ua, None, n=590, clients=1, path=lambda i: f"/item/{i}", status=status) for ua, status in (("Mozilla/5.0 (compatible; Gather/8.7)", 404), (USUAL, 200))]
+    new, usual = (alerts(scan, keep=4)[0] for scan in reading)
+    assert new.rule is None and new.limit.on.ua and new.replay.normal_hits == 0
+    assert usual.advice is None
+
+
+# Traces: AWAF-LIMIT
+def test_a_limit_that_stops_only_part_of_a_burst_is_better_than_none():
+    pages = lambda i: f"/item/{i}"
+    found = alerts([*tls_scan(USUAL, None, n=300, clients=1, path=pages), *tls_scan(USUAL, None, n=150, clients=150, path=pages)])
+    assert found[0].limit and rules.HALF <= found[0].replay.covers < rules.MIN_COVER

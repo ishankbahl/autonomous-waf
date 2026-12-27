@@ -77,6 +77,8 @@ def names(con, events, span):
         SELECT DISTINCT ua FROM {events} WHERE ua IS NOT NULL AND {span} EXCEPT SELECT ua FROM names)""")
 
 
+# A big file fetched in pieces (answer 206) is one request for it, so that watching a film is not a flood.
+ASKS = "count(*) FILTER (status IS DISTINCT FROM 206) + count(DISTINCT path) FILTER (status = 206)"
 SUMMARIES = {
     "d_day": "day TIMESTAMP, requests BIGINT, bad BIGINT, with_ja4 BIGINT, with_asn BIGINT, a TIMESTAMP, z TIMESTAMP",
     "d_hist": "day TIMESTAMP, ua VARCHAR, fam VARCHAR, method VARCHAR, tmpl VARCHAR, ja4 VARCHAR, asn BIGINT, good_bot BOOLEAN, n BIGINT, bad BIGINT",
@@ -109,14 +111,14 @@ def summarise(con, day, events, bursts=()):
     span = f"ts >= {at(day)} AND ts < {at(day + DAY)}"
     names(con, events, span)
     d = at(day)
-    con.execute(f"""CREATE OR REPLACE TEMP TABLE cell AS SELECT time_bucket({WINDOW}, ts) AS w, client, e.ua, fam, method, tmpl, ja4, asn, good_bot, count(*) AS n, count(*) FILTER (status >= 400) AS bad
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE cell AS SELECT time_bucket({WINDOW}, ts) AS w, client, e.ua, fam, method, tmpl, ja4, asn, good_bot, count(*) AS n, count(*) FILTER (status >= 400) AS bad, {ASKS} AS asks
         FROM {events} e LEFT JOIN names USING (ua) WHERE {span} GROUP BY ALL""")
     con.execute(f"INSERT INTO d_day SELECT {d}, count(*), count(*) FILTER (status >= 400), count(ja4), count(asn), min(ts), max(ts) FROM {events} WHERE {span}")
     con.execute(f"""INSERT INTO d_page SELECT {d}, tmpl, min(client), max(client) FROM cell
         WHERE client IN (SELECT client FROM cell GROUP BY client HAVING sum(bad) <= 0.2 * sum(n)) GROUP BY tmpl""")
     set_apart(con, day, events, bursts)
     con.execute(f"INSERT INTO d_hist SELECT {d}, ua, fam, method, tmpl, ja4, asn, good_bot, sum(n), sum(bad) FROM cell ANTI JOIN (SELECT * FROM d_apart WHERE heavy) USING (w, client) GROUP BY ALL")
-    con.execute("CREATE OR REPLACE TEMP TABLE cell_normal AS SELECT * FROM cell ANTI JOIN d_apart USING (w, client)")
+    con.execute("CREATE OR REPLACE TEMP TABLE cell_normal AS SELECT * EXCLUDE (n, asks), asks AS n FROM cell ANTI JOIN d_apart USING (w, client)")
     con.execute(f"INSERT INTO d_visit SELECT {d}, n, count(*) FROM (SELECT sum(n) AS n FROM cell_normal WHERE NOT good_bot GROUP BY client, w) GROUP BY n")
     for kind, cols in {**GROUPS, "fam": ("fam",), "fam_tmpl": ("fam", "tmpl")}.items():
         a, b = cols[0], cols[1] if len(cols) > 1 else "NULL"
@@ -182,7 +184,7 @@ def score_range(con, start, end, base, params=None, events="events"):
     p = {**DEFAULTS, **(params or {})}
     names(con, events, f"ts >= {at(start)} AND ts < {at(end)}")
     con.execute(f"CREATE OR REPLACE TEMP TABLE cur AS {rows_sql(events, f'e.ts >= {at(start)} AND e.ts < {at(end)}')}")
-    con.execute("CREATE OR REPLACE TEMP TABLE cells AS SELECT w, client, ua, method, tmpl, ja4, missing, count(*) AS n, count(*) FILTER (status >= 400) AS bad, count(*) FILTER (status = 206) AS part FROM cur GROUP BY ALL")
+    con.execute(f"CREATE OR REPLACE TEMP TABLE cells AS SELECT w, client, ua, method, tmpl, ja4, missing, {ASKS} AS n FROM cur GROUP BY ALL")
     kinds = [k for k in GROUPS if base["ja4_share"] >= MIN_JA4_SHARE or not k.startswith("ja4")]
     first = []
     for kind in kinds:
@@ -192,9 +194,7 @@ def score_range(con, start, end, base, params=None, events="events"):
         fails = "coalesce(sum(n) FILTER (missing), 0)" if kind == "client" else "0"
         only = " WHERE ja4 IS NOT NULL" if kind.startswith("ja4") else ""
         if kind == "method_tmpl":
-            # A download in pieces (answer 206) is one visitor reading one page often, and not guessing.
-            one = "max(CASE WHEN method IN ('GET', 'HEAD') AND part > 0 THEN bad ELSE n END)"
-            inner = f"SELECT w, method, tmpl, sum(n) AS n, {one} AS one, count(*) AS clients FROM (SELECT w, method, tmpl, client, sum(n) AS n, sum(bad) AS bad, sum(part) AS part FROM cells GROUP BY ALL) GROUP BY w, method, tmpl"
+            inner = "SELECT w, method, tmpl, sum(n) AS n, max(n) AS one, count(*) AS clients FROM (SELECT w, method, tmpl, client, sum(n) AS n FROM cells GROUP BY ALL) GROUP BY w, method, tmpl"
             first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, 0 AS fails, clients, one FROM ({inner}) WHERE n >= {p['min_requests']}")
         else:
             first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, sum(n) AS n, {probes} AS probes, {fails} AS fails, count(DISTINCT client) AS clients, 0 AS one FROM cells{only} GROUP BY w, {cols} HAVING sum(n) >= {p['min_requests']}")
