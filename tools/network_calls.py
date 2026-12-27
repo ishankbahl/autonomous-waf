@@ -379,6 +379,7 @@ def reviewers_with_an_api_key(log, patch):
 
 @scenario
 def reviewers_through_bedrock(log, patch):
+    before = set(log.hosts)
     import boto3
 
     from awaf import aws_setup, bedrock, review
@@ -388,7 +389,7 @@ def reviewers_through_bedrock(log, patch):
         bedrock.Asker("us-east-1")("attack", {})
     except review.NoAnswer as stopped:
         must("could not reach" in str(stopped))
-    must("bedrock-runtime.us-east-1.amazonaws.com" in log.hosts)
+    must(log.hosts == before | {"bedrock-runtime.us-east-1.amazonaws.com"}, log.hosts)
 
 
 @scenario
