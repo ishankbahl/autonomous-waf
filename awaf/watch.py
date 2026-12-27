@@ -357,6 +357,9 @@ class Watcher:
         flag = replace(flag, role=flag.role or a.flag.role, because=flag.because or a.flag.because)
         if way(item) != "told":
             if a.flag == flag or a.held and flag.n <= 1.2 * a.flag.n and abs(flag.facts["errors"] - a.flag.facts["errors"]) < 0.1:
+                # CloudFront's answer codes come later, and the owner's question needs them.
+                if a.held and item["summary"].get("share_with_a_known_status", 1) < 0.9:
+                    self.page.refresh(con, item, a.flag)
                 return item
             a.flag, a.held, a.older = flag, False, None
             self.advise(a, flag, base, others)
@@ -475,6 +478,7 @@ class Watcher:
             return
         stats, items = k.get("stats", {}), {i["n"]: i for i in self.page.items}
         held, small = ([alerts.brief(items[n]) for n in stats.get(kind, []) if n in items and way(items[n]) == kind] for kind in ("held", "small"))
+        yours = [items[n] for n in stats.get("held", []) if n in items and way(items[n]) == "held" and report.yours(items[n])]
         broken = [t["what"] for t in k.get("troubles", {}).values() if t["told"]]
         lines = [f"Still broken: {what}" for what in broken]
         if found := [str(n) for n in stats.get("rules", []) if n in items]:
@@ -490,7 +494,7 @@ class Watcher:
             due += LATE
 
         def tell():
-            self.tell(alerts.daily({"requests": k.get("read", 0) - stats.get("read", 0), "sent": stats.get("sent", 0), "held": held, "small": small, "lines": lines, "open": broken}, self.site, self.out, now))
+            self.tell(alerts.daily({"requests": k.get("read", 0) - stats.get("read", 0), "sent": stats.get("sent", 0), "held": held, "yours": yours, "small": small, "lines": lines, "open": broken}, self.site, self.out, now))
             k.set(next_daily=due, stats={"read": k.get("read", 0)})
         k.together(tell)
 

@@ -151,6 +151,17 @@ def test_it_says_which_account_and_where_the_questions_can_go(server, monkeypatc
 
 
 # Traces: AWAF-BEDROCK
+def test_nobody_is_told_that_bedrock_keeps_the_questions_in_their_account(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["start", "--help"])
+    shown = " ".join(capsys.readouterr().out.split())
+    assert "through Amazon Bedrock, which sends them to AWS and bills your AWS account" in shown
+    for said in (shown, cli.AI_QUESTION):
+        assert "in your own AWS account" not in said
+    assert "To send it to AWS instead of Anthropic" in cli.AI_QUESTION
+
+
+# Traces: AWAF-BEDROCK
 @pytest.mark.parametrize("answer,why", [
     (error(403, "AccessDeniedException", "User is not authorized to perform: bedrock:InvokeModel"), "does not let you ask us.anthropic.claude-opus-5-6.*awaf permissions --bedrock us-east-1"),
     (error(429, "ThrottlingException", "Too many requests"), "busy, or your AWS account is at its limit"),

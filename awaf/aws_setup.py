@@ -24,6 +24,7 @@ A_GB, A_THOUSAND = 0.09, 0.0004  # AWS's public price list, us-east-1, 2026-12-1
 MOST_ACCESS_LOGS = 3
 # Measured: 10 million requests in 1.3 GB of log files needed 5.9 GB in all.
 DISK_FACTOR = 5
+LOG_FIELDS = {"uripath", "method", "user-agent", "x-forwarded-for", "cf-connecting-ip"}
 THREADS = 16
 
 READS = {
@@ -55,9 +56,14 @@ OFFLINE = (problems.ConnectionError, problems.HTTPClientError)
 BAD_SETTING = (OSError, ValueError)
 
 
-def policy():
+def policy(buckets=(), groups=()):
     anywhere = sorted({a for a in READS.values() if a and a not in NARROW})
-    narrow = [{"Effect": "Allow", "Action": a, "Resource": where} for a, where in NARROW.items()]
+    named = {
+        "s3:ListBucket": [f"arn:aws:s3:::{b}" for b in buckets],
+        "s3:GetObject": [f"arn:aws:s3:::{b}/*" for b in buckets],
+        "logs:FilterLogEvents": [f"arn:aws:logs:*:*:log-group:{g}:*" for g in groups],
+    }
+    narrow = [{"Effect": "Allow", "Action": a, "Resource": where} for a, where in (named if buckets or groups else NARROW).items() if where]
     return {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": anywhere, "Resource": "*"}, *narrow]}
 
 
@@ -338,8 +344,9 @@ def make_plan(aws, account, fw, days=None, site=None, today=None):
     notes = []
     if fw.logging.get("LoggingFilter"):
         notes.append(note("filtered"))
-    if hidden := fw.logging.get("RedactedFields"):
-        notes.append(note("redacted", fields=", ".join(h.get("SingleHeader", {}).get("Name") or next(iter(h)) for h in hidden)))
+    hidden = [h.get("SingleHeader", {}).get("Name") or next(iter(h)) for h in fw.logging.get("RedactedFields") or []]
+    if needed := [name for name in hidden if name.lower() in LOG_FIELDS]:
+        notes.append(note("redacted", fields=", ".join(needed)))
     sources = find_sources(aws, account, fw, wanted, site, notes)
     plan = Plan(fw, sources, [d for d in wanted if sources[0].group or d >= min(f.day for f in sources[0].files)], notes)
     plan.only_last(len(plan.days))

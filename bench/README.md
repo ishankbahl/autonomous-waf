@@ -33,6 +33,6 @@ The data isn't in this repository, because some licences don't allow it and it i
 ## The AI check
 
 - `python -m bench.busy practice` lists harmless busy moments, such as a sale or an app update, and sends nothing. With `--ask` it puts them to the AI reviewers, and awaf should hold them back.
-- `python -m bench.old_bursts` asks today's reviewers about bursts saved from the first test.
+- `python -m bench.old_bursts` asks today's reviewers about bursts saved from the first test. It builds each one again from its saved time, numbers and texts, and doesn't ask today's detector to find it.
 
 Asking the AI costs money or part of a subscription. Both say how many questions they will ask.

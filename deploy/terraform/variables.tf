@@ -56,6 +56,16 @@ variable "log_kms_key_arns" {
   }
 }
 
+variable "kms_key_arn" {
+  description = "ARN of a KMS key of your own, to encrypt the saved state and awaf's output. Left out, both use keys that AWS holds. The key's policy must allow it first: see README.md. Changing this later makes a new, empty file system."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:[a-z-]+:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", var.kms_key_arn))
+    error_message = "Use the full key ARN, as in arn:aws:kms:us-east-1:123456789012:key/ID."
+  }
+}
+
 variable "site" {
   description = "Which site to watch, if the web ACL protects several. The same as `awaf watch --site`."
   type        = string
@@ -152,7 +162,7 @@ variable "log_form" {
 }
 
 variable "log_retention_days" {
-  description = "How many days to keep what awaf prints. This is not your WAF logs."
+  description = "How many days to keep what awaf prints. That includes every message in full, but not your WAF logs."
   type        = number
   default     = 30
   validation {

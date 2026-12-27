@@ -41,6 +41,7 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 **Acceptance criteria:**
 - Unless the person chose it, Claude Code is never started.
 - It runs with no tools, plugins, hooks or project files. If it reports that a tool is on, its answer is dropped.
+- It is told not to save the questions on the computer.
 - Text from visitors goes in as the message, never on the command line.
 - The addresses and passwords for messages are not passed on to it.
 - The tool never reads or passes on a password or token, and never prints the account's email. It asks Claude Code which kind of sign-in is in use, and says if the questions may be billed instead of counting towards a Claude plan.
@@ -75,7 +76,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - It says what the sign-in and the libraries add that it cannot show.
 - For a small burst (AWAF-SMALL) it says that nothing is sent about it.
 
-### AWAF-BEDROCK: AI review inside the person's own AWS account
+### AWAF-BEDROCK: AI review through the person's own AWS account
 **Verification:** test
 
 Only with `--bedrock REGION`. The questions, the fixed answer fields and the time limit are the same as for the other two ways. Built to AWS's documentation and tested against a stand-in server. No real call to Bedrock has been made.
@@ -85,6 +86,8 @@ Only with `--bedrock REGION`. The questions, the fixed answer fields and the tim
 - The person names the region. Every question goes to that region, in the AWS account of the sign-in they picked. If the sign-in changes to another account later, nothing is sent.
 - A Bedrock token left in the terminal is not used, because it could belong to another account.
 - Before the first question it says which account and region are used, where AWS can answer the questions, and that AWS can keep them.
+- Nothing awaf shows says that the questions stay inside the person's account. They go to AWS.
+- `docs/AI.md` says for each way of asking who gets the questions, how long they are kept and if they can be used for training, with links to the companies' own pages and the day those were read.
 - A version of the model that can answer anywhere in the world is used only if the person names it.
 - A model or profile that is not Claude, or an ARN from another region or account, is refused before anything is sent.
 - `awaf permissions --bedrock REGION` adds the permission to ask that one model, and nothing else.
@@ -113,7 +116,9 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - The reviewers are told what a strong, fair or weak case means, that any of these numbers can be faked, and that no single one settles it.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
 - When the attack reviewer itself finds the case for an attack weak or missing, the burst is never confirmed. At most it is "unclear".
-- A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
+- A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a visitor was refused (401 or 403), because pages that refuse people aren't public. It also never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
+- When such a burst is "unclear", only the owner can say whose tool it was. So the daily message asks "Is this yours?", with how many addresses read how many different pages, how long it took, when it began, and its number in the report. It names no address. At most 3 bursts get a line of their own, and the others are named by number. The burst in the report asks the same. A burst saved by an older version, without these numbers, gets no question.
+- Answer codes can come after the AI check, as they do on CloudFront. A burst that was not confirmed takes them over when they come, so the question can still be asked. If they are not there when the daily message goes out, only the report asks.
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
 - With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.
@@ -161,6 +166,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - Text from visitors shows as plain text, with no working links, mentions or formatting.
 - At most 6 attack messages go out in an hour. The rest are counted in one line.
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
+- The daily message gives a burst the same start time as the report does.
 - PagerDuty gets no daily message. A problem is closed there under the name it was opened with, also when the firewall has a new name since.
 - The terminal window shows every message whole, title included.
 
@@ -332,8 +338,10 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - User agents and paths go to reviewers JSON-quoted, cut to 160 characters, with control characters escaped.
-- Addresses, emails, phone numbers (9 or more digits) and random codes (12 or more letters and digits) are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
-- Ordinary page names, dates and browser versions reach the reviewers unchanged.
+- Addresses, emails and random codes of 12 or more letters and digits are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
+- So are numbers of 7 or more digits, with or without spaces and dashes, and numbers written like a sort code (20-00-00). A shorter number, from 3 digits up, is blanked when it follows a word for a person or an account, such as `/customer/4821`.
+- A code of 8 to 11 letters and digits that is a whole page part is blanked when it changes often between letters and digits. That finds about half of them.
+- Ordinary page names, dates, years, page numbers, status codes and browser versions reach the reviewers unchanged. So does a number of 6 digits or fewer after any other word.
 - The tool says, before it asks the reviewers, that this does not catch everything.
 
 Whether reviewers can be talked out of an alert is measured in `bench/`, not unit tested.
@@ -469,6 +477,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - A call to AWS that is not on the fixed list of read calls is refused before it is sent. The one exception is asking the AI through Amazon Bedrock, and only when the person chose that.
 - `awaf permissions` prints a policy with every call the tool makes and no others, and `docs/START.md` shows the same policy.
 - It also says that `cloudfront:GetDistributionConfig` can read secret headers, that it can be left out, and what awaf then does without it.
+- With `--bucket NAME` or `--log-group NAME`, the policy opens those logs and no others. A name with a `*` in it is refused.
 
 ### AWAF-LOGS: AWS log files become one table
 **Verification:** test
@@ -576,6 +585,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - `awaf start` finds the firewall, site and logs, says what it will copy and how big it is, and asks before copying.
 - It also says what the copy can cost at most, at AWS's list price for US East, with the price it used. When the size isn't known, it says the cost isn't known.
 - Before it asks, it says what will be missing from the results and why, such as no access logs.
+- When the firewall hides parts of a request from its logs, awaf only asks to see the parts it reads: the page address, the method, and the headers User-Agent, X-Forwarded-For and CF-Connecting-IP. It never questions hiding anything else, such as cookies, the Authorization header or the query string.
 - A second run copies only what is missing.
 - `awaf start` deletes its working database at the end, also when the run fails. `awaf watch` keeps its own until `--forget`.
 
@@ -616,7 +626,8 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - There are at least 60 final moments, at least 6 of each kind, and each kind says why it is hard. Practice moments are separate, on other days.
 - The final moments are locked by their hash. A changed file is refused.
 - A moment that is never flagged is counted apart from one the reviewers held back.
-- Every old burst is rebuilt from its data. One that is not found again stops the comparison.
+- Every old burst is built again from what was saved: its time, its numbers and its texts. The detector is not asked to find it again, and the output says so. Saved numbers stay, and only new facts are added.
+- An old burst that can't be built again, or could be two different ones, stops the comparison.
 - Old and new answers are turned into a label the same way. The lower of the two old counts is the one to beat.
 - Nothing is asked twice for the same question, and a changed instruction is asked again. A stopped run carries on later, and a result is saved only when every answer is in.
 - `bench/busy.py` asks nothing unless told to.
@@ -639,8 +650,10 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 The module is in `deploy/terraform`. The workflow `container.yml` also validates it, runs its own tests against a made-up AWS, and scans it.
 
 **Acceptance criteria:**
-- The task's role holds exactly the actions `awaf permissions` prints, and none that write. `kms:Decrypt` is added only for keys the user names.
+- The task's role holds exactly the actions `awaf permissions --bucket NAME` prints, and none that write. It opens the log buckets the user names and no log group, because the module reads its logs from buckets. `kms:Decrypt` is added only for keys the user names.
 - No action has a `*`. Each `*` as a resource is explained in the module's README, and each skipped check of the scanner has its reason next to it.
 - The message address stays in a secret that the user made. Terraform gets the secret's name and never reads the address.
 - awaf writes its log as JSON lines there, so each burst and its whole rule can be read from the log group.
 - Nothing can connect to the task. It has a read-only disk and runs as the image's user. Its saved state is encrypted, and only the task can connect to it.
+- The saved state and awaf's output use a KMS key of the user's own when they name one, and keys AWS holds when they don't. Naming a key gives no role more rights. The README has the policy the key needs.
+- The module says what its log group holds: every message in full, without visitor addresses.

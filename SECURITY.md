@@ -80,6 +80,25 @@ uv pip install --python awaf-exact --no-deps autonomous_waf-0.2.0-py3-none-any.w
 
 The list names Python packages only. Two of them, `duckdb` and `awscrt`, also hold compiled code from other projects. That code is not on the list.
 
+## Questions an auditor may ask
+
+**Who approves a rule?** A person at your company. awaf can't change your firewall. It writes a rule into a file, and each rule starts by only counting. Adding it, and later letting it challenge or block, are [steps you take yourself](docs/RULES.md), so your normal way of approving changes applies. awaf doesn't record who approved what.
+
+**Who ran awaf, and when?** awaf keeps no record of that. AWS can: [CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html), its record of calls to your account, shows for 90 days many of the calls awaf makes, and which sign-in made them. It doesn't record the reading of files in S3 [unless you turn that on](https://docs.aws.amazon.com/AmazonS3/latest/userguide/cloudtrail-logging-s3-info.html), and AWS charges for it. Give awaf a sign-in or role of its own, so its calls are easy to tell apart.
+
+**How long is data kept?** What `awaf start` makes stays until you delete it or run it again, which replaces the report. `awaf watch` keeps the last 8 to 9 days: older log lines are deleted from its database, and older bursts from its report, with their files. `awaf watch --forget` deletes all the logs it keeps. Until you run that, awaf also keeps [saved logs that got damaged](docs/SETTINGS.md#when-the-kept-logs-are-damaged). It never deletes lines from a [findings file](docs/FINDINGS.md). If you need a report as evidence, copy it to where you keep evidence, and set the time yourself. [This list](docs/REPORT.md#the-files) says which files hold visitors' addresses. awaf doesn't encrypt them. For what goes to an AI, see [who keeps it, and how long](docs/AI.md#who-gets-it-and-how-long-they-keep-it).
+
+**Can it feed our security monitoring?** `awaf watch` can. `awaf start` only makes a report. Your tools can collect:
+
+- **Each burst it finds**, as [one line of JSON](docs/FINDINGS.md) in a file (`--findings FILE`) or between its log lines (`--log json`). That includes the bursts you got no message about, because they were small or the AI didn't confirm them. A line has the rule, what the AI said and some text that visitors sent, but no visitor addresses.
+- **Numbers about awaf itself**, such as when it last read the logs and how many messages failed, in [a file for Prometheus](docs/SETTINGS.md#numbers-for-prometheus) (`--metrics FILE`).
+- **Whether it still works**, from [the exit code of `awaf health`](docs/SETTINGS.md#is-it-still-working): 0 is fine, 3 means that the logs are read late or that messages don't arrive, 4 that nothing was read yet, 5 that the kept logs are damaged, and 6 that awaf isn't running.
+- **The messages about attacks and problems**, sent as JSON to [a web address of yours](docs/WATCH.md). A message about a burst has the same data as the line in the file.
+
+It isn't a full record. The lines begin when you turn them on. When the same thing comes back and isn't much bigger, there is no new line, only a count in the report. Anyone who can write to the folder can change the files, so have your own log tool collect them. We haven't tried them with a particular one, and they don't follow a shared format such as OCSF.
+
+**What if the maintainer stops?** One person looks after awaf, nobody else checks their changes, and there is no plan for a successor. awaf runs on your side and needs no server of ours, so your copy keeps working, but it gets no more fixes. The [license](LICENSE) lets you or others change it and carry on.
+
 ## Who has checked it
 
 No outside security firm has reviewed awaf. What we test ourselves, and what we do not, is in [the threat model](docs/THREAT-MODEL.md). How we do on a public checklist is in [the Scorecard page](docs/SCORECARD.md).

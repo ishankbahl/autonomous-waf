@@ -642,6 +642,24 @@ def test_a_small_burst_that_later_logs_make_bigger_is_sent(live, tmp_path):
 NEW_FIELDS = {"flag": ("since", "role", "because", "match"), "rule": ("parts", "listed")}
 
 
+# CloudFront's answer codes come about an hour after the burst, and only they show that most requests worked.
+# Traces: AWAF-CONFIRM
+def test_the_daily_message_asks_about_a_burst_whose_answer_codes_came_later(live, tmp_path):
+    live.close()
+    live.open(lambda con, alert: Verdict("unclear", "medium", 0.6))
+    rows = tool(THIRD + timedelta(minutes=1), "copier/1.0", TOOL_TLS[:-4] + "cafe")
+    more_files(live, tmp_path, [r | {"ip": "99.9.1.7", "status": 200, "path": f"/book/{i}"} for i, r in enumerate(rows)])
+    live.to(THIRD + timedelta(minutes=30))
+    [item] = [i for i in live.w.page.items if i["alert"].flag.window == THIRD]
+    assert item["summary"]["share_with_a_known_status"] == 0
+    live.w.kept.set(next_daily=(THIRD + timedelta(hours=2)).isoformat())
+    live.to(THIRD + timedelta(hours=2, minutes=10))
+    [daily] = live.told("daily")
+    assert [line for line in daily["lines"] if line.startswith("Is this yours?")] == [
+        f"Is this yours? 1 IP address read 300 different pages in 10 minutes, starting at 10 Jan 06:00 UTC, and most of them worked (burst {item['n']})."]
+    assert "Is this yours?" in (live.out / "report.html").read_text("utf-8")
+
+
 # Traces: AWAF-RESTART
 def test_state_saved_by_version_0_2_0_still_loads(live):
     saved = json.loads((Path(__file__).parent / "saved_by_0_2_0.json").read_text("utf-8"))

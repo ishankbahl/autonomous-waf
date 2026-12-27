@@ -1,8 +1,9 @@
 # Encrypted storage for what awaf remembers between restarts (2026-12-27)
 resource "aws_efs_file_system" "state" {
-  # checkov:skip=CKV_AWS_184:Encrypted with the key AWS holds for EFS. A key of your own costs more, and all of this can be read again from your logs.
+  # checkov:skip=CKV_AWS_184:Encrypted with the key AWS holds for EFS unless you name your own in kms_key_arn. A key of your own costs more.
   count           = var.keep_state ? 1 : 0
   encrypted       = true
+  kms_key_id      = var.kms_key_arn
   throughput_mode = "bursting"
   tags            = merge(var.tags, { Name = "${var.name}-state" })
 }
@@ -27,7 +28,7 @@ resource "aws_efs_access_point" "state" {
   }
 }
 
-# The task role holds only what `awaf permissions` prints, so access is limited here and by the network rule instead.
+# The task role holds only what `awaf permissions --bucket NAME` prints, so access is limited here and by the network rule instead.
 resource "aws_efs_file_system_policy" "state" {
   count          = var.keep_state ? 1 : 0
   file_system_id = aws_efs_file_system.state[0].id
