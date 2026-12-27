@@ -1,0 +1,35 @@
+# Runs the OpenSSF Scorecard on this project and prints every score, low ones too (2026-12-27)
+name: scorecard
+on:
+  push:
+    branches: [main, "work/**"]
+  schedule:
+    - cron: "11 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scorecard:
+    name: scorecard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the Scorecard program
+        run: |
+          curl -sSfL -o scorecard.tar.gz https://github.com/ossf/scorecard/releases/download/v5.7.0/scorecard_5.7.0_linux_amd64.tar.gz
+          echo "3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3  scorecard.tar.gz" | sha256sum -c
+          tar -xzf scorecard.tar.gz -C "$RUNNER_TEMP" scorecard
+          rm scorecard.tar.gz
+      # On a branch it can only look at the files, because the other checks read the main branch on GitHub.
+      - name: Run it, and send the result nowhere
+        env:
+          GITHUB_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then from=(--repo "github.com/$GITHUB_REPOSITORY"); else from=(--local .); fi
+          "$RUNNER_TEMP/scorecard" "${from[@]}" --format json --show-details -o "$RUNNER_TEMP/score.json"
+          python3 tools/count_tests.py scorecard "$RUNNER_TEMP/score.json" docs/SCORECARD.md

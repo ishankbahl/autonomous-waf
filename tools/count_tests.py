@@ -65,5 +65,19 @@ def codeql(folder):
     return 1 if found or not files else 0
 
 
+def scorecard(result, page):
+    found = json.loads(pathlib.Path(result).read_text(encoding="utf-8"))
+    page = pathlib.Path(page)
+    rows = {line.split("|")[1].strip() for line in page.read_text(encoding="utf-8").splitlines() if line.startswith("|")}
+    checks = sorted(found["checks"], key=lambda c: c["name"])
+    lines = [f"Overall {found['score']} of 10"]
+    lines += [f"{c['name']}: {c['score'] if c['score'] >= 0 else 'not measured'} ({c['reason']})" for c in checks]
+    missing = [c["name"] for c in checks if c["score"] < 10 and c["name"] not in rows]
+    if missing:
+        lines.insert(0, f"Not explained in {page.name}: {', '.join(missing)}")
+    say("error" if missing else "notice", "Scorecard", "\n".join(lines))
+    return 1 if missing else 0
+
+
 if __name__ == "__main__":
-    sys.exit({"one": one, "all": everything, "codeql": codeql}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({"one": one, "all": everything, "codeql": codeql, "scorecard": scorecard}[sys.argv[1]](*sys.argv[2:]))

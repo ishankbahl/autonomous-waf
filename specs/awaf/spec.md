@@ -223,6 +223,15 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 
 **Verification (manual):** open the last run of the `package` workflow for the commit. It must be green, with the notes Package list, Signature, Demo on Linux, Demo on Windows and Demo on Mac.
 
+### AWAF-SCORECARD: Low marks are explained
+**Verification:** test
+
+`.github/workflows/scorecard.yml` runs the OpenSSF Scorecard, a public checklist for open source projects. The result is sent nowhere.
+
+**Acceptance criteria:**
+- Every score is printed with the reason Scorecard gives. A check it could not measure is called not measured.
+- A check below 10 that has no row in `docs/SCORECARD.md` fails the run.
+
 ### AWAF-APPROVE: A person puts the rule in
 **Verification:** manual
 
