@@ -26,8 +26,8 @@ def build(folder=FOLDER):
         con, start, end, _ = score.load(folder, part, "4GB", 6)
 
         def add(con, alert, part=part):
-            cond, vals = detect.where(alert.flag.keys)
-            real, total = con.execute(f"SELECT count(l.label), count(*) FROM cur LEFT JOIN labels l USING (rid) WHERE w = ? AND {cond}", [alert.flag.window] + vals).fetchone()
+            table, cond, vals = detect.inside(alert.flag)
+            real, total = con.execute(f"SELECT count(l.label), count(*) FROM {table} LEFT JOIN labels l USING (rid) WHERE {cond}", vals).fetchone()
             cases.append({"part": part, "attack": real >= 0.5 * total, "data": review.summary(con, alert), "first": model.first(alert.flag)})
         run.run(con, start, (end - start).days, on_alert=add)
         con.close()

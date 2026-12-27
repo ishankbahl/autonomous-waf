@@ -40,10 +40,10 @@ def table(out):
         base = detect.build_baseline(con, day)
         flags = detect.score_range(con, day, day + timedelta(days=1), base, {"threshold": THRESHOLDS[0]})
         for f in flags:
-            cond, vals = detect.where(f.keys)
-            got = con.execute(f"SELECT l.label, count(*) FROM cur LEFT JOIN labels l USING (rid) WHERE w = ? AND {cond} GROUP BY 1", [f.window] + vals).fetchall()
+            table, cond, vals = detect.inside(f)
+            got = con.execute(f"SELECT l.label, count(*) FROM {table} LEFT JOIN labels l USING (rid) WHERE {cond} GROUP BY 1", vals).fetchall()
             total, best = sum(n for _, n in got), max(((n, l) for l, n in got if l is not None), default=(0, None))
-            pages = con.execute(f"SELECT path, count(*) FROM cur WHERE w = ? AND {cond} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10", [f.window] + vals).fetchall()
+            pages = con.execute(f"SELECT path, count(*) FROM {table} WHERE {cond} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10", vals).fetchall()
             attack = sum(n for l, n in got if l is not None) >= 0.5 * total
             rows.append({"flag": f, "label": best[1] if attack else None, "scanner": not attack and scanner(pages, f.facts["unseen"])})
         for t in THRESHOLDS:

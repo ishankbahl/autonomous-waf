@@ -29,8 +29,8 @@ def load(folder, part, memory="6GB", threads=8):
 
 def ours(con, start, end, camps, params=None):
     def tag(con, alert):
-        cond, vals = detect.where(alert.flag.keys)
-        rows = con.execute(f"SELECT l.label, count(*) FROM cur LEFT JOIN labels l USING (rid) WHERE w = ? AND {cond} GROUP BY 1", [alert.flag.window] + vals).fetchall()
+        table, cond, vals = detect.inside(alert.flag)
+        rows = con.execute(f"SELECT l.label, count(*) FROM {table} LEFT JOIN labels l USING (rid) WHERE {cond} GROUP BY 1", vals).fetchall()
         total = sum(n for _, n in rows)
         best = max(((n, l) for l, n in rows if l is not None), default=(0, None))
         alert.label = best[1] if best[0] >= 0.5 * total else None
@@ -135,7 +135,7 @@ def main(folder, part, limit=None, fail_limit=None, params=None):
     for name, k, v in [("limit", *x) for x in rl.items()] + [("failed", *x) for x in fl.items()]:
         print(f"  {name} {k:>5}: attacks {sum(bool(n) for n in v['stopped'].values()):>3}  normal hit {100 * v['share']:.4f}%  visitors {v['visitors']}")
     bg = [a for a in alerts if a.label is None]
-    print(f"alerts {len(alerts)}; on library traffic {len(bg)} = {len(bg) / days:.2f} a day, {sum(a.rule is not None for a in bg)} with a rule")
+    print(f"alerts {len(alerts)}; on library traffic {len(bg)} = {len(bg) / days:.2f} a day, {sum(a.rule is not None for a in bg)} with a rule, {sum(a.limit is not None for a in bg)} with a limit, which is not scored here")
     print(f"normal hit after drafting: attack rules {100 * normal['hit_attack_rules'] / normal['normal']:.4f}%, all rules {100 * normal['hit_all_rules'] / normal['normal']:.4f}%, good crawler hits {normal['good_bot_hits']}")
     pickle.dump({"alerts": alerts, "res": res, "camps": camps, "limit": limit, "fail_limit": fail_limit}, open(f"{folder}/{part}.pkl", "wb"))
     return alerts, res, camps
