@@ -4,15 +4,16 @@ import json
 import re
 import signal
 import sys
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 from conftest import TOOL_TLS
 from fake_aws import ACCESS_BUCKET, FIREWALL_BUCKET
 from test_service import BLOCKS, SETTINGS, Office, office  # noqa: F401 - office is a fixture
-from test_watch import BEGAN, FIRST, NOT_SURE, SURE, TODAY, files, live, made, tool  # noqa: F401 - live and made are fixtures
+from test_watch import BEGAN, FIRST, NOT_SURE, SURE, TODAY, files, live, made, more_files, tool  # noqa: F401 - live and made are fixtures
 
-from awaf import cli, findings, places, stopping
+from awaf import cli, detect, findings, places, stopping, watch
 from bench import aws_files
 
 HOOK = "https://siem.example/hook?key=planted-secret"
@@ -212,3 +213,28 @@ def test_a_program_without_a_window_still_watches(office):  # noqa: F811
         office.patch.setattr(sys, name, None)
     assert office.go(BEGAN + timedelta(minutes=10), "--firewall", "shop") == 0
     assert office.told("start")
+
+
+# Traces: AWAF-NOTES, AWAF-FINDINGS
+def test_what_to_check_first_is_in_the_finding_but_a_new_count_is_no_change(live):  # noqa: F811
+    rows = tool(FIRST + timedelta(minutes=30), "reader/1.0", TOOL_TLS[:-4] + "0002")
+    more_files(live, live.out.parent, [r | {"status": 200, "path": f"/book/{i % 9}"} for i, r in enumerate(rows)])
+    live.to(FIRST + timedelta(hours=1))
+    [item] = [i for i in live.w.page.items if i["summary"]["visitor_text"]["browser_names"][0]["text"] == "reader/1.0"]
+    a = item["alert"]
+    before = findings.made(item, {"firewall": "shop"}, "told")
+    assert before["check_first"] == [findings.plain(n) for n in a.notes] and a.notes
+    a.again = [detect.Flag(a.flag.window + timedelta(days=1), "ua", a.flag.keys, 2.0, 20, {})]
+    after = findings.made(item, {"firewall": "shop"}, "told")
+    assert len(after["check_first"]) == len(before["check_first"]) + 1 and findings.mark(after) == findings.mark(before)
+    assert findings.mark(after | {"requests": 1}) != findings.mark(before)
+
+
+# Traces: AWAF-NOTES, AWAF-RESTART
+def test_what_to_check_first_survives_a_restart(live):  # noqa: F811
+    live.to(FIRST + timedelta(minutes=40))
+    [item] = live.w.page.items
+    a = item["alert"]
+    a.replay, a.history_days = replace(a.replay, bursts=2, burst_days=1), 2.0
+    back = watch.unpack(watch.pack(item))["alert"]
+    assert "in 2 more bursts, on 1 other day." in " ".join(a.notes) and back.notes == a.notes

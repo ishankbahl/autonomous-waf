@@ -30,6 +30,7 @@ The lines are plain JSON, so any tool that reads JSON lines should take them. We
 | `visitors` | How many visitor addresses it came from. The addresses themselves are never here. |
 | `what` | What the requests have in common, in a few words. |
 | `reasons` | Why awaf calls it unusual. A list of sentences. |
+| `check_first` | What to check before you believe it: that it can be something new on your own site, a daily job, or a log that is too short. A list of sentences, often empty. A change in only this field sends no new line. |
 | `confirmed` | `true` when the AI reviewers call it a likely attack. |
 | `message` | `told`: awaf sends a message about it at once. After 6 of those in an hour, the next ones are only counted in one message. `held`: the AI reviewers did not confirm it. `small`: under 50 requests, with no safe rule or limit. Held and small bursts wait for the daily message, and all of them are in the report. |
 | `review` | What the AI reviewers said, or `null` when none was asked. |

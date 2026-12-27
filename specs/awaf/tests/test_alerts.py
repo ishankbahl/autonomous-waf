@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from conftest import TOOL_TLS, fast_visitors, small_visitor, tls_scan
+from conftest import CHROME, TOOL_TLS, fast_visitors, small_visitor, tls_scan
 from test_report import build
 
 from awaf import alerts, cli, places, report
@@ -428,3 +428,14 @@ def test_small_bursts_are_named_in_the_daily_message_and_promised_no_message(tmp
     assert "Nothing was sent." in text and "1 small burst with no safe rule or limit, so not sent: burst 1 at 08 Jan 09:00 UTC, 40 requests, one visitor. See the end of the report." in text
     for ai in (True, False):
         assert "A burst of fewer than 50 requests with no safe rule or limit is not sent." in "\n".join(alerts.started(SITE, tmp_path, NOW, NOW, ai)["lines"])
+
+
+# Traces: AWAF-NOTES, AWAF-ALERT, AWAF-NO-IP
+def test_what_to_check_first_is_in_the_message(tmp_path):
+    rows = tls_scan(CHROME.format(140), TOOL_TLS, n=120, clients=40, path=lambda i: f"/item/{i % 40}", status=200)
+    lines = alerts.burst(build(tmp_path, rows)[0].items[0], SITE, tmp_path, NOW)["lines"]
+    [note] = [x for x in lines if x.startswith("Check first: ")]
+    assert note.endswith("This can be a new page, form or app of your own site, so check that first.")
+    assert any(x.startswith("No safe rule or limit. A rule for this traffic would have hit 0 of 30,240 normal requests, but we don't suggest it") for x in lines)
+    assert not any(row[1] in x for row in rows for x in lines)
+    assert not any("Check first" in x for x in one(tmp_path)["lines"])

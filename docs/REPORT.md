@@ -6,10 +6,11 @@ The first days of your logs, up to 7, are only used to learn what is normal. Bur
 
 ## What it says about each burst
 
-- When it began, how many requests it had and from how many visitors, and what stood out. The time is in UTC. The report compares the burst with the busiest 10 minutes like it in the days before.
+- When it began, how many requests it had and from how many visitors, and what stood out. The time is in UTC. The report compares the burst with the busiest 10 minutes like it in the days before. A slow burst is compared with the busiest hour or day like it.
+- What to check first, if it can be something ordinary: a new page or app of your own, a daily job, or a log that is too short.
 - What a simple limit on failed requests would have stopped. Many sites already have such a limit. If it stops the burst as well as the rule does, you may not need the rule.
 - What was asked for: the pages, browser names, methods and status codes.
-- A rule or a limit that counts this traffic, if awaf found a safe one. A limit only acts on a visitor who sends more than a set number of requests. If neither is safe, the report says why.
+- A rule or a limit that counts this traffic, if awaf found a safe one. A limit only acts on a visitor who sends more than a set number of requests. If neither is safe, the report says why. It also gives no rule when the visitors look like normal readers, and says so.
 - How many normal requests the rule would have hit in the 7 days before. In the sample, the last rule "would have hit 0 of 94,713 normal requests (0%), and 99% of this burst".
 
 With [the AI check](AI.md) on, the report also says if the reviewers think that the burst is an attack, and why. Bursts they didn't confirm come after the ones they did. Small bursts, with under 50 requests and no safe rule or limit, are at the end.

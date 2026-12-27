@@ -38,9 +38,12 @@ def template_sql(path):
 
 
 # Browsers update themselves and phones differ by model, so "Chrome 65 on this phone" counts as the same browser as "Chrome 64 on that one".
+def browser_sql(ua):
+    return f"regexp_matches({ua}, '^Mozilla/[0-9.]+ \\([^)]*\\).*(Chrome|Firefox|Safari|Trident|Edge)/')"
+
+
 def family_sql(ua):
-    browser = f"regexp_matches({ua}, '^Mozilla/[0-9.]+ \\([^)]*\\).*(Chrome|Firefox|Safari|Trident|Edge)/')"
-    return f"regexp_replace(CASE WHEN {browser} THEN regexp_replace({ua}, '\\([^)]*\\)', '') ELSE {ua} END, '[0-9][0-9._]*', '#', 'g')"
+    return f"regexp_replace(CASE WHEN {browser_sql(ua)} THEN regexp_replace({ua}, '\\([^)]*\\)', '') ELSE {ua} END, '[0-9][0-9._]*', '#', 'g')"
 
 
 def major_sql(ua):

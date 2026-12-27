@@ -18,19 +18,20 @@ KINDS = {
 
 
 # Sizes are requests in ten minutes, one burst a day. The last one is on the last day.
-def tried(kind, sizes):
+def tried(kind, sizes, browser=False, forms=False):
     status, path = KINDS[kind]
+    name, tls = (CHROME.format(140), BROWSER_TLS) if browser else ("tool/1", TOOL_TLS)
     rows = [(DAY - timedelta(days=d, hours=h, minutes=k), f"10.1.0.{k}", CHROME.format(140), "GET", "/login", 200, BROWSER_TLS) for d in range(1, 15) for h in range(24) for k in (1, 2)]
     for back, size in enumerate(reversed(sizes)):
         at = DAY - timedelta(days=back) + timedelta(hours=5)
-        rows += [(at + timedelta(seconds=i * 590 / size), f"99.9.0.{i % 60}", "tool/1", "GET", path(i), status, TOOL_TLS) for i in range(size)]
+        rows += [(at + timedelta(seconds=i * 590 / size), f"99.9.0.{i % 60}", name, "POST" if forms else "GET", path(i), status, tls) for i in range(size)]
     alerts = run.run(tls_site(rows, history_days=14), DAY - timedelta(days=7), 8)
     days = {a.flag.window.date(): " FLAGGED" for a in alerts} | {f.window.date(): " SEEN AGAIN" for a in alerts for f in a.again}
     first = DAY - timedelta(days=len(sizes) - 1)
     return ", ".join(f"{size}{days.get((first + timedelta(days=i)).date(), '')}" for i, size in enumerate(sizes))
 
 
-def main():
+def main(browser=False, forms=False):
     for kind in KINDS:
         for name, sizes in {
             "no training": [1152],
@@ -39,8 +40,9 @@ def main():
             "four times bigger each day": [1, 4, 18, 72, 288, 1152],
             "twice as big each day": [9, 18, 36, 72, 144, 288, 576, 1152],
         }.items():
-            print(f"{kind}, {name}: {tried(kind, sizes)}", flush=True)
+            print(f"{kind}, {name}: {tried(kind, sizes, browser, forms)}", flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    # --browser: the attacker looks like the visitors' own browser. --forms: it sends forms, as password guessing does.
+    main("--browser" in sys.argv, "--forms" in sys.argv)

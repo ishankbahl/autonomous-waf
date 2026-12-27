@@ -12,6 +12,13 @@ Each 10-minute window is compared with the 7 days before that day, for the same 
 **Acceptance criteria:**
 - Traffic from the day being scored is not part of its own baseline.
 - A user agent sending its usual volume to its usual pages is not flagged.
+- A day with hardly any requests in the log is not history: fewer than 300, and fewer than a twentieth of the busiest day's. The number of days an alert names leaves such days out.
+- What a scanner did in the past week, and every burst people were told about, stays out of the usual traffic. A tool that attacked yesterday is still unusual today.
+- Refused requests on a page people use are compared with the usual day and not with the busiest one: 30 in ten minutes are flagged when that is 10 times as many as on the usual day. So guessing that grows from day to day does not become normal.
+- A page that refuses many requests every day is not flagged for a few more.
+- Forms sent to one page by 12 or more visitors are also flagged when there are more than ever in the past week and 10 times as many as on the usual day. A page that got its first forms this week has no usual day yet.
+
+Known limits: an attacker who looks like a common browser and gets answers that look fine is not flagged while page requests grow to less than 20 times as many a day. Neither are forms or refused requests that grow to less than about 1.8 times as many a day, or most forms from fewer than 12 visitors before there are 100 a day (AWAF-SLOW).
 
 ### AWAF-FLAG: Flag before any AI call
 **Verification:** test
@@ -19,10 +26,52 @@ Each 10-minute window is compared with the 7 days before that day, for the same 
 A window is flagged by plain arithmetic. If nothing is flagged, no reviewer is called.
 
 **Acceptance criteria:**
-- One client requesting many pages the site has never served is flagged.
+- One client requesting many pages the site has never served is flagged: 8 different missing pages in ten minutes are enough. A reader who meets 8 broken links among as many pages that work is not flagged on a site where others read much more.
+- One visitor who is refused on many pages that people do read is flagged, even though the same requests with normal answers would not be.
 - One user agent spread over many clients, one request each, is flagged.
 - A quiet window gives no flags.
 - A new version of a browser the site already sees is compared with that browser, not treated as new.
+- When a name and a fingerprint fit a burst equally well, the burst is told by its name.
+- One visitor who asks 30 times or more in ten minutes for missing pages is flagged, even when it is only one page and readers of the site are much busier.
+- One visitor who loads or sends one page 100 times or more in ten minutes is flagged when nobody came near that in the past week. Below 100 that alone means nothing: a shopper who puts 30 things in a cart is left alone.
+- A program with a name that is new to the site is flagged when it asks for twice as many pages in ten minutes as the busiest reader of the past week, and for 100 or more, even if all these pages exist. A browser's name is never flagged for that alone.
+- Requests without a visitor address are flagged by their name, page or fingerprint, never as one visitor. No limit is suggested for them, because a limit counts by address.
+- A big file fetched in pieces counts as one request, so watching a film is not flagged. For the same reason a flood made only of pieces of one file is not seen.
+
+### AWAF-SPREAD: One attack from many addresses
+**Verification:** test
+
+An attack can come from hundreds of addresses, each with one or two requests. No address stands out then, but the crowd does.
+
+**Acceptance criteria:**
+- 12 or more visitors in ten minutes who share a name or a fingerprint that the site has not seen in the past week are flagged as one tool. 30 requests together are enough when they go to at most about 10 pages that people use. About 42 are needed when each of them is for another such page, because that looks more like readers.
+- A new version of a known browser on many visitors is not flagged for that, and neither is its new fingerprint.
+- A name seen on fewer than half of the past days, and never in such numbers, is still new.
+- 30 or more forms sent to one page in ten minutes are flagged when that is 3 times as many as at any time in the past week.
+- A new name on many visitors can be a rule of its own when at least half of their requests fail, or when they send about one request each to 12 or more different pages. In a log without answers, 8 or more pages that nobody asked for in the past week count as failing.
+- When most of their requests get a normal answer, it can be the site's own new app, also when they only send forms. The name then gets a rule only together with pages that nobody read in the past week.
+- A tool's name that was used before gets a rule only together with the page or the method of its forms. That takes 12 or more visitors who send nearly nothing but forms to one page, and a name that was used at least 10 times in the past week, hardly ever for that page.
+- 12 or more visitors with fewer than 10 requests each get no rule and no limit when at least 90% of the requests came from a browser's name and got a normal answer: they behave like people who open a new page or form. The alert stays, with a note (AWAF-NOTES). A list of file names that attackers are known to ask for can still be a rule.
+- When their name is no browser's name, a safe rule stays and the same note is next to it: real attacks look like that, and so does a new app of the site itself.
+- A name that belongs to a browser, or that says it is a crawler, never gets such a rule. Every name that starts with Mozilla/ or Opera/ belongs to a browser, except one like "Mozilla/5.0 (compatible; Name/1.2)" that names no browser or engine.
+
+Known limits: many visitors with a common browser name who send only a few forms each, no more than the page gets on a busy day, look like normal visitors. A fingerprint that a trained attacker showed on an earlier day is not new, because real browser updates reach people over several days.
+
+### AWAF-SLOW: Guessing that stays small
+**Verification:** test
+
+**Acceptance criteria:**
+- 30 or more forms sent to one page within an hour are flagged when that is 3 times as many as in that page's busiest hour of the past week, even if no ten minutes stand out.
+- They count only from visitors for whom these forms are at least a third of all they ask for. Someone at work loads many pages between the forms.
+- 30 or more forms sent under one name by 12 or more visitors within an hour are flagged when that is 3 times as many as in the busiest hour of that name's family in the past week. This also works on a busy page, or when the forms go to several pages. It is not used for a name whose visitors mostly read.
+- 100 or more forms sent to one page within a day are flagged when that is 3 times as many as on that page's busiest day of the past week, and they still come at that pace in the last hour. These 24 hours reach into yesterday, so yesterday is not one of the days they are compared with. The page must have had forms in the past week, or they must come from 3 or more visitors: one person's long job is not guessing. This needs 3 known days, because fewer may hold no working day.
+- A program with a new name, on one to three visitors, is also flagged when it takes up to an hour to ask for that many pages.
+- Guessing that goes on for hours or days is one alert, also when a fast burst came first or midnight is in between.
+- A longer burst says nothing new when earlier alerts already have 90% of its requests, so it is not added to them.
+- Slow guessing does not hide behind a fast tool on the same page. When the rules and limits so far leave enough forms to be a burst of their own, those are compared with the earlier alerts, and get their own alert when these say too little about them.
+- It stays out of the usual traffic of the next days.
+
+Known limits: slower attacks, such as a few requests an hour for days, are mostly not seen. A guesser who loads 3 or more pages for each form is not counted, because people at work do the same. A program that copies pages over several hours, or under a browser's name, is not seen either. Many visitors with a new name who slowly read pages look the same as a new search engine, so they are not flagged.
 
 ### AWAF-NO-AI-RULES: AI text never reaches a rule
 **Verification:** test
@@ -110,6 +159,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - Only a confirmed attack is sent as an alert. The others are listed after the confirmed ones in the report, and in the daily message.
 - The reviewers are told that a page is new, and what share of the new pages worked. They are never told that the site lacks a page unless its status says so.
 - A status that has not arrived yet is given as "unknown", never as zero failures. The shares count only the requests whose status is known, and that share is given too.
+- A burst over a longer time than ten minutes is compared with the most in as long a time last week, and the reviewers are told so. They never get the peak of an hour as the peak of ten minutes.
 - The reviewers are told how the visitors behaved, in numbers and shares only: how many there are when told apart by address and browser name, how many browser names they used, how many requests each sent, what share of the requests came with a browser name seen in the days before, what share of everything they asked for was a page's own images, styles and scripts, how many were refused (401 or 403), and what share of those then got in to the same page.
 - A file counts as a page's own only when it worked, because scanners ask for made-up names that end the same way.
 - Each of these is "unknown" when it can't be known: no status has arrived, or there are no days before. The share that got in needs at least 5 refused visitors, because one guesser who gets in looks like one person who mistyped.
@@ -176,7 +226,7 @@ CloudFront delivers its access logs, with the answer codes, up to an hour or mor
 
 **Acceptance criteria:**
 - Slack, PagerDuty, email and any https address get the same facts: what happened, how serious it is, the rule or limit, how many normal requests it would have hit last week, and how much of the burst it covers.
-- With no safe rule or limit, the message says so, and why the closest one was not safe.
+- With no safe rule or limit, the message says so, and why the closest one was not safe. If the only reason is that the visitors look like normal readers, it says that, how many normal requests the rule would have hit, and what to do next.
 - Text from visitors shows as plain text, with no working links, mentions or formatting.
 - At most 6 attack messages go out in an hour. The rest are counted in one line.
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
@@ -307,7 +357,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 `docs/FINDINGS.md` describes the form. It has a version number.
 
 **Acceptance criteria:**
-- There is one line when a burst is found and one for each later change, with the rule as AWS wants it, the replay numbers, the reasons, the parts of a longer attack, and what the reviewers said.
+- There is one line when a burst is found and one for each later change, with the rule as AWS wants it, the replay numbers, the reasons, what to check first (AWAF-NOTES), the parts of a longer attack, and what the reviewers said. A change in only what to check first sends no line.
 - The lines go to the file named with `--findings`, and to the log with `--log json`. The webhook message has the same object, so the full rule leaves a container that has no shell and no open port, without anything written to AWS.
 - No line has a visitor address. Text from visitors is cleaned like in a message, stays inside JSON strings, and can never start a new line.
 
@@ -351,8 +401,56 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - A machine that anybody can rent at Amazon or Yandex Cloud does not count as DuckDuckGo's or Yandex's crawler, whatever name it uses.
 - A crawler's name counts only from addresses its owner publishes, or from blocks registered to that company. A name with neither, such as Baiduspider or DotBot, is treated like any visitor.
 - A rule that hits more than 0.01% of normal requests in the past 7 days is rejected.
+- A rule that would have hit more than one in ten of the good answers on any one page is rejected, however few requests that page gets. A sign-in page can be a tiny part of a busy site, and such a rule, turned into a block, would lock everyone out. A page counts from 10 good answers in the past 7 days, and a request whose answer code isn't known counts as one. The report names this reason.
 - A rule on a user agent is replayed against every version of that browser, so a newly released version of a common browser is rejected.
+- A name that asked for more than 10 different pages and nearly always got a normal answer is never a rule of its own, only together with pages that nobody read in the past week. It can be a program library, and other people's programs then have the same name. The replay cannot show that when none of them came in the past week.
 - With under 7 days of logs, the result says how many days were used.
+- A rule counts as covering a request only if AWS would match it. A request without a browser name is not covered by a rule on a browser name.
+
+### AWAF-NOTES: What to check before believing an alert
+**Verification:** test
+
+Some ordinary things look like an attack. Each alert says so when one of them fits: in the report, in the message and in the line of JSON. No note has a visitor address.
+
+**Acceptance criteria:**
+- With fewer than 3 full days of traffic before the burst, the note says how many there were.
+- Many visitors with a few requests each and nearly only normal answers: the note says that it can be a new page, form or app of the site itself.
+- A name that is new to the site and gets nearly only normal answers: the note says that it can be a search engine, a partner or a tool of the site's owner, and to find out who it is first.
+- When the log has no answers, awaf can't tell such visitors from an attack. The rule or limit stays, and the note says that the log does not say how the site answered.
+- When the same burst, or an earlier one that this advice would have counted too, was seen on other days, the note says how many bursts and on how many days, and that it can be a daily job of the site or a partner. It also says that the check against normal traffic can leave these bursts out.
+- A note never holds a visitor's address.
+
+### AWAF-PIECES: Rules on pieces of page names
+**Verification:** test
+
+**Acceptance criteria:**
+- An attack that looks like a common browser can still get a rule, on the parts of page names that only the attack asks for.
+- When it asks for the same pages as everybody else, it gets no such rule.
+
+### AWAF-NAMES: One rule for well-known sensitive names
+**Verification:** test
+
+`awaf/sensitive_names.txt` lists names that scanners look for and readers don't, such as `.git/`. Names that this site needs are taken off before the rule is tested.
+
+**Acceptance criteria:**
+- One rule holds the whole list, so it also covers the next name on the list that somebody tries.
+- Capitals are compared the way AWS does it: only A to Z.
+
+### AWAF-QUIET: Careful on a quiet site
+**Verification:** test
+
+With fewer than 30,000 requests in the past week, a test without a single hit does not show that a rule is safe.
+
+**Acceptance criteria:**
+- No rule is made of page names alone, except the listed sensitive names.
+- A visitor with a name the site never saw can get a low limit. One with a common browser name gets a limit only if most of the burst failed, and never under 100 requests.
+
+### AWAF-LIMIT-SAFE: Limits are tested like rules
+**Verification:** test
+
+**Acceptance criteria:**
+- A limit is offered only if it would have stopped at most 0.01% of the past week's normal requests.
+- A limit that stops only a part of a burst is offered when nothing better is safe, if that part is at least half.
 
 ### AWAF-HOSTILE-TEXT: Log text is data
 **Verification:** test
@@ -538,7 +636,12 @@ Behind Cloudflare or CloudFront, every request reaches the firewall from the pro
 
 **Acceptance criteria:**
 - A scan over many new pages is one alert, not one for each page.
-- Joining alerts never replaces a rule with no rule.
+- A scan next to a bigger burst is one alert too, from three pages on. On two pages each page has its own alert.
+- A scan over a few pages, by many addresses, is one alert when one rule covers it.
+- Joining alerts never replaces a rule or a limit with nothing.
+- A burst that would get word for word the same rule or limit as an alert of the past day joins that alert, also when the rule stops only a part of it.
+- A burst under 50 requests that comes back within a week is the same alert. It never hides a far bigger one.
+- An attack whose start was too small for any safe rule or limit is tried again when it is at least twice that size and bigger than ever. When there is safe advice then, that is a new alert.
 - In live watching, an attack that goes on over many checks, or over a restart, is still one alert.
 - In live watching, a later burst more than 5 times as big as the one already sent is a new alert. A report over past days lists it with the first one.
 - A burst that was not sent stands for later ones like it for a day at most, and only while they are not more than twice as big.
@@ -554,7 +657,6 @@ Behind Cloudflare or CloudFront, every request reaches the firewall from the pro
 - A piece of a page name that the replay can't check, because it holds a number or cuts into a name that may hold one, is not offered.
 
 **Known differences:**
-- The replay also turns a few foreign letters into plain ones (the Kelvin sign becomes `k`), and AWS does not. Such a path counts in the replay and not in AWS.
 - AWS estimates how fast an address sends, and can take a while to react. So a limit in AWS may count a little more or less than the replay.
 
 ### AWAF-TERRAFORM: The same rule as Terraform code
@@ -575,6 +677,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 
 **Acceptance criteria:**
 - The page has no visitor addresses, and loads nothing from the internet.
+- Each burst is compared with the days before over the length of time that was counted: 10 minutes, an hour or a day. The page names it, and the facts for the AI do too.
 - Text from visitors cannot run in the page, or as a formula in the saved request lists.
 - A week with nothing unusual says so.
 - Traffic that comes back within 7 days is not listed twice. Its alert says how often it came back.

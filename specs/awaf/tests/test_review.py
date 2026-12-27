@@ -129,6 +129,15 @@ def test_only_the_known_statuses_count_as_failed_or_not():
     assert data["share_with_a_known_status"] == 0.667
 
 
+# Traces: AWAF-CONFIRM
+def test_a_slow_burst_is_not_compared_with_ten_minutes():
+    # 5 sign-ins every ten minutes all week, then 20 more in each of six.
+    sent = lambda at, n, step, who: [(at + i * step, f"{who}.{i % 90}", CHROME, "POST", "/signin", 200) for i in range(n)]
+    data = told(sent(DAY - timedelta(days=7), 5040, timedelta(minutes=2), "10.2") + sent(DAY + timedelta(hours=5), 120, timedelta(seconds=30), "99.9"))
+    assert "most_in_any_10_minutes_last_week" not in data
+    assert data["most_in_as_many_minutes_last_week"] == 30
+
+
 # Traces: AWAF-HOSTILE-TEXT
 def test_visitor_text_stays_inside_its_field():
     _, _, data = one_alert(ua=TRICK)

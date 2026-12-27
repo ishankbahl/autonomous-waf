@@ -10,8 +10,8 @@ Names like `AWAF-HOSTILE-FILES` are promises in [the spec](../specs/awaf/spec.md
 
 If you read only one part, read this one.
 
-1. **awaf misses attacks.** It looks for sudden bursts. An attacker who stays small, or grows slowly, is not seen. On recorded attacks it had not seen before, it caught 24 of 60 (`bench/RESULT.md`). Do not use it as your only defence.
-2. **An attacker who does something every day teaches awaf that it is normal.** We measured this. See [A poisoned week](#a-poisoned-week).
+1. **awaf misses attacks.** It looks for sudden bursts. An attacker who stays small, or grows slowly, is mostly not seen. On recorded attacks it had not seen before, it caught 24 of 60 (`bench/RESULT.md`). Do not use it as your only defence.
+2. **An attacker who looks like your visitors and grows slowly teaches awaf that it is normal.** We measured this. See [A poisoned week](#a-poisoned-week).
 3. **An attacker who pretends to be some search engines, from the right network, is not looked at.** See [Fake crawlers](#fake-crawlers).
 4. **The saved logs are not encrypted by awaf**, and other people on the same computer may be able to read them. See [The saved data folders](#the-saved-data-folders).
 5. **One person makes awaf.** Whoever takes over that person's GitHub account can change the code. See [The code you install](#the-code-you-install).
@@ -140,11 +140,13 @@ Private text can also reach the AI. Addresses, emails, numbers of 7 or more digi
 
 **Could try:** requests shaped so that the rule awaf writes blocks your real visitors, or lets the attacker through.
 
-**What stops it:** ordinary code writes the rule. It is tried on your past week first, and thrown away if it hits more than 1 in 10,000 normal requests. It can never name a visitor's address. It only counts: it blocks nobody. Amazon's own definition of a rule is used to check its shape. awaf cannot put it in, so a person has to.
+**What stops it:** ordinary code writes the rule. It is tried on your past week first, and thrown away if it hits more than 1 in 10,000 normal requests, or more than one in ten of the good answers on any one page. So it cannot close a small page that people need, such as the sign-in page. It can never name a visitor's address. It only counts: it blocks nobody. Amazon's own definition of a rule is used to check its shape. awaf cannot put it in, so a person has to.
 
 **Checked by:** AWAF-REPLAY, AWAF-NO-IP, AWAF-AWS-JSON, AWAF-APPROVE (by hand), `test_limit_is_one_in_ten_thousand`, `test_common_browser_name_alone_is_never_a_rule`, `test_a_rule_only_counts`, `test_what_aws_cannot_hold_is_refused`, `test_amazons_own_definition_accepts_the_rule`.
 
 **Not covered:** visitors who come only once a month, or a new app you start next week, are not in the past week. Leave the rule on Count and look at what it hits before you let it block. An attacker can also change their browser name, and the rule stops matching.
+
+Many visitors who send fewer than ten requests each and get normal answers look like people who open your new page or app. Such a burst is told with a note that says so. When the visitors carry a browser's name, it gets **no rule and no limit**, also when it was an attack. The second burst of `awaf demo` shows it: made-up password guessing from 252 addresses, where every try got a normal answer. When they carry another name, the rule stays next to the note, and it **can count your own new app**.
 
 ## Other ways to attack
 
@@ -152,20 +154,27 @@ Private text can also reach the AI. Addresses, emails, numbers of 7 or more digi
 
 **Could try:** sending the attack's own traffic in small amounts first, so that awaf learns it as normal.
 
-**What stops it:** little. A day is never compared with itself, so an attack does not hide itself on the day it starts. Fast growth is flagged on the way up.
+**What stops it:** a day is never compared with itself. Scans, and every burst that awaf told you about, stay out of the normal traffic of the next days. Refused requests on a page are compared with the usual day, and not with the busiest one. So are forms, when 12 or more visitors send them. A hundred forms or more on one page within a day are compared with the days before yesterday, whoever sends them. A tool's name stays new until it was there on half of the days.
 
-**Checked by:** AWAF-BASELINE, `test_same_day_traffic_is_not_in_its_own_baseline`.
+**Checked by:** AWAF-BASELINE, AWAF-SPREAD, `test_same_day_traffic_is_not_in_its_own_baseline`, `test_yesterdays_burst_does_not_make_todays_normal`, `test_refused_requests_that_grow_day_by_day_do_not_become_normal`, `test_forms_that_double_every_day_do_not_become_normal`, `test_forms_from_few_visitors_that_double_every_day_are_flagged_from_a_hundred_a_day`, `test_a_new_name_that_many_visitors_use_more_each_day_is_still_new`.
 
-**Not covered:** patient attackers. We measured it on a made-up site, with one burst of ten minutes each day. The numbers are requests in that burst.
+We measured it on a made-up site, with one burst of ten minutes each day from 60 addresses. The numbers are requests in that burst. "Flagged" is a new alert. The bursts after it are added to that alert, or get a new one when they are far bigger.
 
 | What the attacker did | Sign-in page, answers look fine (200) | Sign-in page, refused (401) | Scan of old pages (404) |
 |---|---|---|---|
 | 1,152 at once | flagged | flagged | flagged |
-| 1,152, and the same again three days later | first one flagged, second not | first one flagged, second not | first one flagged, second not |
-| Ten times bigger each day: 1, 11, 115, 1,152 | flagged at 115, not at 1,152 | flagged at 11, then not again | flagged at 11, then not again |
-| Twice as big each day: 9, 18, 36 ... 1,152 | **never flagged** | flagged at 18, 72, 288 and 1,152 | flagged at 18, 72, 288 and 1,152 |
+| 1,152, and the same again three days later | flagged, the second one is added to that alert | flagged, the second one is added | flagged, the second one is added |
+| Ten times bigger each day: 1, 11, 115, 1,152 | flagged from 115 on | flagged from 115 on | flagged from 11 on |
+| Four times bigger each day: 1, 4, 18 ... 1,152 | flagged from 72 on | flagged from 72 on | flagged from 18 on |
+| Twice as big each day: 9, 18, 36 ... 1,152 | flagged from 72 on | flagged from 36 on | flagged from 18 on |
 
-So bursts that awaf told you about still count as normal later. Act on the first message, because a second one may not come. A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be trained. Use one as well. To run the measurement again: `python tools/train_week.py`.
+**Not covered:** patient attackers who look like your visitors. With the name and the fingerprint of a common browser, and answers that look fine, there is only the number of requests to go by:
+
+- Guessing that sends forms is still flagged at 115, 72 and 144 in the rows with ten, four and two times. Forms that grow more slowly than about 1.8 times a day were **never flagged**, up to 1,000 a day, from 11 addresses and from 60. From 4 addresses they were, as soon as one address sent about 70 in ten minutes.
+- Requests for pages are flagged only when they jump to 20 times as many. Smaller steps are **never flagged**, not even ten times as many each day.
+- Refused requests that grow to less than about 1.8 times as many a day are not flagged either.
+
+A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be trained. Use one as well. To run the measurement again: `python tools/train_week.py`, and with `--browser` or `--browser --forms` for the attacker who looks like your visitors.
 
 ### Fake crawlers
 
@@ -196,6 +205,18 @@ So bursts that awaf told you about still count as normal later. Act on the first
 **Checked by:** AWAF-ALERT, AWAF-CONFIRM, AWAF-WAIT-FOR-CODES, AWAF-RANK, `test_no_more_than_six_burst_messages_an_hour`, `test_after_the_daily_limit_of_ai_checks_bursts_go_out_unconfirmed`, `test_a_told_burst_hides_a_later_one_only_while_it_is_not_much_bigger`.
 
 **Not covered:** the seventh attack in an hour gets no message of its own. After a message, a burst of the same kind in the next days is told only if it is more than 5 times bigger. When awaf says "and more", open the report.
+
+### Copying your pages
+
+**Could try:** one program that asks for thousands of your real pages. Nothing fails, so there are no wrong pages to notice.
+
+**What stops it:** a program whose name is new to your site is flagged when it asks for twice as many pages, in ten minutes or in an hour, as your busiest reader asks for in ten minutes. It has to be 100 pages or more. The suggestion is a limit for each visitor, not a rule on the name: a program library has the same name for everybody who uses it.
+
+**Checked by:** AWAF-FLAG, AWAF-SLOW, AWAF-REPLAY, `test_a_program_with_a_new_name_that_copies_known_pages_is_flagged`.
+
+We measured it on the logs of a library, where the busiest reader asked for 446 pages in ten minutes. One address with the name of a program library asked for 1,500 pages in 10, 30 and 60 minutes, and for 3,000 in 30 and 60 minutes. All five were flagged, and got a limit that no reader of the past week went over.
+
+**Not covered:** the same 1,500 or 3,000 pages over four hours were **not flagged**. A program that uses a browser's name is flagged only when it asks for about 20 times as many pages as your busiest reader. A program that was already there on half of the days is not new.
 
 ### Somebody who reads our code
 

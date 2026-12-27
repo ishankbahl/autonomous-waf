@@ -48,7 +48,7 @@ def made(item, who, sent):
     f = alert.flag
     return {
         "id": f"{who['firewall']}/{item['name']}", **who, "number": item["n"], "from": at(report.begins(f)), "to": at(report.ends(f)),
-        "requests": f.n, "visitors": f.facts["clients"], "what": plain(alerts.about(f)), "reasons": [plain(r) for r in report.reasons(f)],
+        "requests": f.n, "visitors": f.facts["clients"], "what": plain(alerts.about(f)), "reasons": [plain(r) for r in report.reasons(f)], "check_first": [plain(n) for n in alert.notes],
         "confirmed": bool(said) and said["label"] == "likely attack", "message": sent,
         "review": {"label": said["label"], "severity": said["severity"], "words": plain(said["words"] or ""), "reasons": [plain(r) for r in said["reasons"]]} if said else None,
         **advice(item), "stages": [part(p, alert) for p in report.stages(alert)], "visitor_text": harmless(item["summary"]["visitor_text"])}
@@ -76,7 +76,9 @@ class Out:
             self.log.finding(found)
 
 
+# A daily job makes `check_first` count one more each time, and that alone is no news.
 def mark(found):
+    found = {k: v for k, v in found.items() if k != "check_first"}
     return hashlib.sha256(json.dumps(found, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 

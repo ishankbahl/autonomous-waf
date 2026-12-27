@@ -22,6 +22,11 @@ def site(extra, history_days=7):
     return con
 
 
+def only_git(rule):
+    """A rule on this one page, or on the listed names with it, and on nothing about the visitor."""
+    return rule in (rules.Rule(paths=("/.git/config",)), rules.Rule(listed=rule.listed)) and (rule.paths or ".git/" in rule.listed)
+
+
 def scan(ua, n, clients, path, at=DAY + timedelta(hours=5), status=404):
     return [(at + timedelta(seconds=i), f"99.9.{i % clients}", ua, "GET", path(i), status) for i in range(n)]
 
@@ -49,13 +54,13 @@ def test_scan_spread_over_many_clients_is_flagged():
 def test_same_day_traffic_is_not_in_its_own_baseline():
     con = site(scan("late/1", 50, 1, lambda i: f"/y{i}"))
     detect.build_baseline(con, DAY)
-    assert con.execute("SELECT count(*) FROM hist WHERE ua = 'late/1' OR ts >= ?", [DAY]).fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM hist WHERE ua = 'late/1' OR day >= ?", [DAY]).fetchone()[0] == 0
 
 
 # Traces: AWAF-REPLAY
 def test_common_browser_name_alone_is_never_a_rule():
     alerts = run.run(site(scan(CHROME, 60, 60, lambda i: "/.git/config")), DAY, 1)
-    assert alerts and all(a.rule is None or a.rule.paths == ("/.git/config",) for a in alerts)
+    assert alerts and all(only_git(a.rule) and a.replay.normal_hits == 0 for a in alerts)
 
 
 # Traces: AWAF-REPLAY
@@ -103,8 +108,7 @@ def test_new_version_of_a_common_browser_is_replayed_as_that_browser():
 # Traces: AWAF-REPLAY
 def test_new_browser_version_can_be_blocked_on_a_page_nobody_else_uses():
     alerts = run.run(site(scan("Mozilla/5.0 Chrome/141", 60, 60, lambda i: "/.git/config")), DAY, 1)
-    assert alerts[0].rule is not None
-    assert alerts[0].rule.paths == ("/.git/config",)
+    assert only_git(alerts[0].rule) and alerts[0].replay.normal_hits == 0
 
 
 # Traces: AWAF-NETWORK
@@ -123,3 +127,60 @@ def test_a_network_that_ordinary_visitors_use_is_not_blocked_alone():
     con = site(attack)
     con.execute("UPDATE events SET asn = 64500")
     assert all(a.rule is None or a.rule.asn is None for a in run.run(con, DAY, 1))
+
+
+# Traces: AWAF-NAMES
+def test_listed_names_match_the_letters_aws_would_match():
+    con = site(scan("x", 3, 3, lambda i: ("/.KuBe/config", "/.\u212aube/config", "/.%6bube/config")[i]))
+    for grouped in (False, True):
+        cond, vals = rules.Rule(listed=(".kube/",)).sql(grouped=grouped)
+        assert con.execute(f"SELECT path FROM events WHERE ua = 'x' AND {cond}", vals).fetchall() == [("/.KuBe/config",)]
+
+
+def crowd(ua, method="POST", n=240, clients=40, before=(), status=200, params=None):
+    pages = (lambda i: "/signin") if method == "POST" else (lambda i: ("/", "/search")[i % 2])
+    usual = [(DAY - timedelta(hours=h), f"10.1.{h}", CHROME, "POST", "/signin", 200) for h in range(1, 168)]
+    sent = [(ts, client, name, method, path, status) for ts, client, name, _, path, status in scan(ua, n, clients, pages, status=status)]
+    return run.run(site([*usual, *before, *sent]), DAY, 1, params)
+
+
+# Traces: AWAF-SPREAD
+def test_a_name_this_site_never_saw_on_many_visitors_is_a_rule_of_its_own_only_when_their_forms_fail():
+    for ua in ("collector/2.0", "Mozilla/5.0 (compatible; Gather/8.7)"):
+        alerts = crowd(ua, status=401)
+        assert [a.rule for a in alerts] == [rules.Rule(ua=ua)] and alerts[0].replay.normal_hits == 0
+        accepted = crowd(ua)
+        assert accepted and all(a.rule is None for a in accepted)
+
+
+# Traces: AWAF-SPREAD
+def test_a_tool_name_used_before_is_a_rule_only_together_with_the_forms_it_sends():
+    for ua in ("python-requests/2.31.0", "Mozilla/5.0 (compatible; Gather/8.7)"):
+        feed = [(DAY - timedelta(hours=8 * h), "10.1.200.1", ua, "GET", "/search", 200) for h in range(1, 20)]
+        for status in (200, 401):
+            found = crowd(ua, before=feed, status=status)
+            assert len(found) == 1 and found[0].rule.ua == ua and (found[0].rule.method or found[0].rule.paths) and found[0].replay.normal_hits == 0
+        assert all(a.rule is None for a in crowd(ua, "GET", before=feed))
+    assert all(a.rule is None for a in crowd(CHROME))
+
+
+# Traces: AWAF-SPREAD
+def test_the_rule_uses_the_same_numbers_as_the_search():
+    ua = "python-requests/2.31.0"
+    feed = [(DAY - timedelta(hours=8 * h), "10.1.200.1", ua, "GET", "/search", 200) for h in range(1, 20)]
+    assert [a.rule.ua for a in crowd(ua, before=feed, status=401)] == [ua]
+    # 240 forms in ten minutes are 120 times that page's usual peak of one.
+    assert [a.rule for a in crowd(ua, before=feed, status=401, params={"posts_over": 200})] == [None]
+
+
+# Traces: AWAF-SPREAD
+def test_many_visitors_who_only_read_with_a_new_name_may_be_the_sites_own_app():
+    for ua in ("collector/2.0", "Mozilla/5.0 (compatible; Gather/8.7)"):
+        alerts = crowd(ua, "GET")
+        assert alerts and all(a.rule is None for a in alerts)
+
+
+# Traces: AWAF-SPREAD
+def test_a_browser_or_crawler_name_on_many_visitors_is_never_a_rule_of_its_own():
+    for ua in ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Newbrowser/3.0 Chrome/140.0.0.0 Safari/537.36", "Mozilla/5.0 (compatible; Newbot/1.0; +https://example.com/bot)"):
+        assert all(a.rule is None or a.rule.ua is None for a in crowd(ua))
