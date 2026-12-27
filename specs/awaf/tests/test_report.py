@@ -1,11 +1,12 @@
-# Traces: AWAF-REPORT, AWAF-SCORES, AWAF-LIMIT
+# Traces: AWAF-REPORT, AWAF-SCORES, AWAF-LIMIT, AWAF-LIMIT-ADVICE, AWAF-SMALL, AWAF-STAGES-SHOWN
 import csv
 import json
 import re
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
+from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, fast_visitors, small_visitor, tls_scan, tls_site
 
 from awaf import aws_rules, compare, report, run
 from awaf.aws_logs import Logs
@@ -48,7 +49,8 @@ def test_scores_hold_no_address_page_browser_name_or_site(made):
 def test_scores_only_have_known_fields(made):
     s = scores_in(made[2])
     assert set(s) == {"made_by", "demo", "live", "days_checked", "days_of_history", "requests_about", "firewall_logs", "share_with_status", "share_with_fingerprint", "behind_proxy", "joined_by_id", "notes", "limit_only_visitors", "alerts", "would_use"}
-    assert set(s["alerts"][0]) == {"number", "day", "about", "score", "requests_about", "came_back", "visitors_about", "share_failed", "share_limit_stops", "rule_uses", "rule_hits_normal", "normal_requests_about", "ai_says", "mark"}
+    assert set(s["alerts"][0]) == {"number", "day", "about", "score", "requests_about", "came_back", "visitors_about", "share_failed", "share_limit_stops", "rule_uses", "rule_hits_normal", "normal_requests_about", "ai_says", "mark",
+                                   "minutes", "small", "limit_requests", "limit_minutes", "limit_uses", "share_rule_covers", "other_stages", "stage"}
     assert (s["requests_about"], s["alerts"][0]["requests_about"], s["alerts"][0]["mark"]) == (35000, 120, None)
 
 
@@ -170,3 +172,57 @@ def test_bursts_the_ai_does_not_confirm_come_last_and_are_still_shown(tmp_path):
 # Traces: AWAF-CONFIRM
 def test_without_the_ai_the_page_says_nothing_is_confirmed(made):
     assert "Not confirmed." in made[2] and 'id="held"' not in made[2]
+
+
+def test_an_attack_that_looks_like_normal_visitors_gets_a_limit(tmp_path):
+    r, page = build(tmp_path, fast_visitors())
+    [item], [score] = r.items, scores_in(page)["alerts"]
+    limit = item["alert"].limit
+    assert "more than 50 requests in 5 minutes from one address" in page and "the page is <code>/search</code>" in page
+    assert "0 of 30,240 normal requests (0%) would have been over it" in page
+    saved = json.loads((tmp_path / "rules" / f"{item['name']}.json").read_text("utf-8"))
+    assert saved["Statement"]["RateBasedStatement"]["Limit"] == limit.most == score["limit_requests"] == 50
+    assert saved["Action"] == {"Count": {}}
+    assert (score["rule_uses"], score["limit_minutes"], score["limit_uses"], score["small"]) == (None, 5, ["method", "paths"], False)
+    assert "99.9.0." not in page and "/search" not in json.dumps(scores_in(page))
+
+
+def test_a_limit_that_reaches_half_of_a_burst_says_so(tmp_path):
+    r, _ = build(tmp_path, fast_visitors())
+    a = r.items[0]["alert"]
+    r.add(r.logs.con, replace(a, replay=replace(a.replay, covers=0.55)))
+    assert "sent 55% of this burst, so it slows down only a part of it." in r.write().read_text("utf-8")
+
+
+def test_a_small_burst_is_in_its_own_list_at_the_end_and_no_ai_looks_at_it(tmp_path):
+    asked = []
+
+    def ai(con, alert):
+        asked.append(alert.flag.n)
+        return Verdict("likely normal")
+    r, page = build(tmp_path, [*small_visitor(), *tls_scan("scanner/1", TOOL_TLS)], ai=ai)
+    assert [i["alert"].small for i in r.items] == [False, True] and asked == [120]
+    held, small = page.index("scanner/1"), page.index('id="small"')
+    assert held < small < page.index("/item/0/amber") and "Small bursts (1)" in page
+    assert "fewer than 50 requests, and we found no safe rule or limit for it" in page
+    assert [a["small"] for a in scores_in(page)["alerts"]] == [False, True]
+    assert (tmp_path / "requests" / f"{r.items[1]['name']}.csv").exists()
+
+
+def longer(alert, because):
+    """The same burst as the last part of an attack that began the evening before."""
+    f = alert.flag
+    look = replace(f, window=f.window - timedelta(hours=9), n=64, role="look")
+    guess = replace(f, window=f.window - timedelta(hours=1), n=380, role="guess", because=because)
+    return replace(alert, flag=replace(f, role="use", because=("It has the same connection fingerprint.",)), stages=[guess, look])
+
+
+def test_a_longer_attack_is_shown_as_one_timeline(tmp_path):
+    r, _ = build(tmp_path, tls_scan("scanner/1", TOOL_TLS))
+    r.add(r.logs.con, longer(r.items[0]["alert"], ("It asked for the same page. " + NASTY,)))
+    page = r.write().read_text("utf-8")
+    first, second, third = (page.index(x) for x in ("07 Jan 20:00 to 20:10, looking around: 64 requests", "04:00 to 04:10, guessing: 380 requests", "05:00 to 05:10, using what it found, this burst: 120 requests"))
+    assert first < second < third and "likely link, not proof" in page
+    assert "<img" not in page and "onerror=alert" in page and "99.9.0." not in page
+    score = scores_in(page)["alerts"][1]
+    assert (score["other_stages"], score["stage"]) == (2, "use") and "fingerprint." not in json.dumps(score)

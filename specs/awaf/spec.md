@@ -73,6 +73,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - It prints the fixed instructions too.
 - The fourth question depends on the first three answers. It shows which words can change, and every word that can be there.
 - It says what the sign-in and the libraries add that it cannot show.
+- For a small burst (AWAF-SMALL) it says that nothing is sent about it.
 
 ### AWAF-BEDROCK: AI review inside the person's own AWS account
 **Verification:** test
@@ -153,6 +154,40 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
 - PagerDuty gets no daily message.
 - The terminal window shows every message whole, title included.
+
+### AWAF-SMALL: Small bursts are listed, not sent
+**Verification:** test
+
+A small burst has fewer than 50 requests, no safe rule or limit, and no earlier burst whose rule still counts it. There is little to do about it, so it interrupts nobody.
+
+**Acceptance criteria:**
+- No message is sent for it, and no AI is asked about it.
+- The daily message counts small bursts and names each one. The report has them in a short list of their own at the end.
+- When later logs make it bigger, or make a rule or limit possible, it is sent like any other burst.
+- The first message of `awaf watch` says that small bursts are not sent.
+
+### AWAF-LIMIT-ADVICE: A limit when no rule is safe
+**Verification:** test
+
+Some attacks look like normal visitors in every way but their speed. For those the tool can suggest a limit on requests from one address.
+
+**Acceptance criteria:**
+- The message and the report say the limit in plain words: how many requests, in how many minutes, on which pages, and which pages are not counted.
+- They say how many normal requests would have been over it, and what share of the burst came from visitors who went over it. A limit that reaches only a part of the burst is described that way.
+- The report gives the JSON file for AWS, which only counts.
+- The reviewers get the same figures for a limit as for a rule, and no address.
+
+### AWAF-STAGES-SHOWN: A longer attack is shown as one
+**Verification:** test
+
+When the detector links a burst to earlier ones, each part has a time, a size, a role (looking around, guessing, using what it found) and the reasons why it belongs.
+
+**Acceptance criteria:**
+- The message says when the attack began and lists its last 5 parts in order of time.
+- The report shows every part, and links to those that have their own place in it.
+- The reviewers and `awaf questions` get the earlier parts, 10 at most, with a note that a link alone never proves an attack.
+- The message and the report say that the link is likely, not proof.
+- No part shows a visitor address. Text from visitors in a reason is treated like all other text from visitors.
 
 ### AWAF-ALERT-SECRETS: Addresses and passwords stay private
 **Verification:** test
@@ -362,6 +397,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 
 **Acceptance criteria:**
 - `scores.json` has counts and the user's answers. It has no address, page, browser name or site name.
+- For a limit it has the number of requests and minutes, and not the pages. For a longer attack it has the number of parts and the role of this one, and not the reasons.
 
 ### AWAF-LIMIT: Compared with a plain rate limit
 **Verification:** test

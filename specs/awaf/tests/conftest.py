@@ -50,6 +50,19 @@ def tls_scan(ua, tls, n=120, clients=60, path=lambda i: f"/old{chr(97 + i % 26)}
     return [(at + timedelta(seconds=i), f"99.9.0.{i % clients}", ua, "GET", path(i), status, tls) for i in range(n)]
 
 
+# Looks like normal visitors in every way but its speed, so only a limit can be safe.
+def fast_visitors(n=590, clients=3):
+    return tls_scan(CHROME.format(140), BROWSER_TLS, n=n, clients=clients, path=lambda i: "/search", status=200)
+
+
+WORDS = "amber birch cedar dune ember fern grove heath iris jade kelp larch maple nettle oak pine quartz reed sage thyme".split()
+
+
+# One visitor on pages that share their beginning with the busiest pages of the site: too few to matter, and nothing is safe.
+def small_visitor(at=DAY + timedelta(hours=9), n=40):
+    return [(at + timedelta(seconds=12 * i), "99.9.1.7", CHROME.format(140), "GET", f"/item/{i}/{WORDS[i % 20]}", 404, BROWSER_TLS) for i in range(n)]
+
+
 # With AWAF_SHARD=2/4 only the second quarter of the tests runs, so four machines can share the work.
 def pytest_collection_modifyitems(config, items):
     this, _, of = os.environ.get("AWAF_SHARD", "1/1").partition("/")

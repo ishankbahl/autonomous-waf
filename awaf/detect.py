@@ -50,6 +50,14 @@ class Flag:
     facts: dict = field(default_factory=dict)
     # Set when the requests are spread over up to a day instead of one window.
     since: object = None
+    # Its part in a longer attack ("look", "guess" or "use"), and plain reasons why it belongs, never an address.
+    role: str = ""
+    because: tuple = ()
+    # Its own condition and values, when the keys alone don't pick out the requests.
+    match: tuple | None = None
+
+    def sql(self):
+        return self.match or where(self.keys)
 
 
 def at(t):

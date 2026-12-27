@@ -55,6 +55,10 @@ def schema(role):
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
+STAGES = 10
+DOING = {"look": "looking around", "guess": "guessing", "use": "using what it found"}
+
+
 # For the report, which stays on this computer.
 def clean(text, limit=160):
     text = "".join(ch if ch.isprintable() else "?" for ch in text)
@@ -96,17 +100,16 @@ def safe(text, limit=160):
 
 def summary(con, alert):
     f = alert.flag
-    cond, vals = detect.where(f.keys)
-    args = [f.window] + vals
+    table, cond, vals = detect.inside(f)
 
     def top(col, k):
-        rows = con.execute(f"SELECT {col}, count(*) FROM cur WHERE w = ? AND {cond} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {k}", args).fetchall()
+        rows = con.execute(f"SELECT {col}, count(*) FROM {table} WHERE {cond} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {k}", vals).fetchall()
         return [{"text": safe(str(v)), "requests": n} for v, n in rows]
 
     # Logs give no status, or 0, while it has not arrived yet.
     known, failed, missing, new, worked = con.execute(f"""SELECT avg((status > 0)::INT), avg((status >= 400)::INT) FILTER (status > 0),
         avg((status IN (404, 410))::INT) FILTER (status > 0), avg(unseen::INT), avg((status < 400)::INT) FILTER (unseen AND status > 0)
-        FROM cur WHERE w = ? AND {cond}""", args).fetchone()
+        FROM {table} WHERE {cond}""", vals).fetchone()
 
     def share(x):
         return "unknown" if x is None else round(x, 3)
@@ -115,8 +118,8 @@ def summary(con, alert):
     if new:
         pages["share_of_these_that_worked"] = share(worked)
     out = {
-        "time_utc": f.window.strftime("%A %H:%M"),
-        "minutes": 10,
+        "time_utc": (f.since or f.window).strftime("%A %H:%M"),
+        "minutes": lasted(f),
         "requests": f.n,
         "different_visitors": f.facts["clients"],
         "different_networks": f.facts["nets"],
@@ -130,12 +133,28 @@ def summary(con, alert):
         "status_codes": top("CASE WHEN status > 0 THEN status::VARCHAR ELSE 'unknown' END", 5),
         "visitor_text": {"browser_names": top("ua", 5), "methods": top("method", 5), "pages": top("path", 10)},
     }
+    r = alert.replay
     if alert.rule:
-        r = alert.replay
         out["drafted_rule"] = {"matches_on": sorted(alert.rule.as_dict()), "normal_requests_replayed": r.normal_requests, "normal_requests_it_would_have_hit": r.normal_hits, "largest_share_of_any_page_hit": round(r.worst_page_share, 4)}
+    elif alert.limit:
+        out["drafted_rule"] = {
+            "at_most_requests": alert.limit.most, "in_minutes": alert.limit.minutes, "for_each": "visitor address", "matches_on": sorted(alert.limit.on.as_dict()),
+            "normal_requests_replayed": r.normal_requests, "normal_requests_it_would_have_hit": r.normal_hits, "share_of_this_burst_from_visitors_over_it": round(r.covers, 2)}
     else:
         out["drafted_rule"] = "none was safe"
+    if before := sorted((s for s in alert.stages if s.window < f.window), key=lambda s: s.window):
+        out["earlier_stages"] = {
+            "note": "Another part of this tool linked these earlier bursts to this one. A link alone never proves an attack.",
+            "this_burst": placed(f), "bursts": [{"time_utc": (s.since or s.window).strftime("%A %H:%M"), "minutes": lasted(s), "requests": s.n} | placed(s) for s in before[-STAGES:]]}
     return out
+
+
+def lasted(flag):
+    return round((flag.window + detect.TEN - (flag.since or flag.window)).total_seconds() / 60)
+
+
+def placed(flag):
+    return {"role": DOING.get(flag.role, "unknown"), "why_linked": [safe(w) for w in flag.because]}
 
 
 class NoAnswer(Exception):

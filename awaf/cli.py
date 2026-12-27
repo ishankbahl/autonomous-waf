@@ -14,7 +14,7 @@ from datetime import UTC, timedelta
 from awaf import __version__
 from awaf.messages import Stop
 
-AI_TELLS = "For each burst, a summary goes to {}: the most common page paths, browser names, methods and status codes, the time, and counts. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
+AI_TELLS = "For each burst, except small ones that get no message, a summary goes to {}: the most common page paths, browser names, methods and status codes, the time, and counts. If it looks like part of a longer attack, the times and counts of the earlier bursts go too. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
 AI_SENDS = AI_TELLS.format("Anthropic")
 AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst."
 AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To keep the questions in your own AWS account instead, start again with --bedrock and an AWS region."
@@ -125,11 +125,11 @@ def finish(logs, args, demo=False, ai=None):
     say(f"The logs have {logs.facts['requests']:,} requests. Checking {'the last day' if logs.days == 1 else f'the last {logs.days} days'} of them..." + (" This can take several minutes." if logs.facts["requests"] > 2_000_000 else ""))
     run.run(logs.con, logs.first_day, logs.days, on_alert=page.add, fits=aws_rules.fits, on_day=progress("Days checked"))
     path = pathlib.Path(page.write()).resolve()
-    ruled = sum(bool(i["alert"].rule) for i in page.items)
+    ruled, limited, small = sum(bool(i["alert"].rule) for i in page.items), sum(bool(i["alert"].limit) for i in page.items), sum(report.small(i) for i in page.items)
     say()
-    say(f"Done. {len(page.items)} unusual {'burst' if len(page.items) == 1 else 'bursts'} of traffic, {ruled} with a rule to try.")
+    say(f"Done. {len(page.items)} unusual {'burst' if len(page.items) == 1 else 'bursts'} of traffic, {ruled} with a rule to try{f' and {limited} with a limit' if limited else ''}.{f' {small} of them {"is" if small == 1 else "are"} small, at the end of the report.' if small else ''}")
     if ai and page.items:
-        say(f"The AI reviewers confirmed {sum(i['review']['label'] == 'likely attack' for i in page.items)} of them as attacks.")
+        say(f"The AI reviewers confirmed {sum(bool(i['review']) and i['review']['label'] == 'likely attack' for i in page.items)} of them as attacks.{' They do not look at small ones.' if small else ''}")
     if not ai and page.items:
         say("Not confirmed: no AI looked at them, so some may be normal traffic.")
     for why, n in (ai.failed if ai else {}).items():
