@@ -15,7 +15,7 @@ A message for each burst says what happened, how serious it is, and which rule o
 
 With [the AI check](AI.md) on, you get a message when the reviewers confirm an attack. If the AI fails, takes too long, or has checked 50 bursts that day, the message still goes out, marked "not confirmed", so a broken AI check can't hide an attack. With the AI check off, you get a message for every burst except the small ones, also marked "not confirmed". A small burst has under 50 requests and no safe rule or limit.
 
-Once a day, a message says that awaf is still watching, how much it read, and which bursts were small or not confirmed. If this message doesn't come, `awaf watch` isn't running. PagerDuty doesn't get it, because it would page someone every day.
+Once a day, a message says that awaf is still watching, how much it read, and which bursts were small or not confirmed. When a few addresses read many of your pages, it asks "Is this yours?", because only you know if that was a tool of yours or of a partner. If this message doesn't come, `awaf watch` isn't running. PagerDuty doesn't get it, because it would page someone every day.
 
 When something is wrong, such as no new logs, an AWS sign-in that ran out or a full disk, you get a message, and one more when it is fixed. Where it can, awaf goes on watching with what still works.
 

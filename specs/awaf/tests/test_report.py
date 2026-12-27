@@ -158,6 +158,15 @@ def test_ai_answers_are_shown_but_change_no_rule(tmp_path):
 
 
 # Traces: AWAF-CONFIRM
+def test_the_report_asks_the_owner_about_a_burst_that_only_reads(tmp_path):
+    rows = tls_scan("copier/1", TOOL_TLS, clients=1, path=lambda i: f"/book/{i}", status=200)
+    page = {label: build(tmp_path / label, rows, ai=lambda con, a, label=label: Verdict(label, "medium", 0.6))[1] for label in ("unclear", "likely normal")}
+    question = "<b>Is this yours?</b> 1 IP address read 120 different pages in 10 minutes, and most of them worked."
+    assert question in page["unclear"] and "somebody may be copying your site" in page["unclear"]
+    assert "Is this yours?" not in page["likely normal"]
+
+
+# Traces: AWAF-CONFIRM
 def test_bursts_the_ai_does_not_confirm_come_last_and_are_still_shown(tmp_path):
     said = {"a/1": Verdict("likely normal", "low", 0.1), "b/1": Verdict("likely attack", "critical", 0.9, words="Looks for <b>weak</b> pages."), "c/1": Verdict("not reviewed")}
     rows = [r for n, ua in enumerate(said) for r in tls_scan(ua, None, path=lambda i, ua=ua: f"/{ua[0]}/x{i}", at=DAY + timedelta(hours=2 + 3 * n))]

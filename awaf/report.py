@@ -56,6 +56,17 @@ def length(minutes):
     return count(round(minutes / 60), "hour") if minutes >= 90 else count(minutes, "minute")
 
 
+# Only the owner can say whose tool this was. A burst saved by an older version lacks these numbers.
+def yours(item):
+    said, data = item["review"], item["summary"]
+    return bool(said) and said["label"] == "unclear" and "visitors" in data and model.only_reads(data)
+
+
+def copied(item, when=""):
+    data, flag = item["summary"], item["alert"].flag
+    return f"{count(data['different_visitors'], 'IP address', 'IP addresses')} read {data['different_pages']:,} different pages in {length(review.lasted(flag))}{when}, and most of them worked"
+
+
 def reasons(flag):
     f, out = flag.facts, []
     if flag.since:
@@ -481,6 +492,8 @@ class Report:
             level = f", severity {i['review']['severity']}" if i["review"]["severity"] in model.ALERT else ""
             words = f"<p>{escape(i['review']['words'])}</p>" if i["review"]["words"] else ""
             out = f"<p>The AI reviewers say: <b>{escape(i['review']['label'])}</b>{level}.</p>{words}<ul>{reasons_}</ul>" + out
+        if yours(i):
+            out = f"<p><b>Is this yours?</b> {copied(i)}. If it isn't a tool that you or a partner runs, somebody may be copying your site.</p>" + out
         return out
 
     def rule(self, i):

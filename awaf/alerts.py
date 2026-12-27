@@ -4,6 +4,7 @@ import re
 from . import model, report, review, run
 
 PARTS = 5
+ASKED = 3
 # Endings of files that are not also the ending of a website, so no chat app makes a link of them.
 FILES = "php|html?|js|css|aspx?|jsp|json|xml|txt|png|jpe?g|gif|svg|ico|env|git|sql|bak|cgi|woff2?|pdf|csv"
 NO_AI = "No AI checked this, so it may be normal traffic."
@@ -90,7 +91,15 @@ def more(items, since, site, folder, now):
 
 def brief(item):
     f, said = item["alert"].flag, item["review"]
-    return f"burst {item['n']} at {f.window:%d %b %H:%M} UTC, {f.n:,} requests, {about(f)}" + (f" ({said['label']})" if said else "")
+    return f"burst {item['n']} at {report.begins(f):%d %b %H:%M} UTC, {f.n:,} requests, {about(f)}" + (f" ({said['label']})" if said else "")
+
+
+def ask(items):
+    lines = [f"Is this yours? {report.copied(i, f', starting at {report.begins(i['alert'].flag):%d %b %H:%M} UTC')} (burst {i['n']})." for i in items[:ASKED]]
+    if more := [str(i["n"]) for i in items[ASKED:]]:
+        lines.append(f"{report.count(len(more), 'more burst')} {'looks' if len(more) == 1 else 'look'} like this: {', '.join(more)}.")
+    one = "this isn't" if len(items) == 1 else "one of these isn't"
+    return [*lines, f"If {one} a tool that you or a partner runs, somebody may be copying your site. In the report, open \"What was asked for\" under the burst: it shows the pages and the browser name, and says which file has the address."]
 
 
 def started(site, folder, now, at, ai):
@@ -106,8 +115,10 @@ def started(site, folder, now, at, ai):
 def daily(x, site, folder, now):
     sent, held, small = x["sent"], x["held"], x.get("small", [])
     lines = [f"Read {x['requests']:,} new requests since the last daily message. {report.count(sent, 'burst')} sent." if sent else f"Read {x['requests']:,} new requests since the last daily message. {'No attacks to report.' if held else 'Nothing was sent.' if small else 'No new unusual bursts.'}"]
+    if x.get("yours"):
+        lines += ask(x["yours"])
     if held:
-        lines.append(f"{report.count(len(held), 'unusual burst')} not confirmed by the AI, so not sent: " + "; ".join(held[:10]) + ("; and more" if len(held) > 10 else "") + ". They are at the end of the report.")
+        lines.append(f"{report.count(len(held), 'unusual burst')} not confirmed by the AI, so not sent: " + "; ".join(held[:10]) + ("; and more" if len(held) > 10 else "") + ". See the end of the report.")
     if small:
         lines.append(f"{report.count(len(small), 'small burst')} with no safe rule or limit, so not sent: " + "; ".join(small[:10]) + ("; and more" if len(small) > 10 else "") + ". See the end of the report.")
     lines += x["lines"] + [f"The report: {folder / 'report.html'}"]
