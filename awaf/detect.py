@@ -24,6 +24,7 @@ DEFAULTS = {
     "threshold": 1.4,
     "probes": 8,
     "fails": 30,
+    "fails_over": 10,
     "surge": 1.0,
     "surge_from": 50,
     "w_crowd": 0.5,
@@ -79,6 +80,8 @@ def names(con, events, span):
 
 # A big file fetched in pieces (answer 206) is one request for it, so that watching a film is not a flood.
 ASKS = "count(*) FILTER (status IS DISTINCT FROM 206) + count(DISTINCT path) FILTER (status = 206)"
+# Missing pages have a count of their own, and answers from 500 up are the site's own trouble.
+REFUSED = "status BETWEEN 400 AND 499 AND status NOT IN (404, 410)"
 SUMMARIES = {
     "d_day": "day TIMESTAMP, requests BIGINT, bad BIGINT, with_ja4 BIGINT, with_asn BIGINT, a TIMESTAMP, z TIMESTAMP",
     "d_hist": "day TIMESTAMP, ua VARCHAR, fam VARCHAR, method VARCHAR, tmpl VARCHAR, ja4 VARCHAR, asn BIGINT, good_bot BOOLEAN, n BIGINT, bad BIGINT",
@@ -111,7 +114,7 @@ def summarise(con, day, events, bursts=()):
     span = f"ts >= {at(day)} AND ts < {at(day + DAY)}"
     names(con, events, span)
     d = at(day)
-    con.execute(f"""CREATE OR REPLACE TEMP TABLE cell AS SELECT time_bucket({WINDOW}, ts) AS w, client, e.ua, fam, method, tmpl, ja4, asn, good_bot, count(*) AS n, count(*) FILTER (status >= 400) AS bad, {ASKS} AS asks
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE cell AS SELECT time_bucket({WINDOW}, ts) AS w, client, e.ua, fam, method, tmpl, ja4, asn, good_bot, count(*) AS n, count(*) FILTER (status >= 400) AS bad, count(*) FILTER ({REFUSED}) AS refused, {ASKS} AS asks
         FROM {events} e LEFT JOIN names USING (ua) WHERE {span} GROUP BY ALL""")
     con.execute(f"INSERT INTO d_day SELECT {d}, count(*), count(*) FILTER (status >= 400), count(ja4), count(asn), min(ts), max(ts) FROM {events} WHERE {span}")
     con.execute(f"""INSERT INTO d_page SELECT {d}, tmpl, min(client), max(client) FROM cell
@@ -130,6 +133,7 @@ def summarise(con, day, events, bursts=()):
         else:
             inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, NULL AS one FROM cell_normal{only} GROUP BY {', '.join(cols)}, w"
         con.execute(f"INSERT INTO d_peak SELECT {d}, '{kind}', a, b, max(n), max(one) FROM ({inner}) GROUP BY a, b")
+    con.execute(f"INSERT INTO d_peak SELECT {d}, 'refused', tmpl, NULL, max(n), NULL FROM (SELECT tmpl, sum(refused) AS n FROM cell_normal GROUP BY tmpl, w) WHERE n > 0 GROUP BY tmpl")
     con.execute(f"INSERT INTO d_peak SELECT {d}, 'hour', method, tmpl, max(n), NULL FROM ({hourly('cell_normal')}) GROUP BY method, tmpl")
 
 
@@ -152,7 +156,9 @@ def build_baseline(con, day, events="events", again_from=None, bursts=()):
     con.execute("CREATE OR REPLACE TEMP VIEW hist AS SELECT * FROM d_hist")
     # A page counts as known when two ordinary visitors asked for it, even if it is missing (browsers ask for missing icons).
     con.execute("CREATE OR REPLACE TEMP TABLE b_page AS SELECT tmpl FROM d_page GROUP BY tmpl HAVING min(lo) <> max(hi)")
-    con.execute("CREATE OR REPLACE TEMP TABLE b_peak AS SELECT kind, a, b, max(peak) AS peak, max(one) AS one, min(day) AS first FROM d_peak GROUP BY kind, a, b")
+    # The level that half of the days reach, because one or two days can be an attacker getting us used to more.
+    half = con.execute("SELECT count(*) // 2 + 1 FROM d_day WHERE requests > 0").fetchone()[0]
+    con.execute(f"CREATE OR REPLACE TEMP TABLE b_peak AS SELECT kind, a, b, max(peak) AS peak, max(one) AS one, min(day) AS first, coalesce(max(peak, {half})[{half}], 0) AS usual FROM d_peak GROUP BY kind, a, b")
     con.execute("CREATE OR REPLACE TEMP TABLE b_newest AS SELECT fam, max(major) AS major FROM names WHERE ua IN (SELECT a FROM b_peak WHERE kind = 'ua') GROUP BY fam")
     peak = con.execute("""SELECT coalesce(min(n), 0) FROM (SELECT n, sum(sum(windows)) OVER (ORDER BY n) / sum(sum(windows)) OVER () AS upto FROM d_visit GROUP BY n) WHERE upto >= 0.999""").fetchone()[0]
     n, bad, ja4, asn, a, z = con.execute("SELECT coalesce(sum(requests), 0), sum(bad), sum(with_ja4), sum(with_asn), min(a), max(z) FROM d_day").fetchone()
@@ -184,7 +190,7 @@ def score_range(con, start, end, base, params=None, events="events"):
     p = {**DEFAULTS, **(params or {})}
     names(con, events, f"ts >= {at(start)} AND ts < {at(end)}")
     con.execute(f"CREATE OR REPLACE TEMP TABLE cur AS {rows_sql(events, f'e.ts >= {at(start)} AND e.ts < {at(end)}')}")
-    con.execute(f"CREATE OR REPLACE TEMP TABLE cells AS SELECT w, client, ua, method, tmpl, ja4, missing, {ASKS} AS n FROM cur GROUP BY ALL")
+    con.execute(f"CREATE OR REPLACE TEMP TABLE cells AS SELECT w, client, ua, method, tmpl, ja4, missing, {ASKS} AS n, count(*) FILTER ({REFUSED}) AS refused FROM cur GROUP BY ALL")
     kinds = [k for k in GROUPS if base["ja4_share"] >= MIN_JA4_SHARE or not k.startswith("ja4")]
     first = []
     for kind in kinds:
@@ -192,12 +198,13 @@ def score_range(con, start, end, base, params=None, events="events"):
         probes = "0" if "tmpl" in GROUPS[kind] else "count(DISTINCT tmpl) FILTER (missing)"
         # One visitor asking again and again for a few pages that don't exist.
         fails = "coalesce(sum(n) FILTER (missing), 0)" if kind == "client" else "0"
+        refused = "sum(refused)" if kind == "tmpl" else "0"
         only = " WHERE ja4 IS NOT NULL" if kind.startswith("ja4") else ""
         if kind == "method_tmpl":
             inner = "SELECT w, method, tmpl, sum(n) AS n, max(n) AS one, count(*) AS clients FROM (SELECT w, method, tmpl, client, sum(n) AS n FROM cells GROUP BY ALL) GROUP BY w, method, tmpl"
-            first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, 0 AS fails, clients, one FROM ({inner}) WHERE n >= {p['min_requests']}")
+            first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, 0 AS fails, 0 AS refused, clients, one FROM ({inner}) WHERE n >= {p['min_requests']}")
         else:
-            first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, sum(n) AS n, {probes} AS probes, {fails} AS fails, count(DISTINCT client) AS clients, 0 AS one FROM cells{only} GROUP BY w, {cols} HAVING sum(n) >= {p['min_requests']}")
+            first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, sum(n) AS n, {probes} AS probes, {fails} AS fails, {refused} AS refused, count(DISTINCT client) AS clients, 0 AS one FROM cells{only} GROUP BY w, {cols} HAVING sum(n) >= {p['min_requests']}")
     con.execute(f"CREATE OR REPLACE TEMP TABLE groups AS {' UNION ALL '.join(first)}")
     # A new fingerprint on a new browser version is an update, and not a tool.
     con.execute("""CREATE OR REPLACE TEMP TABLE update_ja4 AS SELECT w, ja4 FROM cells c LEFT JOIN names k ON k.ua = c.ua LEFT JOIN b_newest v ON v.fam = k.fam
@@ -208,17 +215,20 @@ def score_range(con, start, end, base, params=None, events="events"):
     con.execute(f"""CREATE OR REPLACE TEMP TABLE strong AS
         WITH g AS (SELECT g.*, k.fam FROM groups g LEFT JOIN names k ON k.ua = g.ua),
         j AS (SELECT g.*, coalesce(CASE WHEN g.ua IS NOT NULL AND o.a IS NULL THEN f.peak ELSE b.peak END, 0) AS before, coalesce(b.one, 0) AS one_before,
+                CASE WHEN known.tmpl IS NOT NULL AND g.refused >= {p['fails']} AND g.refused > coalesce(r.peak, 0) AND g.refused >= {p['fails_over']} * (coalesce(r.usual, 0) + 1) THEN ln((g.refused + 1.0) / (coalesce(r.usual, 0) + 1.0)) / ln(20) END AS refusals,
                 (g.kind = 'ua' AND ff.a IS NULL AND g.clients > 3) AS newagent,
                 (g.clients >= {p['crowd_from']} AND g.n >= {p['crowd_sends']} AND ((g.kind = 'ua' AND ff.a IS NULL) OR (g.kind = 'ja4' AND b.a IS NULL AND u.ja4 IS NULL))) AS crowd
             FROM g LEFT JOIN b_peak b ON b.kind = g.kind AND b.a = coalesce(g.ua, g.ja4, g.method, g.tmpl) AND b.b IS NOT DISTINCT FROM CASE WHEN g.kind IN ('ua', 'tmpl', 'ja4') THEN NULL ELSE g.tmpl END
             LEFT JOIN b_peak o ON o.kind = 'ua' AND o.a = g.ua
             LEFT JOIN b_peak f ON f.kind = replace(g.kind, 'ua', 'fam') AND f.a = g.fam AND f.b IS NOT DISTINCT FROM g.tmpl
             LEFT JOIN b_peak ff ON ff.kind = 'fam' AND ff.a = g.fam
+            LEFT JOIN b_page known ON known.tmpl = g.tmpl AND g.kind = 'tmpl'
+            LEFT JOIN b_peak r ON r.kind = 'refused' AND r.a = known.tmpl
             LEFT JOIN update_ja4 u ON u.w = g.w AND u.ja4 = g.ja4),
         v AS (SELECT * EXCLUDE (before), (kind = 'method_tmpl' AND method NOT IN ('GET', 'HEAD') AND n >= {p['posts_from']}
                 AND greatest(n / (before + 1), one / (one_before + 1)) >= {p['posts_over']}) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
-        SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), CASE WHEN kind = 'method_tmpl' THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
-        FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd""")
+        SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), least(2, coalesce(refusals, 0)), CASE WHEN kind = 'method_tmpl' THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
+        FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd OR refusals IS NOT NULL""")
     flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_an_hour(con, start, end, base, p, events)
     return sorted(flags, key=lambda f: (f.window, -f.score, -f.n, f.kind, str(f.keys)))
 

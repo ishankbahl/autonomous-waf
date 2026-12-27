@@ -146,3 +146,23 @@ def test_slow_guessing_over_midnight_does_not_make_the_next_days_normal():
     found = run.run(tls_site(first + second[len(signing_in(0, 1)):], tls="NULL"), DAY, 3)
     assert {f.window.date() for a in found for f in (a.flag, *a.again)} == {(DAY + d * HOUR).date() for d in (23, 25)}
     assert max(f.window for a in found for f in (a.flag, *a.again)) > DAY + 31 * HOUR
+
+
+def day_by_day(sizes, status, ua="tool/1", usual=0):
+    """One ten-minute burst a day on the sign-in page, the last one on the day we look at."""
+    rows = signing_in(0, 1, "GET")
+    for back, n in enumerate(reversed(sizes)):
+        at = DAY - timedelta(days=back) + 5 * HOUR
+        rows += [(at + timedelta(seconds=i * 590 / n), f"99.9.0.{i % 60}", ua, "GET", "/signin", status, None) for i in range(n)]
+    return rows + [(DAY - timedelta(days=d) + timedelta(hours=9, seconds=i), f"10.2.0.{i}", CHROME.format(140), "GET", "/signin", status, None) for d in range(1, 8) for i in range(usual)]
+
+
+# Traces: AWAF-BASELINE
+def test_refused_requests_that_grow_day_by_day_do_not_become_normal():
+    for sizes in ([1, 11, 115], [1, 4, 18, 72], [9, 18, 36], [30, 60, 120, 240, 480]):
+        assert flags(day_by_day(sizes, 401, CHROME.format(140))), sizes
+
+
+# Traces: AWAF-BASELINE
+def test_a_page_that_refuses_many_requests_every_day_is_not_flagged_for_a_few_more():
+    assert flags(day_by_day([1, 40], 401, CHROME.format(140), usual=30)) == []

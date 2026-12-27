@@ -50,6 +50,13 @@ def test_one_visitor_who_fails_again_and_again_on_a_few_pages_is_flagged():
     assert len(found) == 1 and found[0].advice
 
 
+# Traces: AWAF-ONE-ALERT
+def test_one_visitor_who_asks_often_for_a_few_missing_pages_is_one_alert():
+    readers = [(DAY - timedelta(days=d) + h * HOUR + timedelta(seconds=i), f"10.3.0.{h}", USUAL, "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(3) for i in range(400)]
+    found = alerts([*readers, *tls_scan(USUAL, None, n=245, clients=1, path=lambda i: f"/old{chr(97 + i % 5)}.php", status=403)], keep=10)
+    assert [a.flag.kind for a in found] == ["client"]
+
+
 # Traces: AWAF-REPLAY
 def test_requests_without_a_browser_name_do_not_count_as_covered():
     cond, vals = rules.Rule(ua="tool/1").sql()
