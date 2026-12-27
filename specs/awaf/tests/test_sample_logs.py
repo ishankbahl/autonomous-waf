@@ -70,7 +70,10 @@ def test_awaf_finds_the_planted_burst_and_nothing_else(written, cut_off, capsys)
     assert "300 requests from 60 visitors in 10 minutes" in page and PLANTED in page and re.search(r"/old/\d{3}\.php", page)
     assert re.search(r"hit 0 of [\d,]+ normal requests \(0%\), and 100% of this burst", page)
     [rule] = [json.loads(text) for name, text in made.items() if re.fullmatch(r"rules/awaf-\d+-1\.json", name)]
-    assert rule["Statement"]["ByteMatchStatement"]["SearchString"] == PLANTED
+    # Sixty visitors can be the site's own app with a broken page, so the name alone is never the rule.
+    name, pages = rule["Statement"]["AndStatement"]["Statements"]
+    assert name["ByteMatchStatement"]["SearchString"] == PLANTED and name["ByteMatchStatement"]["PositionalConstraint"] == "EXACTLY"
+    assert re.search(pages["RegexMatchStatement"]["RegexString"], "/old/123.php") and not re.search(pages["RegexMatchStatement"]["RegexString"], "/old/")
 
 
 def test_the_readme_has_the_commands_and_what_they_print(written, capsys):
