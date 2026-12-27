@@ -8,10 +8,11 @@ locals {
 }
 
 resource "aws_cloudwatch_log_group" "output" {
-  # checkov:skip=CKV_AWS_158:Always encrypted with a key AWS holds. A key of your own costs more, and awaf prints counts here, not log lines.
-  # checkov:skip=CKV_AWS_338:Kept 30 days unless you ask for more. This is the tool's own output, not your WAF logs.
+  # checkov:skip=CKV_AWS_158:Always encrypted, with a key AWS holds unless you name your own in kms_key_arn. A key of your own costs more.
+  # checkov:skip=CKV_AWS_338:Kept 30 days unless you ask for more. It holds what awaf prints, with every message in full, and not your WAF logs.
   name              = local.log_group
   retention_in_days = var.log_retention_days
+  kms_key_id        = var.kms_key_arn
   tags              = var.tags
 }
 

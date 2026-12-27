@@ -533,3 +533,5 @@ The module is in `deploy/terraform`. The workflow `container.yml` also validates
 - No action has a `*`. Each `*` as a resource is explained in the module's README, and each skipped check of the scanner has its reason next to it.
 - The message address stays in a secret that the user made. Terraform gets the secret's name and never reads the address.
 - Nothing can connect to the task. It has a read-only disk and runs as the image's user. Its saved state is encrypted, and only the task can connect to it.
+- The saved state and awaf's output use a KMS key of the user's own when they name one, and keys AWS holds when they don't. Naming a key gives no role more rights. The README has the policy the key needs.
+- The module says what its log group holds: every message in full, without visitor addresses.
