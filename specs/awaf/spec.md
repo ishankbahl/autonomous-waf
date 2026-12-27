@@ -59,7 +59,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - With no AI program and no connection, `demo` and `start` give every burst its own part in the report, its requests as a file, and a rule file when a safe rule was found.
 - The rules and the request files are the same, byte for byte, as with the AI on.
 - The report, the last lines printed and every message say that no AI looked at the bursts, so some may be normal traffic. None of them calls a burst an attack.
-- `watch` sends every burst, marked as not confirmed, and says so when it starts. A day with nothing new is reported as "No new unusual bursts".
+- `watch` sends every burst except small ones (AWAF-SMALL), marked as not confirmed, and says so when it starts. A day with nothing new is reported as "No new unusual bursts".
 - `alerts`, `permissions` and `questions` never need an AI.
 
 ### AWAF-QUESTIONS: Read what would be sent, before anything is
@@ -73,6 +73,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - It prints the fixed instructions too.
 - The fourth question depends on the first three answers. It shows which words can change, and every word that can be there.
 - It says what the sign-in and the libraries add that it cannot show.
+- For a small burst (AWAF-SMALL) it says that nothing is sent about it.
 
 ### AWAF-BEDROCK: AI review inside the person's own AWS account
 **Verification:** test
@@ -108,7 +109,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - A status that has not arrived yet is given as "unknown", never as zero failures. The shares count only the requests whose status is known, and that share is given too.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
-- With the AI check off, every burst is sent, marked "not confirmed".
+- With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.
 - `awaf start` and `awaf watch` ask once whether to use the AI. No answer means no.
 
@@ -142,17 +143,54 @@ With the AI check on, three reviewers answer, and a second small model turns the
 **Acceptance criteria:**
 - After a restart, `awaf watch` goes on from where it was, and does not repeat a message it has saved as sent.
 - `awaf watch --forget` deletes the kept logs.
+- State saved by version 0.2.0 still loads: its bursts, rules and answers stay as they were, and a burst it already sent is not sent again.
+- Limits, pieces of page names, listed names and the parts of a longer attack are the same after a restart.
 
 ### AWAF-ALERT: Messages to the places the person set up
 **Verification:** test
 
 **Acceptance criteria:**
-- Slack, PagerDuty, email and any https address get the same facts: what happened, how serious it is, the rule, and how many normal requests it would have hit last week.
+- Slack, PagerDuty, email and any https address get the same facts: what happened, how serious it is, the rule or limit, how many normal requests it would have hit last week, and how much of the burst it covers.
+- With no safe rule or limit, the message says so, and why the closest one was not safe.
 - Text from visitors shows as plain text, with no working links, mentions or formatting.
 - At most 6 attack messages go out in an hour. The rest are counted in one line.
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
 - PagerDuty gets no daily message.
 - The terminal window shows every message whole, title included.
+
+### AWAF-SMALL: Small bursts are listed, not sent
+**Verification:** test
+
+A small burst has fewer than 50 requests, no safe rule or limit, and no earlier burst whose rule still counts it. There is little to do about it, so it interrupts nobody.
+
+**Acceptance criteria:**
+- No message is sent for it, and no AI is asked about it.
+- The daily message counts small bursts and names each one. The report has them in a short list of their own at the end.
+- When later logs make it bigger, or make a rule or limit possible, it is sent like any other burst.
+- The first message of `awaf watch` says that small bursts are not sent.
+
+### AWAF-LIMIT-ADVICE: A limit when no rule is safe
+**Verification:** test
+
+Some attacks look like normal visitors in every way but their speed. For those the tool can suggest a limit on requests from one address.
+
+**Acceptance criteria:**
+- The message and the report say the limit in plain words: how many requests, in how many minutes, on which pages, and which pages are not counted.
+- They say how many normal requests would have been over it, and what share of the burst came from visitors who went over it. A limit that reaches only a part of the burst is described that way.
+- The report gives the JSON file for AWS, which only counts.
+- The reviewers get the same figures for a limit as for a rule, and no address.
+
+### AWAF-STAGES-SHOWN: A longer attack is shown as one
+**Verification:** test
+
+When the detector links a burst to earlier ones, each part has a time, a size, a role (looking around, guessing, using what it found) and the reasons why it belongs.
+
+**Acceptance criteria:**
+- The message says when the attack began and lists its last 5 parts in order of time.
+- The report shows every part, and links to those that have their own place in it.
+- The reviewers and `awaf questions` get the earlier parts, 10 at most, with a note that a link alone never proves an attack.
+- The message and the report say that the link is likely, not proof.
+- No part shows a visitor address. Text from visitors in a reason is treated like all other text from visitors.
 
 ### AWAF-ALERT-SECRETS: Addresses and passwords stay private
 **Verification:** test
@@ -175,6 +213,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 
 **Acceptance criteria:**
 - A rule can only use user agent, method, path, connection fingerprint (JA4) and network number (ASN).
+- A limit counts the requests of each address, and names none.
 - The text sent to a reviewer or in a message has `[address]` in place of addresses.
 
 ### AWAF-REPLAY: No rule without a replay
@@ -252,6 +291,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - The list names awaf itself with its version and the hash of the built file, and every other package with its version and file hashes.
 - A list that lacks a package awaf asks for, or a version or hash, is refused. No list is written.
+- A build that lacks awaf's licence, or the note on where the sample or the list of sensitive names came from, is refused in the same way.
 - The same build gives the same list, byte for byte.
 
 ### AWAF-SIGNED-BUILD: Anybody can check a build
@@ -333,9 +373,15 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Verification:** test
 
 **Acceptance criteria:**
-- Each rule passes Amazon's own definition of a WAF rule.
-- The AWS version hits the same requests as the rule that was replayed.
-- A rule AWS cannot hold is not offered, and the next best rule is tried.
+- Each rule and each limit passes Amazon's own definition of a WAF rule, and only counts.
+- The AWS version hits the same requests as the rule that was replayed. That holds for pieces of page names, for the list of sensitive names in any mix of capitals, and for the pages a limit counts.
+- A percent-encoded name (`%2egit`) is not the plain name (`.git`), in the replay and in AWS.
+- A rule or limit AWS cannot hold is not offered, and the next best one is tried. AWS takes at most 200 characters in a text or a pattern, 5,000 capacity units, spans of 1, 2, 5 or 10 minutes, and limits from 10 requests. The API reference allows patterns of 512 characters, but the quotas page says 200, so 200 is used.
+- A piece of a page name that the replay can't check, because it holds a number or cuts into a name that may hold one, is not offered.
+
+**Known differences:**
+- The replay also turns a few foreign letters into plain ones (the Kelvin sign becomes `k`), and AWS does not. Such a path counts in the replay and not in AWS.
+- AWS estimates how fast an address sends, and can take a while to react. So a limit in AWS may count a little more or less than the replay.
 
 ### AWAF-REPORT: One page that opens anywhere
 **Verification:** test
@@ -356,6 +402,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - `scores.json` has counts and the user's answers. It has no address, page, browser name or site name.
 - `awaf start --summary FILE` writes the same counts without a browser, plus how much was copied, how long it took and how the AI review went. It has no account number, web ACL name, folder or file name either.
+- For a limit it has the number of requests and minutes, and not the pages. For a longer attack it has the number of parts and the role of this one, and not the reasons.
 
 ### AWAF-LIMIT: Compared with a plain rate limit
 **Verification:** test

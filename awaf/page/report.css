@@ -10,6 +10,9 @@ p, ul { margin: .5rem 0; }
 .sub { color: var(--soft); }
 .note { background: var(--note); padding: .5rem .75rem; border-radius: 6px; }
 article, section { border-top: 1px solid var(--line); margin-top: 1.75rem; padding-top: 1.25rem; }
+article.small { margin-top: .5rem; padding-top: .5rem; }
+ol.parts { padding-left: 1.25rem; }
+ol.parts li { margin: .25rem 0; }
 code, pre { font: .875rem/1.45 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 pre { background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: .75rem; max-height: 22rem; overflow: auto; white-space: pre-wrap; }
 details { margin: .75rem 0; }

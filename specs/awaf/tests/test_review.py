@@ -1,8 +1,11 @@
 import json
 import pathlib
 import sys
+from dataclasses import replace
+from datetime import timedelta
 
 sys.path[:0] = [str(pathlib.Path(__file__).resolve().parents[k]) for k in (0, 3)]
+from conftest import fast_visitors, tls_site
 from test_rules import DAY, scan, site
 
 from awaf import review, run
@@ -123,3 +126,38 @@ def test_broken_reviewers_do_not_hold_an_alert_back():
 
     said = review.review(con, alert, ask)
     assert said.label == "not reviewed" and not said.held
+
+
+# Traces: AWAF-LIMIT-ADVICE, AWAF-NO-IP
+def test_the_reviewers_get_the_figures_of_a_limit():
+    con = tls_site(fast_visitors())
+    [alert] = run.run(con, DAY, 1)
+    data = review.summary(con, alert)
+    drafted = data["drafted_rule"]
+    assert (drafted["at_most_requests"], drafted["in_minutes"], drafted["for_each"]) == (50, 5, "visitor address")
+    assert (drafted["normal_requests_replayed"], drafted["normal_requests_it_would_have_hit"]) == (30240, 0)
+    assert drafted["share_of_this_burst_from_visitors_over_it"] == 0.98 and drafted["matches_on"] == ["method", "paths"]
+    assert "99.9." not in json.dumps(data)
+
+
+# Traces: AWAF-STAGES-SHOWN, AWAF-NO-IP, AWAF-HOSTILE-TEXT
+def test_the_reviewers_get_the_earlier_parts_of_a_longer_attack():
+    con, alert, before = one_alert()
+    f = alert.flag
+    parts = [replace(f, window=f.window - timedelta(hours=h), n=100 + h, role="guess", because=("It used the name bot-203.0.113.9 too.\x07",)) for h in range(1, 13)]
+    alert = replace(alert, flag=replace(f, role="use"), stages=parts)
+    data = review.summary(con, alert)
+    told = data.pop("earlier_stages")
+    assert data == before
+    assert "never proves an attack" in told["note"] and told["this_burst"]["role"] == "using what it found"
+    assert [b["requests"] for b in told["bursts"]] == list(range(110, 100, -1))
+    assert set(told["bursts"][0]) == {"time_utc", "minutes", "requests", "role", "why_linked"} and told["bursts"][0]["role"] == "guessing"
+    text = json.dumps(told)
+    assert "203.0.113.9" not in text and "[address]" in text and "\\u0007" not in text and "99.9." not in text
+
+
+# Traces: AWAF-STAGES-SHOWN
+def test_a_later_part_is_not_called_an_earlier_one():
+    con, alert, _ = one_alert()
+    later = replace(alert.flag, window=alert.flag.window + timedelta(hours=1))
+    assert "earlier_stages" not in review.summary(con, replace(alert, stages=[later]))

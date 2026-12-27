@@ -1,15 +1,16 @@
-# Traces: AWAF-ALERT, AWAF-ALERT-SECRETS, AWAF-HOSTILE-TEXT, AWAF-NO-IP
+# Traces: AWAF-ALERT, AWAF-ALERT-SECRETS, AWAF-HOSTILE-TEXT, AWAF-NO-IP, AWAF-SMALL, AWAF-LIMIT-ADVICE, AWAF-STAGES-SHOWN
 import email
 import json
 import re
 import socketserver
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta
 from email import policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import TOOL_TLS, tls_scan
+from conftest import TOOL_TLS, fast_visitors, small_visitor, tls_scan
 from test_report import build
 
 from awaf import alerts, cli, places
@@ -307,3 +308,61 @@ def test_only_the_user_can_read_the_settings_file(home):
 ])
 def test_version_numbers_stay_readable_and_links_do_not(text, shown):
     assert alerts.unlinked(text) == shown
+
+
+def changed(tmp_path, rows, change, **kw):
+    """The message for a burst after `change`, which gets the alert and gives another one."""
+    r, _ = build(tmp_path, rows, **kw)
+    item = r.add(r.logs.con, change(r.items[0]["alert"]))
+    return "\n".join(alerts.burst(item, SITE, tmp_path, NOW)["lines"])
+
+
+def test_a_suggested_limit_is_said_in_plain_words(tmp_path):
+    r, _ = build(tmp_path, fast_visitors())
+    text = "\n".join(alerts.burst(r.items[0], SITE, tmp_path, NOW)["lines"])
+    assert "A limit that would count this traffic: more than 50 requests in 5 minutes from one address, only where the method is GET; the page is /search." in text
+    assert "0 of 30,240 normal requests (0%) would have been over it. The visitors who went over it sent 98% of this burst." in text
+    assert str(tmp_path / "rules" / f"{r.items[0]['name']}.json") in text and "No safe rule" not in text
+
+
+@pytest.mark.parametrize("rows, words", [
+    (fast_visitors(), "The visitors who went over it sent 55% of this burst, so it slows down only a part of it."),
+    (tls_scan("scanner/1", TOOL_TLS), "and 55% of this burst, so it covers only a part of it.")])
+def test_a_rule_or_limit_for_half_of_a_burst_says_so(tmp_path, rows, words):
+    assert words in changed(tmp_path, rows, lambda a: replace(a, replay=replace(a.replay, covers=0.55)))
+
+
+def test_a_burst_with_no_safe_rule_says_why(tmp_path):
+    text = changed(tmp_path, fast_visitors(), lambda a: replace(a, limit=None, replay=replace(a.replay, covers=0.9, normal_hits=3024)))
+    assert "No safe rule or limit. The closest one we tried would have hit 90% of this burst, but also 3,024 of 30,240 normal requests (10%)." in text
+    assert "To paste it" not in text
+
+
+def longer(a, parts):
+    """The burst as the newest part of an attack that began the evening before."""
+    f, roles = a.flag, ("look", "guess", "use")
+    old = [replace(f, window=f.window - timedelta(hours=9 - i), n=100 + i, role=roles[i % 3], because=(f"It used the name {HOSTILE}.",)) for i in range(parts)]
+    return replace(a, flag=replace(f, role="use", because=("It has the same connection fingerprint.",)), stages=old[::-1])
+
+
+def test_a_part_of_a_longer_attack_says_when_the_attack_began(tmp_path):
+    text = changed(tmp_path, tls_scan("scanner/1", TOOL_TLS), lambda a: longer(a, 2))
+    assert "This looks like a part of the attack from Wednesday 07 January, 20:00 UTC. This is a likely link, not proof that it is one attacker. Its parts so far:" in text
+    first, second, third = (text.index(x) for x in ("- 07 Jan 20:00 to 20:10, looking around: 100 requests", "- 07 Jan 21:00 to 21:10, guessing: 101 requests", "- 05:00 to 05:10, using what it found, this burst: 120 requests. Why it belongs: It has the same connection fingerprint"))
+    assert first < second < third
+    assert not re.search(r"evil\.example|://|@here|<!|<http|203\.0\.113|99\.9\.", text)
+
+
+def test_only_the_last_parts_of_a_long_attack_are_listed(tmp_path):
+    text = changed(tmp_path, tls_scan("scanner/1", TOOL_TLS), lambda a: longer(a, 7))
+    assert "from Wednesday 07 January, 20:00 UTC" in text and "The last 5 of its 8 parts:" in text
+    assert text.count(" requests. Why it belongs") == 5 and "102 requests" not in text and "103 requests" in text
+
+
+def test_small_bursts_are_named_in_the_daily_message_and_promised_no_message(tmp_path):
+    r, _ = build(tmp_path, small_visitor())
+    [item] = r.items
+    text = "\n".join(alerts.daily({"requests": 900, "sent": 0, "held": [], "small": [alerts.brief(item)], "lines": [], "open": []}, SITE, tmp_path, NOW)["lines"])
+    assert "Nothing was sent." in text and "1 small burst with no safe rule or limit, so not sent: burst 1 at 08 Jan 09:00 UTC, 40 requests, one visitor. See the end of the report." in text
+    for ai in (True, False):
+        assert "A burst of fewer than 50 requests with no safe rule or limit is not sent." in "\n".join(alerts.started(SITE, tmp_path, NOW, NOW, ai)["lines"])

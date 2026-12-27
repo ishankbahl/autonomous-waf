@@ -3,7 +3,7 @@ import json
 import pathlib
 import shutil
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from . import alerts, aws_logs, aws_rules, aws_setup, detect, places, report, review, rules, run
@@ -81,11 +81,23 @@ class Later:
 
 
 def pack_flag(flag):
-    return asdict(flag) | {"window": flag.window.isoformat()}
+    return asdict(flag) | {"window": flag.window.isoformat(), "since": flag.since and flag.since.isoformat()}
 
 
+# JSON turns tuples into lists. Versions before 0.3 saved fewer fields.
 def unpack_flag(x):
-    return detect.Flag(**(x | {"window": datetime.fromisoformat(x["window"])}))
+    since, match = x.get("since"), x.get("match")
+    return detect.Flag(**(x | {
+        "window": datetime.fromisoformat(x["window"]), "since": datetime.fromisoformat(since) if since else None,
+        "because": tuple(x.get("because", ())), "match": (match[0], list(match[1])) if match else None}))
+
+
+def unpack_rule(x):
+    return rules.Rule(**(x | {"paths": tuple(x["paths"]), "parts": tuple(tuple(p) for p in x.get("parts", ())), "listed": tuple(x.get("listed", ()))}))
+
+
+def unpack_limit(x):
+    return rules.Limit(**(x | {"on": unpack_rule(x["on"]), "outside": tuple(x["outside"])}))
 
 
 SAME = ("n", "name", "summary", "stopped", "aws", "tls_seen", "review", "older")
@@ -94,17 +106,23 @@ SAME = ("n", "name", "summary", "stopped", "aws", "tls_seen", "review", "older")
 def pack(item):
     a = item["alert"]
     return json.dumps({k: item[k] for k in SAME} | {
-        "flag": pack_flag(a.flag), "again": [pack_flag(f) for f in a.again], "rule": asdict(a.rule) if a.rule else None,
+        "flag": pack_flag(a.flag), "again": [pack_flag(f) for f in a.again], "stages": [pack_flag(f) for f in a.stages],
+        "rule": asdict(a.rule) if a.rule else None, "limit": asdict(a.limit) if a.limit else None,
         "replay": asdict(a.replay) if a.replay else None, "history_days": a.history_days, "held": a.held}, default=float)
 
 
 def unpack(text):
     x = json.loads(text)
     flag = unpack_flag(x["flag"])
-    rule = rules.Rule(**(x["rule"] | {"paths": tuple(x["rule"]["paths"])})) if x["rule"] else None
-    replay = rules.Replay(**x["replay"]) if x["replay"] else None
-    alert = run.Alert(flag.window + TEN, flag, rule, replay, x["history_days"], again=[unpack_flag(f) for f in x["again"]], held=x["held"])
+    alert = run.Alert(
+        flag.window + TEN, flag, unpack_rule(x["rule"]) if x["rule"] else None, rules.Replay(**x["replay"]) if x["replay"] else None, x["history_days"],
+        unpack_limit(x["limit"]) if x.get("limit") else None, [unpack_flag(f) for f in x["again"]], held=x["held"], stages=[unpack_flag(f) for f in x.get("stages", ())])
     return {k: x[k] for k in SAME} | {"alert": alert}
+
+
+# What happens to a burst: a message now, or a line in the daily message.
+def way(item):
+    return "held" if item["alert"].held else "small" if report.small(item) else "told"
 
 
 # The longest quiet time of the past week, in minutes, so a small site is not called silent every night.
@@ -250,7 +268,8 @@ class Watcher:
     def baseline(self, day, now):
         changed = self.kept.time("changed_since")
         if self.base_day != day or changed and changed < day and now - self.base_made >= HOUR:
-            self.base = detect.build_baseline(self.kept.con, day)
+            bursts = [f for a in self.alerts if not a.held for f in (a.flag, *a.again)]
+            self.base = detect.build_baseline(self.kept.con, day, bursts=bursts)
             self.base_day, self.base_made = day, now
             self.kept.set(changed_since=None)
         return self.base
@@ -260,56 +279,76 @@ class Watcher:
         found = detect.merge(con, detect.score_range(con, w, w + TEN, base))
         for a in self.alerts:
             a.again = [f for f in a.again if f.window != w]
-        here, seen, fresh, told, held = [i for i in self.page.items if i["alert"].flag.window == w], set(), [], [], []  # type: tuple[list, set, list, list, list]
+            if a.flag.window < w:
+                a.stages = [f for f in a.stages if f.window != w]
+        here, seen, fresh = [i for i in self.page.items if i["alert"].flag.window == w], set(), []  # type: tuple[list, set, list]
+        new: dict = {"told": [], "held": [], "small": []}
         for flag in found:
-            item = next((i for i in here if (i["alert"].held or run.covers(i["alert"], flag, run.BIGGER)) and self.same(i["alert"].flag, flag)), None)
+            item = next((i for i in here if (way(i) != "told" or run.covers(i["alert"], flag, run.BIGGER)) and self.same(i["alert"].flag, flag)), None)
             if not item:
                 fresh.append(flag)
             elif item["n"] not in seen:
                 seen.add(item["n"])
-                told += self.again(item, flag, base)
+                before = way(item)
+                item = self.again(item, flag, base)
+                if before not in ("told", way(item)):
+                    new[way(item)].append(item)
         for a in run.judge_all(con, fresh, self.alerts, base, aws_rules.fits, run.BIGGER):
             self.number += 1
             item = self.page.add(con, a, n=self.number)
-            (held if a.held else told).append(item)
-        self.kept.together(self.save, w, told, held, now)
+            new[way(item)].append(item)
+        # A part scored again can come back to an alert that had taken it over from an earlier one.
+        for a in self.alerts:
+            a.stages = list({(f.window, f.kind, *sorted(f.keys.items())): f for f in a.stages}.values())
+        self.kept.together(self.save, w, new, now)
 
     # After late logs the same burst can be described a little differently.
     def same(self, old, flag):
-        (mine, values), (cond, vals) = detect.where(old.keys), detect.where(flag.keys)
-        return self.kept.con.execute(f"SELECT coalesce(avg(coalesce({mine}, false)::INT), 0) FROM cur WHERE w = ? AND {cond}", values + [flag.window] + vals).fetchone()[0] >= 0.5
+        if (old.since is None) != (flag.since is None):
+            return False
+        table, cond, vals = detect.inside(flag)
+        mine, values = old.sql()
+        return self.kept.con.execute(f"SELECT coalesce(avg(coalesce({mine}, false)::INT), 0) FROM {table} WHERE {cond}", [*values, *vals]).fetchone()[0] >= 0.5
 
     def again(self, item, flag, base):
-        """A burst that is in the report already, scored again with newer logs. Returns it if people must hear of it now."""
+        """A burst that is in the report already, scored again with newer logs."""
         con, a = self.kept.con, item["alert"]
         others = [x.rule for x in self.alerts if x.rule and x is not a]
-        if a.held:
-            if flag.n <= 1.2 * a.flag.n and abs(flag.facts["errors"] - a.flag.facts["errors"]) < 0.1:
-                return []
+        # The place in a longer attack was found once and stays.
+        flag = replace(flag, role=flag.role or a.flag.role, because=flag.because or a.flag.because)
+        if way(item) != "told":
+            if a.flag == flag or a.held and flag.n <= 1.2 * a.flag.n and abs(flag.facts["errors"] - a.flag.facts["errors"]) < 0.1:
+                return item
             a.flag, a.held, a.older = flag, False, None
-            a.rule, a.replay = rules.draft(con, flag, base["days"], others, aws_rules.fits)
+            self.advise(a, flag, base, others)
             self.page.drop([item])
             item = self.page.add(con, a, n=item["n"])
             self.page.items.sort(key=lambda i: i["n"])
-            return [] if a.held else [item]
+            return item
         if a.flag.keys == flag.keys and a.flag != flag:
             self.page.refresh(con, item, flag)
-        if not a.rule and not a.older:
-            a.rule, a.replay = rules.draft(con, flag, base["days"], others, aws_rules.fits)
-            if a.rule:
+        if not a.advice and not a.older:
+            self.advise(a, flag, base, others)
+            if a.advice:
                 self.page.put_rule(con, item)
                 self.bump("rules", [item["n"]])
-        return []
+        return item
 
-    def save(self, w, told, held, now):
+    def advise(self, a, flag, base, others):
+        advice, a.replay = rules.suggest(self.kept.con, flag, base, others, aws_rules.fits)
+        a.limit = advice if isinstance(advice, rules.Limit) else None
+        a.rule = None if a.limit else advice
+
+    def save(self, w, new, now):
         k = self.kept
         k.con.execute("DELETE FROM dirty WHERE w = ?", [w])
         k.set(scored_to=max(w + TEN, k.time("scored_to") or w), number=self.number)
         self.save_items()
-        if held:
-            self.bump("held", [i["n"] for i in held])
-        if told:
-            self.announce(told, now)
+        for kind in ("held", "small"):
+            if new[kind]:
+                self.bump(kind, [i["n"] for i in new[kind]])
+        if new["told"]:
+            self.announce(new["told"], now)
 
     def save_items(self):
         for item in self.page.items:
@@ -384,20 +423,20 @@ class Watcher:
         if now < due:
             return
         stats, items = k.get("stats", {}), {i["n"]: i for i in self.page.items}
-        held = [alerts.brief(items[n]) for n in stats.get("held", []) if n in items and items[n]["alert"].held]
+        held, small = ([alerts.brief(items[n]) for n in stats.get(kind, []) if n in items and way(items[n]) == kind] for kind in ("held", "small"))
         broken = [t["what"] for t in k.get("troubles", {}).values() if t["told"]]
         lines = [f"Still broken: {what}" for what in broken]
         if found := [str(n) for n in stats.get("rules", []) if n in items]:
-            lines.append(f"Newer logs made a rule possible for burst {', '.join(found)}. It is in the report.")
+            lines.append(f"Newer logs made a rule or a limit possible for burst {', '.join(found)}. It is in the report.")
         if stats.get("damaged"):
             lines.append(f"Skipped {report.count(stats['damaged'], 'damaged log file')}.")
         if stats.get("off"):
-            lines.append(f"The watcher was off for {alerts.length(stats['off'])} in total.")
+            lines.append(f"The watcher was off for {report.length(stats['off'])} in total.")
         while due <= now:
             due += LATE
 
         def tell():
-            self.tell(alerts.daily({"requests": k.get("read", 0) - stats.get("read", 0), "sent": stats.get("sent", 0), "held": held, "lines": lines, "open": broken}, self.site, self.out, now))
+            self.tell(alerts.daily({"requests": k.get("read", 0) - stats.get("read", 0), "sent": stats.get("sent", 0), "held": held, "small": small, "lines": lines, "open": broken}, self.site, self.out, now))
             k.set(next_daily=due, stats={"read": k.get("read", 0)})
         k.together(tell)
 

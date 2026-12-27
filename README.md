@@ -1,6 +1,6 @@
 # awaf
 
-awaf reads your AWS WAF logs, learns what normal traffic looks like on your site, and shows you the bursts that are not normal. Where it finds a safe one, it writes a firewall rule for the burst and tests it on your own past traffic, so you can see how many normal requests it would have hit. It can also keep watching, and send you a message when an attack starts.
+awaf reads your AWS WAF logs, learns what normal traffic looks like on your site, and shows you the bursts that are not normal. Where it finds a safe one, it writes a firewall rule or a limit on requests for the burst and tests it on your own past traffic, so you can see how many normal requests it would have hit. It can also keep watching, and send you a message when an attack starts.
 
 It only reads. It never changes anything in AWS, and the rules it writes only count requests, they do not block. It runs on your computer. Nothing is sent anywhere unless you say yes to the AI check or set up messages. See [Is it safe to run?](#is-it-safe-to-run)
 
@@ -66,8 +66,8 @@ awaf watch
 
 `awaf watch` asks before it copies the past week of logs, then checks every 5 minutes until you press Ctrl+C. It keeps the report in `awaf-live/report.html` up to date and sends you:
 
-- **A message for each attack:** what happened, how serious it is, the rule to try, and how many normal requests that rule would have hit last week. With the AI check on, you only get a message when it confirms an attack. Without it, every burst is sent, marked "not confirmed".
-- **One message a day:** that it is still watching, how much it read, and the bursts the AI check did not confirm. If this message does not come, `awaf watch` is not running. PagerDuty does not get this one, because it would page someone every day.
+- **A message for each attack:** what happened, how serious it is, the rule or limit to try, how much of the burst it covers, and how many normal requests it would have hit last week. If no rule or limit is safe, it says why. If the burst looks like part of a longer attack, it lists the earlier parts. With the AI check on, you only get a message when it confirms an attack. Without it, every burst is sent, marked "not confirmed", except small ones.
+- **One message a day:** that it is still watching, how much it read, the bursts the AI check did not confirm, and the small ones: under 50 requests, with no safe rule or limit. If this message does not come, `awaf watch` is not running. PagerDuty does not get this one, because it would page someone every day.
 - **A message when something is wrong,** such as no new logs, an AWS sign-in that ran out, or a full disk, and one more when it is fixed. Where it can, it goes on watching with what still works.
 
 You get at most 6 attack messages an hour. The rest are counted in one line and listed in the report. An attack that goes on is one message. If it comes back more than 5 times as big, you get another.
@@ -103,7 +103,7 @@ Bursts that are not confirmed stay in the report, after the confirmed ones. If t
 
 In our test, on bursts it had not learned from, it confirmed all 41 attacks and wrongly confirmed 1 of 4 false alarms. That is a small test on one public log. Read [how far to trust it](bench/MODELS.md).
 
-**What it sends:** the summary goes to Anthropic, or to Amazon Bedrock if you choose that. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that. To read every word that would be sent, run `awaf questions` for the sample or `awaf questions FOLDER` for your own log files. It sends nothing.
+**What it sends:** the summary goes to Anthropic, or to Amazon Bedrock if you choose that. It holds the most common page paths, browser names, methods and status codes in the burst, its time, and counts. If the burst looks like part of a longer attack, the times and counts of the earlier parts go too. Small bursts that get no message are not sent to the AI. Anything after a `?` in a page address is left out. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them, which is most of the time but not always. It cannot recognize a person's name in a page path, such as `/users/jane-smith`. Check that your company is fine with that. To read every word that would be sent, run `awaf questions` for the sample or `awaf questions FOLDER` for your own log files. It sends nothing.
 
 **How to turn it on:** say yes when `awaf start` or `awaf watch` asks, or add one of these:
 

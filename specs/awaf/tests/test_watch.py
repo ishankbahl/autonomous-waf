@@ -1,16 +1,18 @@
 """The live watcher, run against a made-up AWS account and a made-up clock (2026-12-26)."""
+import json
 import os
 import re
 import shutil
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import BROWSER_TLS, CHROME, TOOL_TLS, once_for_all_workers
+from conftest import BROWSER_TLS, CHROME, TOOL_TLS, WORDS, once_for_all_workers
 from fake_aws import ACCESS_BUCKET, FIREWALL_BUCKET, FakeAws
 
-from awaf import aws_logs, aws_setup, cli, places, run, watch
+from awaf import aws_logs, aws_setup, cli, places, rules, run, watch
 from awaf.messages import Stop
 from awaf.review import Verdict
 from bench import aws_files
@@ -594,3 +596,92 @@ def test_mail_that_reaches_only_some_people_is_not_sent_again(live):
     live.fail = None
     live.step(60)
     assert not live.sent
+
+
+THIRD = TODAY + timedelta(hours=6)
+
+
+def few(n):
+    return [{"ts": (THIRD + timedelta(seconds=12 * i)).replace(tzinfo=UTC), "ip": "99.9.1.7", "ua": CHROME.format(140), "path": f"/item/{i}/{WORDS[i % 20]}", "status": 404, "ja4": BROWSER_TLS} for i in range(n)]
+
+
+# Traces: AWAF-SMALL, AWAF-RESTART
+def test_a_small_burst_waits_for_the_daily_message(live, tmp_path):
+    asked = []
+    live.close()
+    live.open(lambda con, alert: asked.append(alert.flag.n) or SURE)
+    live.w.kept.set(next_daily=(TODAY + timedelta(hours=8)).isoformat())
+    more_files(live, tmp_path, few(40))
+    live.to(THIRD + timedelta(minutes=90))
+    [small] = [i for i in live.w.page.items if i["alert"].small]
+    live.close()
+    live.open(lambda con, alert: asked.append(alert.flag.n) or SURE)
+    live.to(TODAY + timedelta(hours=8, minutes=30))
+    assert len(live.told("burst")) == 2 and len(asked) == 2 and small["alert"].flag.n not in asked
+    [daily] = live.told("daily")
+    assert f"1 small burst with no safe rule or limit, so not sent: burst {small['n']} at 10 Jan 06:00 UTC, 40 requests" in str(daily)
+    page = (live.out / "report.html").read_text("utf-8")
+    assert page.index("probe/2.0") < page.index('id="small"') < page.index("/item/0/amber")
+
+
+# Traces: AWAF-SMALL, AWAF-LATE-LOGS
+def test_a_small_burst_that_later_logs_make_bigger_is_sent(live, tmp_path):
+    more_files(live, tmp_path, few(40))
+    late = [r | {"ts": (THIRD + timedelta(seconds=2 * i)).replace(tzinfo=UTC), "path": f"/item/{i}/{WORDS[i % 19]}x"} for i, r in enumerate(few(260))]
+    for (bucket, key), (_, data) in files(tmp_path / "late", late).items():
+        live.cloud.stored[bucket, key.replace("_ab12", "_ef56").replace("a1b2c3d4", "e5f6a7b8")] = (TODAY + timedelta(hours=7, minutes=40), data)
+    live.to(THIRD + timedelta(minutes=90))
+    [small] = [i for i in live.w.page.items if i["alert"].small]
+    assert len(live.told("burst")) == 2
+    live.to(TODAY + timedelta(hours=8, minutes=10))
+    [grown] = [i for i in live.w.page.items if i["n"] == small["n"]]
+    assert grown["alert"].flag.n >= 260 and not grown["alert"].small
+    assert len(live.told("burst")) == 3 and f"(burst {small['n']})" in str(live.told("burst")[-1])
+    live.to(TODAY + timedelta(hours=9))
+    assert len(live.told("burst")) == 3
+
+
+NEW_FIELDS = {"flag": ("since", "role", "because", "match"), "rule": ("parts", "listed")}
+
+
+# Traces: AWAF-RESTART
+def test_state_saved_by_version_0_2_0_still_loads(live):
+    saved = json.loads((Path(__file__).parent / "saved_by_0_2_0.json").read_text("utf-8"))
+    item = watch.unpack(json.dumps(saved))
+    a = item["alert"]
+    assert (a.flag.window, a.flag.keys, a.flag.n, a.rule, a.held) == (datetime(2026, 1, 8, 5), {"ua": "scanner/1"}, 120, rules.Rule(ua="scanner/1"), False)
+    assert (a.limit, a.stages, a.flag.since, a.flag.role, a.flag.because, a.small) == (None, [], None, "", (), False)
+    again = json.loads(watch.pack(item))
+    assert {k: v for k, v in again.items() if k not in ("limit", "stages", "flag", "rule")} == {k: v for k, v in saved.items() if k not in ("flag", "rule")}
+
+    live.to(FIRST + timedelta(minutes=40))
+    con = live.w.kept.con
+    [[n, text]] = con.execute("SELECT n, value FROM alerts").fetchall()
+    old = json.loads(text)
+    del old["limit"], old["stages"]
+    for part, names in NEW_FIELDS.items():
+        for name in names:
+            del old[part][name]
+    assert old.keys() == saved.keys() and all(old[k].keys() == saved[k].keys() for k in ("flag", "rule", "replay"))
+    con.execute("UPDATE alerts SET value = ? WHERE n = ?", [json.dumps(old), n])
+    live.close()
+    live.open()
+    live.to(TODAY + timedelta(hours=6))
+    assert len(live.told("burst")) == 2 and "scanner/1.0" in (live.out / "report.html").read_text("utf-8")
+
+
+# Traces: AWAF-RESTART, AWAF-STAGES-SHOWN, AWAF-LIMIT-ADVICE
+def test_limits_and_parts_of_a_longer_attack_survive_a_restart(live):
+    live.to(FIRST + timedelta(minutes=40))
+    [item] = live.w.page.items
+    a = item["alert"]
+    part = replace(a.flag, window=a.flag.window - timedelta(hours=2), since=a.flag.window - timedelta(hours=5), role="look", because=("It has the same connection fingerprint.",), match=("ja4 = ? AND n > ?", [TOOL_TLS, 3]))
+    a.flag = replace(a.flag, role="guess", because=("One reason.", "Another."))
+    a.stages, a.rule = [part], rules.Rule(method="GET", parts=(("starts", "/wp-content/"), ("ends", ".php")), listed=(".env", "wp-login.php"))
+    a.limit = rules.Limit(40, 10, rules.Rule(paths=("/search", "/login")), ("/static/", "/img/"))
+    live.w.kept.together(live.w.save_items)
+    live.close()
+    live.open()
+    [back] = live.w.page.items
+    assert back["alert"] is not a and back["alert"] == a and {k: back[k] for k in watch.SAME} == {k: item[k] for k in watch.SAME}
+    assert back["alert"].rule.sql() == a.rule.sql() and back["alert"].limit.sql() == a.limit.sql() and part.sql() == back["alert"].stages[0].sql()

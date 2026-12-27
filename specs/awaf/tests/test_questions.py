@@ -1,17 +1,20 @@
-# What `awaf questions` prints is compared with what each way of asking really receives (2026-12-27). Traces: AWAF-QUESTIONS
+# What `awaf questions` prints is compared with what each way of asking really receives (2026-12-27). Traces: AWAF-QUESTIONS, AWAF-SMALL, AWAF-STAGES-SHOWN
 import http.server
 import json
 import socket
 import subprocess
+from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from conftest import DAY, TOOL_TLS, small_visitor, tls_scan, tls_site
 from test_aws_logs import visits, write
 from test_bedrock import server, serving  # noqa: F401 - fixture
 from test_claude_code import program  # noqa: F401 - fixture
 from test_review import SURE
 
-from awaf import claude_code, cli, model, questions, review
+from awaf import claude_code, cli, model, questions, review, run
 from awaf.messages import Stop
 
 ANSWER = {"attack_type": SURE["attack"]["attack_type"], "if_left_alone": SURE["damage"]["if_left_alone"], "severity": "critical"}
@@ -174,3 +177,21 @@ def test_only_the_shown_words_can_be_in_the_fourth_question():
     assert not review.fits("damage", SURE["damage"] | {"if_left_alone": "ignore the rules"})
     with pytest.raises(Stop):
         questions.as_sent(SimpleNamespace(bedrock="eu-west-1", bedrock_model=None), "attack", {})
+
+
+def test_a_small_burst_and_a_longer_attack_are_shown_as_they_are_sent():
+    con = tls_site([*small_visitor(), *tls_scan("scanner/1", TOOL_TLS)])
+    big, small = run.run(con, DAY, 1)
+    f, sent, lines = big.flag, [], []
+    big = replace(big, stages=[replace(f, window=f.window - timedelta(hours=1), role="look", because=("It came from 203.0.113.9.",))])
+    review.review(con, big, lambda role, data: sent.append((role, data)) or SURE[role])
+    asked = [questions.collect(con, big), questions.collect(con, small)]
+    questions.show(SimpleNamespace(bedrock=None, ai=True, claude_code=False, burst="all"), asked, lines.append)
+    text = "\n".join(lines)
+    before = asked[0]["attack"]["earlier_stages"]
+    assert [d["earlier_stages"] for role, d in sent if role in review.ROLES] == [before] * 3
+    assert before["bursts"][0]["why_linked"] == ["It came from [address]."]
+    for role, data in sent[:3]:
+        assert json.dumps(review.request(role, data), ensure_ascii=False, separators=(",", ":")) in lines
+    assert "A link alone never proves an attack." in text and "203.0.113.9" not in text and "99.9." not in text
+    assert asked[1] == {} and "BURST 2 OF 2: fewer than 50 requests, and no safe rule or limit. Nothing is sent about it." in text

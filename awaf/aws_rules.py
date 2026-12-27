@@ -1,25 +1,45 @@
-# Writes a drafted rule as an AWS WAF rule that only counts (2026-12-25)
+# Writes a drafted rule or limit as an AWS WAF rule that only counts (2026-12-27)
 import re
 
-MAX_TEXT, MAX_REGEX = 200, 512
+from awaf.rules import Limit, Rule
+
+# The API takes patterns of up to 512 characters, but the AWS WAF quotas page allows only 200.
+MAX_TEXT, MAX_REGEX = 200, 200
+# Capacity units one web ACL can hold.
+MAX_UNITS = 5000
+# The time spans and the lowest limit AWS offers for counting one visitor's requests.
+SPANS, LEAST = (60, 120, 300, 600), 10
 HEX = "[0-9a-fA-F]{16,}"
 DIGIT = "[^/.]*[0-9]"
 # Same meaning as * in store.template_sql: a number, a long hex text, or any text with four digits and no dot.
 ANY = rf"(?:[0-9]+|{HEX}|{DIGIT * 4}[^/.]*|\*)"
 PLAIN = [{"Priority": 0, "Type": "NONE"}]
+LOWER = [{"Priority": 0, "Type": "LOWERCASE"}]
+PATH: dict = {"UriPath": {}}
 AGENT = {"SingleHeader": {"Name": "user-agent"}}
+NUMBERS = "the replay writes numbers in page names as *, so it can't check this text"
 
 
 class DoesNotFit(ValueError):
     pass
 
 
-def text(field, value, where="EXACTLY"):
+def plain(value):
     if not value.isascii() or not value.isprintable():
         raise DoesNotFit("it holds characters that AWS may compare differently")
+
+
+def text(field, value, where="EXACTLY"):
+    plain(value)
     if len(value) > MAX_TEXT:
         raise DoesNotFit(f"AWS compares at most {MAX_TEXT} characters and this has {len(value)}")
     return {"ByteMatchStatement": {"SearchString": value, "FieldToMatch": field, "TextTransformations": PLAIN, "PositionalConstraint": where}}
+
+
+def regex(pattern, change=PLAIN):
+    if len(pattern) > MAX_REGEX:
+        raise DoesNotFit(f"AWS takes patterns of at most {MAX_REGEX} characters and this has {len(pattern)}")
+    return {"RegexMatchStatement": {"RegexString": pattern, "FieldToMatch": PATH, "TextTransformations": change}}
 
 
 def segment(s):
@@ -30,14 +50,39 @@ def segment(s):
 
 
 def page(path, prefix=False):
+    if re.search(f"[0-9]|{HEX}", path):
+        raise DoesNotFit(NUMBERS)
     if "*" not in path:
-        return text({"UriPath": {}}, path, "STARTS_WITH" if prefix else "EXACTLY")
-    if not path.isascii() or not path.isprintable():
-        raise DoesNotFit("it holds characters that AWS may compare differently")
-    regex = "^" + "/".join(segment(s) for s in path.split("/")) + ("" if prefix else "$")
-    if len(regex) > MAX_REGEX:
-        raise DoesNotFit(f"AWS takes patterns of at most {MAX_REGEX} characters and this has {len(regex)}")
-    return {"RegexMatchStatement": {"RegexString": regex, "FieldToMatch": {"UriPath": {}}, "TextTransformations": PLAIN}}
+        return text(PATH, path, "STARTS_WITH" if prefix else "EXACTLY")
+    plain(path)
+    return regex("^" + "/".join(segment(s) for s in path.split("/")) + ("" if prefix else "$"))
+
+
+# The replay writes a part of a path that holds many numbers and no dot as *, so a piece that cuts into a part has to show its dot.
+def cut_safely(part, edge):
+    return edge == "/" or ("." in part and not re.match("[0-9a-fA-F]", edge))
+
+
+def piece(how, value):
+    if how == "is":
+        return page(value)
+    parts = value.split("/")
+    left = how == "starts" or cut_safely(parts[0], value[0])
+    right = how == "ends" or cut_safely(parts[-1], value[-1])
+    if not (left and right) or re.search(f"[0-9*]|{HEX}", value):
+        raise DoesNotFit(NUMBERS)
+    return text(PATH, value, {"starts": "STARTS_WITH", "ends": "ENDS_WITH", "has": "CONTAINS"}[how])
+
+
+# AWS takes short patterns only, so a long list becomes several patterns, and any one of them is enough.
+def any_of(words, head="", tail="", change=PLAIN):
+    packs: list[list[str]] = [[]]
+    for w in words:
+        plain(w)
+        if packs[-1] and len(head + "|".join([*packs[-1], w]) + tail) > MAX_REGEX:
+            packs.append([])
+        packs[-1].append(w)
+    return either([regex(head + "|".join(p) + tail, change) for p in packs])
 
 
 def agent(ua):
@@ -63,15 +108,45 @@ def statement(rule):
         parts.append(either([page(p) for p in rule.paths]))
     if rule.prefix is not None:
         parts.append(page(rule.prefix, prefix=True))
+    if rule.parts:
+        parts.append(either([piece(how, value) for how, value in rule.parts]))
+    if rule.listed:
+        parts.append(any_of([re.escape(w) for w in rule.listed], change=LOWER))
     if rule.asn is not None:
         parts.append({"AsnMatchStatement": {"AsnList": [rule.asn]}})
     return either(parts, "AndStatement")
 
 
-def fits(rule):
+def limit_statement(limit):
+    if limit.minutes * 60 not in SPANS or limit.most < LEAST:
+        raise DoesNotFit(f"AWS counts over {', '.join(str(s // 60) for s in SPANS)} minutes and takes limits from {LEAST}")
+    scope = [statement(limit.on)] if limit.on != Rule() else []
+    if limit.outside:
+        scope.append({"NotStatement": {"Statement": any_of(["$", *(re.escape(s[1:]) for s in limit.outside)], "^/(?:", ")")}})
+    what = {"Limit": limit.most, "EvaluationWindowSec": limit.minutes * 60, "AggregateKeyType": "IP"}
+    return {"RateBasedStatement": what | ({"ScopeDownStatement": either(scope, "AndStatement")} if scope else {})}
+
+
+def of(advice):
+    return limit_statement(advice) if isinstance(advice, Limit) else statement(advice)
+
+
+def units(s):
+    """At most how many of a web ACL's capacity units a statement takes, by the costs in the AWS WAF guide."""
+    (kind, body), = s.items()
+    if kind in ("AndStatement", "OrStatement"):
+        return sum(units(x) for x in body["Statements"])
+    if kind == "NotStatement":
+        return units(body["Statement"])
+    if kind == "RateBasedStatement":
+        return 2 + (units(body["ScopeDownStatement"]) if "ScopeDownStatement" in body else 0)
+    base = {"RegexMatchStatement": 3, "SizeConstraintStatement": 1, "AsnMatchStatement": 1, "ByteMatchStatement": 10 if body.get("PositionalConstraint") == "CONTAINS" else 2}[kind]
+    return base + 10 * sum(t["Type"] != "NONE" for t in body.get("TextTransformations", []))
+
+
+def fits(advice):
     try:
-        statement(rule)
-        return True
+        return units(of(advice)) <= MAX_UNITS
     except DoesNotFit:
         return False
 
@@ -80,8 +155,8 @@ def count_only(name, what, priority=0):
     return {"Name": name, "Priority": priority, "Statement": what, "Action": {"Count": {}}, "VisibilityConfig": {"SampledRequestsEnabled": True, "CloudWatchMetricsEnabled": True, "MetricName": name}}
 
 
-def as_aws(rule, name, priority=0):
-    return count_only(name, statement(rule), priority)
+def as_aws(advice, name, priority=0):
+    return count_only(name, of(advice), priority)
 
 
 # AWS only logs the visitor's network once a rule looks at it. Network 0 means "unknown", so this counts almost nothing.

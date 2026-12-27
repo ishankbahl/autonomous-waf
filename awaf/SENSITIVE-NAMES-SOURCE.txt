@@ -1,0 +1,10 @@
+sensitive_names.txt is a changed copy of this file:
+
+  rules/restricted-files.data of the OWASP Core Rule Set, version 4.22.0
+  https://github.com/coreruleset/coreruleset
+  Copyright (c) 2006-2020 Trustwave and contributors. All rights reserved.
+  Copyright (c) 2021-2026 CRS project. All rights reserved.
+  Licence: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+What we changed: we put every name in lower case, took off the slash at the front, left out the comments,
+empty lines and doubles, and sorted the rest. The CRS project has not checked or approved this copy.
