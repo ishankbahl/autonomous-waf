@@ -116,3 +116,22 @@ def test_a_limit_that_stops_only_part_of_a_burst_is_better_than_none():
     pages = lambda i: f"/item/{i}"
     found = alerts([*tls_scan(USUAL, None, n=300, clients=1, path=pages), *tls_scan(USUAL, None, n=150, clients=150, path=pages)])
     assert found[0].limit and rules.HALF <= found[0].replay.covers < rules.MIN_COVER
+
+
+# Traces: AWAF-ONE-ALERT
+def test_a_tool_that_comes_back_from_other_addresses_for_something_else_is_the_same_alert_when_its_rule_covers_it():
+    scan = tls_scan("Collector/2.0", None, n=240, clients=40)
+    guess = [(ts + 3 * HOUR, f"77.1.0.{i % 20}", ua, "POST", "/signin", 200, None) for i, (ts, _, ua, *_) in enumerate(tls_scan("Collector/2.0", None, n=120))]
+    found = alerts([*SIGN_IN, *scan, *guess])
+    assert [a.rule for a in found] == [rules.Rule(ua="Collector/2.0")] and found[0].replay.normal_hits == 0
+    assert {f.keys.get("tmpl", "any") for f in found[0].again} and max(f.window for f in found[0].again) >= DAY + 8 * HOUR
+    assert found[0].stages == []
+
+
+# Traces: AWAF-REPLAY
+def test_the_name_of_a_browser_is_no_rule_even_when_nobody_used_it_this_week():
+    for path, status in ((lambda i: f"/item/{i % 40}", 200), (lambda i: f"/old{chr(97 + i % 26)}{chr(97 + i // 26)}.php", 404)):
+        found = alerts(tls_scan("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", None, n=590, clients=50, path=path, status=status))
+        assert found
+        for rule in (a.rule for a in found if a.rule):
+            assert rule.ua is None or rule.paths or rule.prefix or rule.parts or rule.listed

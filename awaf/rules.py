@@ -215,9 +215,16 @@ def one_tool(con, ua):
         return False
     visitors, total, broken = con.execute("SELECT count(DISTINCT client), count(*), avg((unseen OR coalesce(status >= 400, FALSE))::INT) FROM suspects").fetchone()
     # Visitors who read a few pages each may be the site's own new app.
-    if visitors < SWARM or not (total < 2 * visitors or broken >= MIN_BROKEN or only_sends(con, total)):
-        return False
+    return visitors >= SWARM and (total < 2 * visitors or broken >= MIN_BROKEN or only_sends(con, total)) and tool_name(con, ua)
+
+
+def tool_name(con, ua):
     return not con.execute(f"SELECT {browser_sql('x')} OR {CRAWLER.format('x')} FROM (SELECT ?::VARCHAR AS x)", [ua]).fetchone()[0]
+
+
+def tool_sends(con, ua, visitors, total):
+    """Whether many visitors at once use one tool's name to send forms to one page. The name alone may have good uses, so a rule needs the page or the method too."""
+    return ua not in (None, "", "-") and visitors >= SWARM and only_sends(con, total) and tool_name(con, ua)
 
 
 @cache
@@ -282,7 +289,7 @@ def candidates(con, total):
         parts.append({"asn": asn})
     ua = next((p["ua"] for p in parts if "ua" in p), None)
     visitors = con.execute("SELECT count(DISTINCT client) FROM suspects").fetchone()[0]
-    swarm = one_tool(con, ua)
+    swarm, sends = one_tool(con, ua), tool_sends(con, ua, visitors, total)
     shared = ua is None or (shared_name(con, ua) and not swarm)
     if len(top) > 3:
         parts += [{"parts": p} for p in dict.fromkeys((pieces(con, total), pieces(con, total, ua) if ua else ())) if p]
@@ -296,6 +303,9 @@ def candidates(con, total):
             keys = [a for d in combo for a in d]
             merged = {a: b for d in combo for a, b in d.items()}
             if len(pages & set(merged)) > 1 or len(keys) != len(merged) or set(merged) == {"method"}:
+                continue
+            if sends and "ua" in merged and ("method" in merged or pages & set(merged)):
+                out.append(Rule(**merged))
                 continue
             if "ua" in merged and "ja4" not in merged and shared and (not pages & set(merged) or any(p in used for p in combo)):
                 continue

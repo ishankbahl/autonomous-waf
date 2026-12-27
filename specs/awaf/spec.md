@@ -42,6 +42,7 @@ An attack can come from hundreds of addresses, each with one or two requests. No
 - A name seen on fewer than half of the past days, and never in such numbers, is still new.
 - 30 or more forms sent to one page in ten minutes are flagged when that is 3 times as many as at any time in the past week.
 - A new name on many visitors can be a rule of its own when they do what readers don't: about one request each, mostly missing or failing pages, or only forms. When they read normal pages it can be the site's own new app, so it gets no such rule.
+- A tool's name that was used before gets a rule only together with the page or the method of its forms, and only when 12 or more visitors send nearly nothing but forms to one page.
 - A name that belongs to a browser, or that says it is a crawler, never gets such a rule.
 
 Known limits: many visitors with a common browser name who send only a few forms each, no more than the page gets on a busy day, look like normal visitors. A fingerprint that a trained attacker showed on an earlier day is not new, because real browser updates reach people over several days.
