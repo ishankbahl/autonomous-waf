@@ -18,7 +18,7 @@ Each 10-minute window is compared with the 7 days before that day, for the same 
 - A page that refuses many requests every day is not flagged for a few more.
 - Forms sent to one page by 12 or more visitors are also flagged when there are more than ever in the past week and 10 times as many as on the usual day. A page that got its first forms this week has no usual day yet.
 
-Known limits: an attacker who looks like a common browser and gets answers that look fine is not flagged while page requests grow to less than 20 times as many a day, or forms from fewer than 12 visitors to less than 3 times. Neither are refused requests that grow to less than about 1.8 times as many a day.
+Known limits: an attacker who looks like a common browser and gets answers that look fine is not flagged while page requests grow to less than 20 times as many a day. Neither are forms or refused requests that grow to less than about 1.8 times as many a day, or most forms from fewer than 12 visitors before there are 100 a day (AWAF-SLOW).
 
 ### AWAF-FLAG: Flag before any AI call
 **Verification:** test
