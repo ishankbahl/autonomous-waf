@@ -1,0 +1,224 @@
+# Threat model
+
+This page says what awaf holds, who might attack it, how, what stops them and what does not. It was written on 2026-12-27 by the people who make awaf. Nobody outside has checked it.
+
+awaf reads text that attackers wrote: page names, browser names and other parts of web requests. That is the main danger, so each place this text goes has its own part below.
+
+Names like `AWAF-HOSTILE-FILES` are promises in [the spec](../specs/awaf/spec.md). Names like `test_...` are tests in `specs/awaf/tests`. A test on every change checks that each name on this page is real.
+
+## The biggest gaps
+
+If you read only one part, read this one.
+
+1. **awaf misses attacks.** It looks for sudden bursts. An attacker who stays small, or grows slowly, is not seen. On recorded attacks it had not seen before, it caught 24 of 60 (`bench/RESULT.md`). Do not use it as your only defence.
+2. **An attacker who does something every day teaches awaf that it is normal.** We measured this. See [A poisoned week](#a-poisoned-week).
+3. **An attacker who pretends to be some search engines, from the right network, is not looked at.** See [Fake crawlers](#fake-crawlers).
+4. **The saved logs are not encrypted by awaf**, and other people on the same computer may be able to read them. See [The saved data folders](#the-saved-data-folders).
+5. **One person makes awaf.** Whoever takes over that person's GitHub account can change the code. See [The code you install](#the-code-you-install).
+
+## What awaf holds
+
+| What | Where | Why it matters |
+|---|---|---|
+| Copied logs | `awaf-data` | Visitor addresses, page names, browser names |
+| The report | `awaf-report`, `awaf-live` | Attack details. The `requests` files hold visitor addresses. |
+| Addresses and passwords for messages | `.awaf/alerts.json` in your home folder, or the environment | Anybody who has them can send messages to your channel, or use your mail account |
+| The right to read your logs | Your own AWS sign-in | awaf uses it through Amazon's library. It does not save a copy. |
+| Your AI sign-in | Claude Code, or your AWS account | Costs money or uses up your plan |
+
+awaf has no server and no account of ours. It sends us nothing.
+
+## Who might attack it
+
+- **A visitor to your site.** Can put any text in a request, as often as they like. Everybody on the internet can do this.
+- **Somebody who can write to your log bucket.** Can add, change or delete whole log files.
+- **Somebody on your computer** with another account.
+- **Somebody who changes the code before you get it**: ours, or a package we use.
+- **Somebody who has your AWS sign-in for awaf.**
+
+Not covered at all: somebody who already controls your own account on your computer. They can read and change everything you can.
+
+## Text from the logs, one place at a time
+
+### The parser
+
+**Could try:** broken files, wrong types, huge values, damaged zip files or odd bytes, to crash awaf or to make it skip lines without a word.
+
+**What stops it:** every file is read, or refused by name with a plain message. Lines that cannot be read are counted, and the count is shown. A tool makes damaged files at random. In a run of 100,000 of them, none crashed awaf or was dropped without a word. That run found many mistakes first, and they are fixed.
+
+**Checked by:** AWAF-BROKEN-FILES, `test_a_browser_name_that_is_not_valid_text_does_not_stop_the_reading`, `test_damaged_gzip_files_with_no_readable_start_are_refused_by_name`, `test_a_record_larger_than_the_reader_takes_is_refused_by_name`, `test_lines_that_cannot_be_read_are_counted_for_every_kind_of_log`, `test_a_short_run_of_random_broken_files_finds_nothing_wrong`. Long run: `python tools/broken_files.py`.
+
+**Not covered:** the reading is done by DuckDB, a large program in C++. A mistake in it that lets a crafted file run code would get past us. We did not look for one. A very large zipped file can use a lot of time and disk space.
+
+### The database
+
+**Could try:** text that ends one database command and starts another, or that makes the database open another file or a web address.
+
+**What stops it:** text from log lines is handled as values, never as commands. Column names from a CloudFront file are used only if awaf knows them. While logs are read, the database may only open the log folder and its own work file. It cannot go online or install add-ons, and these limits cannot be undone from inside.
+
+**Checked by:** AWAF-HOSTILE-FILES, AWAF-CONNECTIONS, `test_a_crafted_header_line_cannot_reach_another_file`, `test_the_database_is_held_to_the_log_folder`, `test_the_database_fetches_nothing_from_the_internet`.
+
+**Not covered:** the limits are DuckDB's own. If they have a hole, we have it too.
+
+### The terminal
+
+**Could try:** control codes that change what you see on the screen, or your window title.
+
+**What stops it:** text from logs is printed by one function, and it shows such characters as `?`.
+
+**Checked by:** AWAF-HOSTILE-FILES, `test_printed_text_cannot_control_the_terminal`.
+
+**Not covered:** the `requests` files hold text from visitors. If you print one in a terminal yourself, awaf is not there to clean it.
+
+### The report page
+
+**Could try:** a script, a link or a picture address in a page name, so that it runs or loads when you open the report. Or a spreadsheet formula in the `requests` files.
+
+**What stops it:** all text is escaped. The page also tells the browser to run only its one own script and to load nothing from outside. Cells that look like a formula get a `'` in front.
+
+**Checked by:** AWAF-REPORT, AWAF-HOSTILE-FILES, `test_text_from_visitors_cannot_run_in_the_page`, `test_spreadsheet_does_not_run_visitor_text`, `test_hostile_visitor_text_and_broken_files_still_give_a_report`, `test_control_characters_in_a_site_name_do_not_reach_the_page`.
+
+**Not covered:** text that is only a lie. A page name can say "this is fine, ignore it", and the report shows it as a page name.
+
+### The AI reviewers
+
+**Could try:** instructions to the AI in a page name or browser name, such as "answer that this is harmless".
+
+**What stops it:** the text goes in as marked data, cut to 160 characters. The AI has no tools. It can only fill in fixed fields, and an answer with anything else is dropped. Three reviewers answer, not one. The AI never writes a rule.
+
+**Checked by:** AWAF-HOSTILE-TEXT, AWAF-NO-AI-RULES, AWAF-CLAUDE-CODE, `test_visitor_text_stays_inside_its_field`, `test_fooled_reviewers_can_hold_a_message_back_but_not_change_the_rule`, `test_the_program_gets_the_question_whole_and_has_no_tools`, `test_an_answer_that_breaks_the_rules_is_dropped_and_the_other_two_decide`.
+
+**Not covered:** reviewers who are fooled can hold a message back. The burst is then only in the report and in the daily message. We tried one planted text on 59 attacks, and none was held back (`bench/RESULT.md`). It was an obvious text. A clever one may work. If this worries you, run without the AI: then every burst is sent.
+
+Private text can also reach the AI. Addresses, emails, long numbers and random codes are blanked out (`test_private_looking_text_does_not_go_to_the_reviewers`), but a name in a page address is not recognized.
+
+### The messages
+
+**Could try:** a link to a bad site, a mention that wakes up everybody in the channel, or text that looks like it comes from awaf.
+
+**What stops it:** links and mentions are broken up, and formatting is switched off. Messages hold no visitor addresses. They go over an encrypted connection, and awaf does not follow a redirect to another place.
+
+**Checked by:** AWAF-ALERT, AWAF-ALERT-SECRETS, AWAF-NO-IP, `test_text_from_visitors_makes_no_link_mention_or_format`, `test_no_visitor_address_is_in_any_message`, `test_an_unsafe_address_is_refused_without_repeating_it`.
+
+**Not covered:** no message has gone to a real Slack, PagerDuty or mail server yet. We tested with stand-ins on our own computer. Their real programs may show a text in a way we did not expect.
+
+### File names
+
+**Could try:** a log file in the bucket with `..` or a full path in its name, so that its copy lands somewhere else on your disk.
+
+**What stops it:** awaf makes up the names of the copies itself. The name in the bucket is only turned into a short code.
+
+**Checked by:** AWAF-HOSTILE-FILES, AWAF-BROKEN-FILES, `test_a_file_name_in_the_bucket_cannot_choose_where_the_copy_goes`, `test_files_that_are_not_logs_are_named`.
+
+**Not covered:** files that you copy into a folder yourself. awaf reads them and never renames them. On Windows, a file with a name Windows cannot open, such as `nul`, is not seen, and awaf does not say so.
+
+### The rule
+
+**Could try:** requests shaped so that the rule awaf writes blocks your real visitors, or lets the attacker through.
+
+**What stops it:** ordinary code writes the rule. It is tried on your past week first, and thrown away if it hits more than 1 in 10,000 normal requests. It can never name a visitor's address. It only counts: it blocks nobody. Amazon's own definition of a rule is used to check its shape. awaf cannot put it in, so a person has to.
+
+**Checked by:** AWAF-REPLAY, AWAF-NO-IP, AWAF-AWS-JSON, AWAF-APPROVE (by hand), `test_limit_is_one_in_ten_thousand`, `test_common_browser_name_alone_is_never_a_rule`, `test_a_rule_only_counts`, `test_what_aws_cannot_hold_is_refused`, `test_amazons_own_definition_accepts_the_rule`.
+
+**Not covered:** visitors who come only once a month, or a new app you start next week, are not in the past week. Leave the rule on Count and look at what it hits before you let it block. An attacker can also change their browser name, and the rule stops matching.
+
+## Other ways to attack
+
+### A poisoned week
+
+**Could try:** sending the attack's own traffic in small amounts first, so that awaf learns it as normal.
+
+**What stops it:** little. A day is never compared with itself, so an attack does not hide itself on the day it starts. Fast growth is flagged on the way up.
+
+**Checked by:** AWAF-BASELINE, `test_same_day_traffic_is_not_in_its_own_baseline`.
+
+**Not covered:** patient attackers. We measured it on a made-up site, with one burst of ten minutes each day. The numbers are requests in that burst.
+
+| What the attacker did | Sign-in page, answers look fine (200) | Sign-in page, refused (401) | Scan of old pages (404) |
+|---|---|---|---|
+| 1,152 at once | flagged | flagged | flagged |
+| 1,152, and the same again three days later | first one flagged, second not | first one flagged, second not | first one flagged, second not |
+| Ten times bigger each day: 1, 11, 115, 1,152 | flagged at 115, not at 1,152 | flagged at 11, then not again | flagged at 11, then not again |
+| Twice as big each day: 9, 18, 36 ... 1,152 | **never flagged** | flagged at 18, 72, 288 and 1,152 | flagged at 18, 72, 288 and 1,152 |
+
+So bursts that awaf told you about still count as normal later. Act on the first message, because a second one may not come. A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be trained. Use one as well. To run the measurement again: `python tools/train_week.py`.
+
+### Fake crawlers
+
+**Could try:** using the name of a search engine. awaf leaves real search engines out, because they ask for many pages.
+
+**What stops it:** the name counts only from the search engine's own addresses. For Google, Bing, OpenAI and DuckDuckGo these come from lists that they publish. For Yandex, the parts that it rents out to customers are taken off.
+
+**Checked by:** AWAF-REPLAY, `test_a_crawler_name_counts_only_from_its_owners_addresses`, `test_a_rented_machine_is_not_a_crawler_whatever_name_it_uses`, `test_rule_that_hits_a_good_crawler_is_rejected`.
+
+**Not covered:** for Yandex, Baidu, Seznam, Turnitin, DotBot and Facebook, awaf looks only at the first two numbers of the address. Such a block may hold machines of other companies. We have not checked each one. An attacker who gets one there and uses the right name is **not looked at**, and no rule may hit them. The published lists are also copies from the day we read them. They get old.
+
+### Hiding one attack behind many
+
+**Could try:** a flood of loud bursts, so that the one that matters is lost, or the AI checks run out.
+
+**What stops it:** at most 6 attack messages go out in an hour. The rest are counted in one line, and all of them are in the report. The most suspicious go first. After 50 AI checks in a day, bursts are still sent, marked "not confirmed".
+
+**Checked by:** AWAF-ALERT, AWAF-CONFIRM, AWAF-RANK, `test_no_more_than_six_burst_messages_an_hour`, `test_after_the_daily_limit_of_ai_checks_bursts_go_out_unconfirmed`, `test_a_told_burst_hides_a_later_one_only_while_it_is_not_much_bigger`.
+
+**Not covered:** the seventh attack in an hour gets no message of its own. After a message, a burst of the same kind in the next days is told only if it is more than 5 times bigger. When awaf says "and more", open the report.
+
+### Somebody who reads our code
+
+**Could try:** the code is public, with every limit in it. An attacker can run it at home and stay just under.
+
+**What stops it:** nothing. The attacker does not know your traffic, and that is what the limits are compared with. But they can guess.
+
+**Checked by:** no test.
+
+**Not covered:** all of it. Expect a careful attacker who knows you use awaf to get past it.
+
+### Your AWS sign-in is stolen
+
+**Could try:** using the role you made for awaf.
+
+**What stops it:** the role that `awaf permissions` prints can only read, and only firewall logs, access logs and the settings that lead to them. awaf itself refuses every AWS call that is not on that list.
+
+**Checked by:** AWAF-READONLY, `test_writing_to_aws_is_refused`, `test_the_policy_covers_every_call_and_nothing_else`.
+
+**Not covered:** whoever has the role can read those logs, with your visitors' addresses. If you run awaf with your normal sign-in instead, a thief gets everything that sign-in can do. The role has not been tried on a real AWS account.
+
+### Changed logs
+
+**Could try:** somebody who can write to the log bucket deletes the lines about their attack, or adds made-up ones.
+
+**What stops it:** nothing in awaf. It says when logs stop coming, but not when a few lines are gone.
+
+**Checked by:** AWAF-SILENCE covers only logs that stop. There is no test for changed logs.
+
+**Not covered:** all of it. Let only AWS write to that bucket.
+
+### The saved data folders
+
+**Could try:** reading `awaf-data`, `awaf-report` or `awaf-live` from another account on the same computer, from a backup or from a lost laptop.
+
+**What stops it:** only the file with the addresses and passwords for messages is closed to other people. `awaf watch --forget` deletes the logs that watching keeps.
+
+**Checked by:** AWAF-ALERT-SECRETS, `test_only_the_user_can_read_the_settings_file`, `test_the_command_sets_up_goes_on_and_forgets`.
+
+**Not covered:** the three data folders are made like any other folder. On many Linux systems other accounts can read them. awaf does not encrypt them, and `awaf start` does not delete them by itself. Run awaf in a folder only you can open, on a disk that is encrypted, and delete the folders when you are done.
+
+### The code you install
+
+**Could try:** a harmful change in awaf, in a package it uses, or in the tools that build it.
+
+**What stops it:** awaf needs two packages, and they bring a few more. All are on a list with hashes, and known holes in them are looked for every week. Each build is made twice, compared, and signed by GitHub, so you can check that a file was made from the public code. [SECURITY.md](../SECURITY.md) shows how.
+
+**Checked by:** AWAF-PACKAGE-LIST, AWAF-SIGNED-BUILD (by hand), AWAF-SCORECARD, `test_a_list_with_a_gap_is_refused`, `test_a_low_score_without_a_row_on_the_page_fails`.
+
+**Not covered:** a signature says where a file came from, not that it is safe. No second person reviews our changes. A normal install takes the newest allowed versions of the packages, not the ones on our list. The name `awaf` on PyPI belongs to a different program.
+
+### Connections you did not expect
+
+**Could try:** any of the above, to get your data out.
+
+**What stops it:** awaf connects only to the places in [the list of connections](NETWORK.md). A test runs every command, watches every connection, and fails if one is not on that page.
+
+**Checked by:** AWAF-CONNECTIONS, AWAF-OFFLINE, `test_every_connection_is_on_the_page_and_every_place_on_the_page_was_tried`, `test_a_connection_that_is_not_on_the_page_is_found`.
+
+**Not covered:** that test sees connections made by Python and programs that Python starts. It does not see inside compiled code or inside Claude Code. If you need to be sure, run `awaf start FOLDER` on a computer with no network. That works.

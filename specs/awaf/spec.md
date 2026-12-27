@@ -234,6 +234,16 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - Every score is printed with the reason Scorecard gives. A check it could not measure is called not measured.
 - A check below 10 that has no row in `docs/SCORECARD.md` fails the run.
 
+### AWAF-THREAT-MODEL: The threat model names its proof and its gaps
+**Verification:** test
+
+`docs/THREAT-MODEL.md` says how somebody could attack the tool, what stops them and what does not.
+
+**Acceptance criteria:**
+- Every part about an attack says what somebody could try, what stops it, how that is checked and what is not covered.
+- Every requirement and every test that the page names exists.
+- A part that names no test says so.
+
 ### AWAF-APPROVE: A person puts the rule in
 **Verification:** manual
 
