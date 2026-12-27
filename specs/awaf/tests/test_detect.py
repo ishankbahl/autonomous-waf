@@ -59,6 +59,7 @@ def reading(ua, tls, n, clients):
 def test_a_new_name_on_many_visitors_at_once_is_flagged():
     assert {f.kind for f in flags(reading("Collector/2.0", None, 40, 40))} == {"ua"}
     assert flags(reading("Collector/2.0", None, 40, 4)) == []
+    assert flags(reading("Collector/2.0", None, 40, 11)) == [] != flags(reading("Collector/2.0", None, 40, 12))
 
 
 # Traces: AWAF-SPREAD
@@ -119,6 +120,13 @@ def test_guessing_that_stays_small_in_every_hour_is_flagged_by_the_day():
     assert found and all(f.keys == {"method": "POST", "tmpl": "/signin"} and f.window - f.since == timedelta(hours=23, minutes=50) for f in found)
     assert found[0].window == DAY + 17 * HOUR + timedelta(minutes=50) and max(f.n for f in found) == 500
     assert flags(slowly(300, 6, 1440, DAY)) == []
+
+
+# Traces: AWAF-SLOW
+def test_fewer_than_a_hundred_forms_in_a_day_are_not_guessing_on_a_page_with_few_forms():
+    usual = [(DAY - timedelta(days=d) + timedelta(hours=2 * i), f"10.4.0.{i}", CHROME.format(140), "POST", "/signin", 200, None) for d in range(1, 8) for i in range(10)]
+    found = [flags(usual + [(DAY + timedelta(days=1) * (i / n), f"99.9.0.{i % 6}", CHROME.format(140), "POST", "/signin", 200, None) for i in range(n)]) for n in (80, 160)]
+    assert not found[0] and found[1]
 
 
 # Traces: AWAF-SLOW, AWAF-BASELINE
@@ -293,6 +301,20 @@ def test_refused_requests_that_grow_day_by_day_do_not_become_normal():
 # Traces: AWAF-BASELINE
 def test_a_page_that_refuses_many_requests_every_day_is_not_flagged_for_a_few_more():
     assert flags(day_by_day([1, 40], 401, CHROME.format(140), usual=30)) == []
+
+
+# Traces: AWAF-FLAG
+@pytest.mark.parametrize("broken, told", [(8, 0), (16, 1)])
+def test_a_reader_who_meets_some_broken_links_is_not_flagged_where_others_read_much_more(broken, told):
+    readers = [(DAY - timedelta(days=d) + timedelta(hours=h, seconds=i), f"10.3.0.{h}", CHROME.format(140), "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(6) for i in range(400)]
+    one = [(DAY + 5 * HOUR + timedelta(seconds=7 * i), "99.9.0.1", CHROME.format(140), "GET", *((f"/gone{chr(97 + i)}/story", 404) if i < broken else (f"/item/{i}", 200)), None) for i in range(16)]
+    assert len(flags(readers + one)) == told
+
+
+# Traces: AWAF-BASELINE
+def test_refused_requests_are_flagged_only_at_ten_times_the_usual_day():
+    assert flags(day_by_day([40], 401, CHROME.format(140), usual=4)) == []
+    assert flags(day_by_day([60], 401, CHROME.format(140), usual=4))
 
 
 # Traces: AWAF-BASELINE

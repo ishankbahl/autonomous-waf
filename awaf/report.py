@@ -82,13 +82,20 @@ def copied(item, when=""):
     return f"{count(data['different_visitors'], 'IP address', 'IP addresses')} read {data['different_pages']:,} different pages in {length(review.lasted(flag))}{when}, and most of them worked"
 
 
+def compared(flag):
+    """The days before, over the length of time that was really counted."""
+    peak, counted = round(flag.facts["peak"]), flag.peak_minutes
+    if flag.since and counted == 10:
+        return f"In the days before, hardly any visitor sent more than {max(1, peak):,} in 10 minutes."
+    return f"The busiest { {60: 'hour', 1440: 'day'}.get(counted, length(counted))} like this in the days before had {peak:,}." if peak else "There was nothing like it in the days before."
+
+
 def reasons(flag):
-    f, out = flag.facts, []
-    if flag.since:
-        out.append(f"{flag.n:,} requests spread over {length(review.lasted(flag))}, too few at a time to stand out in any 10 minutes.")
-    elif flag.n > 2 * f["peak"]:
-        before = f"The busiest 10 minutes like this in the days before had {round(f['peak']):,}." if f["peak"] >= 1 else "There was nothing like it in the days before."
-        out.append(f"{flag.n:,} requests in 10 minutes. {before}")
+    f, out, lasted = flag.facts, [], length(review.lasted(flag))
+    if flag.since and flag.peak_minutes > 10:
+        out.append(f"{flag.n:,} requests spread over {lasted}, too few at a time to stand out in any 10 minutes. {compared(flag)}")
+    elif flag.since or flag.n > 2 * f["peak"]:
+        out.append(f"{flag.n:,} requests in {lasted}. {compared(flag)}")
     if f.get("probes", 0) >= detect.DEFAULTS["probes"]:
         out.append(f"{f['probes']:,.0f} different pages it asked for failed, and nobody asked for them in the days before.")
     if f["unseen"] >= 0.2:
@@ -194,6 +201,12 @@ def tried(alert):
             f"{', so it covers only a part of it' if r.covers < rules.MIN_COVER else ''}.")
 
 
+def like_readers(alert):
+    """A rule passed and covers the burst, so it was only kept back because it could count the site's own readers."""
+    r = alert.replay
+    return bool(r) and not alert.advice and r.passed and r.covers >= rules.MIN_COVER
+
+
 def no_advice(alert):
     """Why there is nothing to paste: the figures of the closest rule or limit we tried."""
     r = alert.replay
@@ -201,6 +214,10 @@ def no_advice(alert):
         return "Everything we tried would have missed most of this traffic, or could not be checked against enough normal traffic."
     if not r.normal_requests:
         return "There was no normal traffic in the days before to try one on."
+    if like_readers(alert):
+        return (f"A rule for this traffic would have hit {r.normal_hits:,} of {r.normal_requests:,} normal requests, but we don't suggest it: these visitors look like normal readers, "
+                "with the name of a browser, a few requests each and nearly all of them answered normally. Such a rule could count your real visitors from now on. "
+                "If you started nothing new on your site then, it can still be an attack, such as password guessing from many addresses, so look at its requests.")
     if r.passed:
         return f"The closest one we tried would have hit only {r.covers:.0%} of this burst."
     bots = f", and {count(r.good_bot_hits, 'request')} from known good bots such as search engines" if r.good_bot_hits else ""
@@ -458,6 +475,7 @@ class Report:
     def card(self, i, little=False):
         a, f, s = i["alert"], i["alert"].flag, i["summary"]
         why = "".join(f"<li>{escape(r)}</li>" for r in reasons(f))
+        first = f"<p><b>Check first:</b> {escape(' '.join(a.notes))}</p>" if a.notes else ""
         t = s["visitor_text"]
         seen = self.table("Page", t["pages"], f.n) + self.table("Browser name", t["browser_names"], f.n) + self.table("Method", t["methods"], f.n)
         if self.can_compare:
@@ -468,7 +486,7 @@ class Report:
         head, foot = (f"<details><summary><b>{i['n']}. {begins(f):%A %d %B, %H:%M} UTC</b>, {count(f.n, 'request')}</summary>", "</details>") if little else (f"<h2>{i['n']}. {begins(f):%A %d %B, %H:%M} UTC</h2>", "")
         return f"""<article id="a{i['n']}"{' class="small"' if little else ''}>{head}
 <p class="sub">{size} What stood out: {stood_out(f)}.</p>
-{self.timeline(a)}<ul>{why}</ul>{self.came_back(a)}{self.said(i)}
+{self.timeline(a)}<ul>{why}</ul>{first}{self.came_back(a)}{self.said(i)}
 <details><summary>What was asked for</summary><div class="tables">{seen}</div>
 <p>{saved}, with visitor addresses, are in <code>requests/{i['name']}.csv</code> next to this page. Keep that file to yourself.</p></details>
 {self.rule(i)}
@@ -527,7 +545,7 @@ class Report:
             return f"<p><b>No new {word} needed.</b> The {word} from {link} counts this too.{why}</p>"
         if not i["aws"]:
             one = a.flag.facts["clients"] == 1
-            then = f"If this was an attack, you can block that one address in AWS WAF with an IP set. The address is in <code>requests/{i['name']}.csv</code>.{proxies.IP_SET.get(self.logs.facts.get('proxy'), '')}" if one else f"If this was an attack, we know of no step that would leave your normal visitors alone. The requests are in <code>requests/{i['name']}.csv</code>."
+            then = f"If this was an attack, you can block that one address in AWS WAF with an IP set. The address is in <code>requests/{i['name']}.csv</code>.{proxies.IP_SET.get(self.logs.facts.get('proxy'), '')}" if one else f"{'' if like_readers(a) else 'If this was an attack, we know of no step that would leave your normal visitors alone. '}The requests are in <code>requests/{i['name']}.csv</code>."
             return f"<p><b>No safe rule or limit.</b> {' '.join(filter(None, [no_advice(a), i['no_limit'], then]))}</p>"
 
         def show(text):

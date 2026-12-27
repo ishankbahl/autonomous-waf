@@ -1,6 +1,6 @@
 # Compares each 10-minute window with the same site's past week and scores what stands out (2026-12-27)
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from awaf.store import family_sql, major_sql
 
@@ -75,14 +75,14 @@ KEYS = ("client", "ua", "method", "tmpl", "ja4")
 
 @dataclass
 class Flag:
-    window: object
+    window: datetime
     kind: str
     keys: dict
     score: float
     n: int
     facts: dict = field(default_factory=dict)
     # Set when the requests are spread over up to a day instead of one window.
-    since: object = None
+    since: datetime | None = None
     # Its part in a longer attack ("look", "guess" or "use"), and plain reasons why it belongs, never an address.
     role: str = ""
     because: tuple = ()
@@ -91,6 +91,11 @@ class Flag:
 
     def sql(self):
         return self.match or where(self.keys)
+
+    @property
+    def peak_minutes(self):
+        """The length of time that the busiest one of the days before, in `facts`, was counted over."""
+        return self.facts.get("peak_minutes") or round((self.window + TEN - (self.since or self.window)).total_seconds() / 60)
 
 
 def at(t):
@@ -238,6 +243,7 @@ def copying(con, start, end, base, p, events):
         f.since = f.window - HOUR + TEN
         f.facts["busiest"] = con.execute("SELECT max(n) FROM (SELECT count(*) AS n FROM cur_copy WHERE w = ? AND ua = ? GROUP BY ten)", [f.window, f.keys["ua"]]).fetchone()[0]
         f.facts["line"] = least
+        f.facts["peak_minutes"] = 10
     return flags
 
 

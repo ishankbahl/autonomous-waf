@@ -8,7 +8,7 @@ from datetime import timedelta
 import pytest
 from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, fast_visitors, small_visitor, tls_scan, tls_site
 
-from awaf import aws_rules, compare, report, run
+from awaf import aws_rules, compare, detect, report, run
 from awaf.aws_logs import Logs
 from awaf.messages import note
 from awaf.report import Report
@@ -236,3 +236,64 @@ def test_a_longer_attack_is_shown_as_one_timeline(tmp_path):
     assert "<img" not in page and "onerror=alert" in page and "99.9.0." not in page
     score = scores_in(page)["alerts"][1]
     assert (score["other_stages"], score["stage"]) == (2, "use") and "fingerprint." not in json.dumps(score)
+
+
+OWN_PAGE = "This can be a new page, form or app of your own site, so check that first."
+
+
+def readers():
+    """Many visitors with a browser and a new fingerprint, who read a few known pages each."""
+    return tls_scan(CHROME.format(140), BROWSER_TLS[:-4] + "ffff", n=120, clients=40, path=lambda i: f"/item/{i % 40}", status=200)
+
+
+# Traces: AWAF-NOTES, AWAF-NO-IP
+def test_what_to_check_first_is_in_the_card_as_plain_text(tmp_path, monkeypatch):
+    r, page = build(tmp_path, readers())
+    assert OWN_PAGE in r.items[0]["alert"].notes[0] and page.count(OWN_PAGE) == 1
+    assert "<b>Check first:</b>" in page and not re.search(r"10\.\d+\.\d+\.\d+", page)
+    monkeypatch.setattr(run.Alert, "notes", [NASTY])
+    page = r.write().read_text("utf-8")
+    assert NASTY not in page and "&lt;b&gt;" in page.split("Check first:")[1][:200]
+
+
+# Traces: AWAF-NOTES
+def test_nothing_to_check_first_leaves_the_words_out(made):
+    assert not made[1].items[0]["alert"].notes and "Check first:" not in made[2]
+
+
+# Traces: AWAF-NOTES, AWAF-REPORT
+def test_visitors_like_readers_are_named_as_the_reason_for_no_rule(tmp_path):
+    r, page = build(tmp_path, readers())
+    a = r.items[0]["alert"]
+    assert a.advice is None and a.replay.passed and a.replay.covers == 1
+    said = report.no_advice(a)
+    assert said == ("A rule for this traffic would have hit 0 of 30,240 normal requests, but we don't suggest it: these visitors look like normal readers, "
+                    "with the name of a browser, a few requests each and nearly all of them answered normally. Such a rule could count your real visitors from now on. "
+                    "If you started nothing new on your site then, it can still be an attack, such as password guessing from many addresses, so look at its requests.")
+    assert said in page and "would have hit only" not in page
+    assert "The requests are in <code>requests/" in page and "we know of no step" not in page
+
+
+# Traces: AWAF-REPORT, AWAF-FLAG, AWAF-SLOW
+@pytest.mark.parametrize("since, peak, facts, words", [
+    (None, 7, {}, "120 requests in 10 minutes. The busiest 10 minutes like this in the days before had 7."),
+    (None, 0, {}, "120 requests in 10 minutes. There was nothing like it in the days before."),
+    (50, 7, {}, "120 requests spread over 60 minutes, too few at a time to stand out in any 10 minutes. The busiest hour like this in the days before had 7."),
+    (1430, 7, {}, "120 requests spread over 24 hours, too few at a time to stand out in any 10 minutes. The busiest day like this in the days before had 7."),
+    (170, 7, {}, "120 requests spread over 3 hours, too few at a time to stand out in any 10 minutes. The busiest 3 hours like this in the days before had 7."),
+    (1430, 0, {}, "120 requests spread over 24 hours, too few at a time to stand out in any 10 minutes. There was nothing like it in the days before."),
+    (50, 7, {"peak_minutes": 10}, "120 requests in 60 minutes. In the days before, hardly any visitor sent more than 7 in 10 minutes."),
+], ids=["ten minutes", "nothing before", "hour", "day", "three hours", "nothing in a day", "copying"])
+def test_the_time_that_was_counted_in_the_days_before_is_named(since, peak, facts, words):
+    f = detect.Flag(DAY + timedelta(hours=5), "ua", {"ua": "tool/1"}, 2.0, 120, {"peak": peak, "unseen": 0, "errors": 0, "newagent": 0, "clients": 3} | facts, since and DAY + timedelta(hours=5, minutes=-since))
+    assert report.reasons(f)[0] == words
+
+
+# Traces: AWAF-REPORT, AWAF-FLAG
+def test_copying_is_compared_with_ten_minutes_of_one_visitor(tmp_path):
+    readers = [(DAY - timedelta(days=d) + timedelta(hours=h, seconds=i), f"10.3.0.{h}", CHROME.format(140), "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(6) for i in range(400)]
+    copy = [(DAY + timedelta(hours=5, seconds=10 * i / 3), "98.7.0.1", "copier/1", "GET", f"/item/{i % 400}", 200, None) for i in range(900)]
+    [item] = build(tmp_path, [*readers, *copy])[0].items
+    f = item["alert"].flag
+    assert f.since and f.peak_minutes == 10 and "hardly any visitor sent more than 400 in 10 minutes." in report.reasons(f)[0]
+    assert item["summary"]["most_in_any_10_minutes_last_week"] == 400 and "most_in_as_many_minutes_last_week" not in item["summary"]

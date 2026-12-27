@@ -14,7 +14,7 @@ Each 10-minute window is compared with the 7 days before that day, for the same 
 - A user agent sending its usual volume to its usual pages is not flagged.
 - A day with hardly any requests in the log is not history: fewer than 300, and fewer than a twentieth of the busiest day's. The number of days an alert names leaves such days out.
 - What a scanner did in the past week, and every burst people were told about, stays out of the usual traffic. A tool that attacked yesterday is still unusual today.
-- Refused requests on a page people use are compared with the usual day and not with the busiest one. So guessing that grows from day to day does not become normal.
+- Refused requests on a page people use are compared with the usual day and not with the busiest one: 30 in ten minutes are flagged when that is 10 times as many as on the usual day. So guessing that grows from day to day does not become normal.
 - A page that refuses many requests every day is not flagged for a few more.
 - Forms sent to one page by 12 or more visitors are also flagged when there are more than ever in the past week and 10 times as many as on the usual day. A page that got its first forms this week has no usual day yet.
 
@@ -26,7 +26,7 @@ Known limits: an attacker who looks like a common browser and gets answers that 
 A window is flagged by plain arithmetic. If nothing is flagged, no reviewer is called.
 
 **Acceptance criteria:**
-- One client requesting many pages the site has never served is flagged: 8 different missing pages in ten minutes are enough.
+- One client requesting many pages the site has never served is flagged: 8 different missing pages in ten minutes are enough. A reader who meets 8 broken links among as many pages that work is not flagged on a site where others read much more.
 - One visitor who is refused on many pages that people do read is flagged, even though the same requests with normal answers would not be.
 - One user agent spread over many clients, one request each, is flagged.
 - A quiet window gives no flags.
@@ -226,7 +226,7 @@ CloudFront delivers its access logs, with the answer codes, up to an hour or mor
 
 **Acceptance criteria:**
 - Slack, PagerDuty, email and any https address get the same facts: what happened, how serious it is, the rule or limit, how many normal requests it would have hit last week, and how much of the burst it covers.
-- With no safe rule or limit, the message says so, and why the closest one was not safe.
+- With no safe rule or limit, the message says so, and why the closest one was not safe. If the only reason is that the visitors look like normal readers, it says that, how many normal requests the rule would have hit, and what to do next.
 - Text from visitors shows as plain text, with no working links, mentions or formatting.
 - At most 6 attack messages go out in an hour. The rest are counted in one line.
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
@@ -357,7 +357,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 `docs/FINDINGS.md` describes the form. It has a version number.
 
 **Acceptance criteria:**
-- There is one line when a burst is found and one for each later change, with the rule as AWS wants it, the replay numbers, the reasons, the parts of a longer attack, and what the reviewers said.
+- There is one line when a burst is found and one for each later change, with the rule as AWS wants it, the replay numbers, the reasons, what to check first (AWAF-NOTES), the parts of a longer attack, and what the reviewers said. A change in only what to check first sends no line.
 - The lines go to the file named with `--findings`, and to the log with `--log json`. The webhook message has the same object, so the full rule leaves a container that has no shell and no open port, without anything written to AWS.
 - No line has a visitor address. Text from visitors is cleaned like in a message, stays inside JSON strings, and can never start a new line.
 
@@ -409,7 +409,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 ### AWAF-NOTES: What to check before believing an alert
 **Verification:** test
 
-Some ordinary things look like an attack. Each alert says so when one of them fits, next to the rule.
+Some ordinary things look like an attack. Each alert says so when one of them fits: in the report, in the message and in the line of JSON. No note has a visitor address.
 
 **Acceptance criteria:**
 - With fewer than 3 full days of traffic before the burst, the note says how many there were.
@@ -676,6 +676,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 
 **Acceptance criteria:**
 - The page has no visitor addresses, and loads nothing from the internet.
+- Each burst is compared with the days before over the length of time that was counted: 10 minutes, an hour or a day. The page names it, and the facts for the AI do too.
 - Text from visitors cannot run in the page, or as a formula in the saved request lists.
 - A week with nothing unusual says so.
 - Traffic that comes back within 7 days is not listed twice. Its alert says how often it came back.
