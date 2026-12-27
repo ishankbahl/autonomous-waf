@@ -85,6 +85,6 @@ def write(folder):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         sys.exit("Usage: python tools/terraform_samples.py FOLDER")
     print(f"Wrote {len(write(sys.argv[1])) + 2} files to {sys.argv[1]}. Check them there with: terraform init && terraform validate")

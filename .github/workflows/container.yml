@@ -129,9 +129,22 @@ jobs:
           cd examples/simple
           terraform init -backend=false -input=false -lockfile=readonly
           terraform validate
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Check the Terraform code awaf writes for its suggested rules
+        run: |
+          uv run --locked --no-dev python tools/terraform_samples.py "$RUNNER_TEMP/samples"
+          cp deploy/terraform/.terraform.lock.hcl "$RUNNER_TEMP/samples/"
+          cd "$RUNNER_TEMP/samples"
+          terraform fmt -check -diff
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          echo "SAMPLES=$(grep -l aws_wafv2_rule_group ./awaf-*.tf | wc -l)" >> "$GITHUB_ENV"
       - run: |
           scan=$(grep '^Passed checks' "$RUNNER_TEMP/checkov.txt" | paste -sd ';')
-          echo "::notice title=Terraform::The form is right, the module and its example are valid, and its tests against a made-up AWS say: $(tail -1 "$RUNNER_TEMP/tests.txt") Checkov on the module and on the Dockerfile: $scan. Each skipped check has its reason in the file. No real AWS account was used."
+          echo "::notice title=Terraform::The form is right, the module and its example are valid, and its tests against a made-up AWS say: $(tail -1 "$RUNNER_TEMP/tests.txt") Checkov on the module and on the Dockerfile: $scan. Each skipped check has its reason in the file. Files with suggested rules that Terraform also accepts: $SAMPLES. No real AWS account was used."
 
   fake-aws:
     name: run awaf against a fake AWS
