@@ -221,6 +221,15 @@ def test_slow_guessing_on_a_busy_page_is_flagged_by_the_name_that_sends_the_form
 
 
 # Traces: AWAF-SLOW
+@pytest.mark.parametrize("loads, told", [(360, True), (800, False)])
+def test_a_tool_that_loads_the_page_before_most_forms_is_still_told_by_its_name(loads, told):
+    forms = on_a_busy_page("Collector/2.0", 400, 40)
+    own = [r for r in forms if r[2] == "Collector/2.0"] * 2
+    found = flags(forms + [(ts - timedelta(seconds=1), client, ua, "GET", path, 200, None) for ts, client, ua, _, path, *_ in own[:loads]])
+    assert any(f.keys == {"ua": "Collector/2.0"} and f.since for f in found) == told
+
+
+# Traces: AWAF-SLOW
 def test_a_tool_that_sends_as_many_forms_every_day_is_not_flagged():
     assert flags(on_a_busy_page("sync/1", 400, 40, days=8)) == []
 
