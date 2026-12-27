@@ -2,6 +2,7 @@
 # python -m bench.parts tune | final1   (see bench/METHOD.md)
 import hashlib
 import json
+import os
 import pathlib
 import random
 import re
@@ -15,7 +16,7 @@ from bench import attacks
 from bench.sources import attack_common
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
+DATA = pathlib.Path(os.environ.get("AWAF_BENCH_DATA") or ROOT / "data")
 SEED = 20261227
 HISTORY = 7
 MOST_ROWS = 20_000
@@ -24,11 +25,11 @@ KIT = 0.5
 
 # site: (log, {part: (first day of history, days in all)}, login page, address style)
 SITES = {
-    "library": ("data/library/full.parquet", {"tune": ("2018-03-01", 30)}, "/MyResearch/Home", "masked"),
-    "shop": ("data/normal/eclog/normal.parquet", {"tune": ("2019-12-08", 28), "final1": ("2020-01-13", 28), "final2": ("2020-02-17", 28), "final3": ("2020-03-23", 28)}, "/inne/logowanie.php", "number"),
-    "homepage": ("data/normal/secrepo/normal.parquet", {"tune": ("2026-01-09", 91), "final1": ("2026-04-13", 91), "final2": ("2026-07-20", 91)}, None, "dotted"),
-    "students": ("data/normal/sis/normal.parquet", {"final1": ("2018-07-31", 15)}, "/studium/verif.php", "dotted"),
-    "registry": ("data/normal/registry/normal.parquet", {"final1": ("2017-07-11", 15), "final2": ("2017-07-28", 14)}, None, "none"),
+    "library": ("library/full.parquet", {"tune": ("2018-03-01", 30)}, "/MyResearch/Home", "masked"),
+    "shop": ("normal/eclog/normal.parquet", {"tune": ("2019-12-08", 28), "final1": ("2020-01-13", 28), "final2": ("2020-02-17", 28), "final3": ("2020-03-23", 28)}, "/inne/logowanie.php", "number"),
+    "homepage": ("normal/secrepo/normal.parquet", {"tune": ("2026-01-09", 91), "final1": ("2026-04-13", 91), "final2": ("2026-07-20", 91)}, None, "dotted"),
+    "students": ("normal/sis/normal.parquet", {"final1": ("2018-07-31", 15)}, "/studium/verif.php", "dotted"),
+    "registry": ("normal/registry/normal.parquet", {"final1": ("2017-07-11", 15), "final2": ("2017-07-28", 14)}, None, "none"),
 }
 # These sources recorded a real app, so a page that worked there is swapped for a page that works here.
 REAL_APPS = {"modsecwp", "ocatak", "webbot", "modsec30", "aitlds2", "camlds", "mawa", "botsv1", "lab"}
@@ -218,7 +219,7 @@ def load_normal(con, site, part, ja4="NULL::VARCHAR"):
     # Fills table n with the site's own log and says which pages work, for planting.
     log, _, _, style = SITES[site]
     first, begin, end = window(site, part)
-    log = (ROOT / log).as_posix()
+    log = (DATA / log).as_posix()
     has = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM '{log}'").fetchall()}
     drop = "EXCLUDE (ja4)" if "ja4" in has else ""
     asn = "" if "asn" in has else ", NULL::BIGINT AS asn"
@@ -302,15 +303,25 @@ def build(part):
 
 
 def main(name, make):
-    # Tuning parts can be built again and again. A locked part is built once.
+    # Tuning parts can be built again and again. A locked part keeps its first fingerprints, whoever builds it.
+    from bench import data
+    data.ready_to_build(name.removeprefix("stages-"), name.startswith("stages-"))
     if name.endswith("tune"):
         make()
         return
     lock = ROOT / "bench/final" / f"{name}.json"
-    if lock.exists():
-        raise SystemExit(f"{lock} exists. A locked part is built once.")
-    lock.parent.mkdir(exist_ok=True)
-    lock.write_text(json.dumps(make(), indent=1) + "\n", "utf8", newline="\n")
+    if lock.exists() and (DATA / "parts" / name).exists():
+        raise SystemExit(f"{lock.name} and its data are both there. A locked part is built once.")
+    made = json.loads(json.dumps(make()))
+    if not lock.exists():
+        lock.parent.mkdir(exist_ok=True)
+        lock.write_text(json.dumps(made, indent=1) + "\n", "utf8", newline="\n")
+        return
+    held = json.loads(lock.read_text("utf8"))
+    other = [k for k in ("campaigns_sha256", "sites") if made[k] != held[k]]
+    if other:
+        raise SystemExit(f"{name} was built, but it isn't the part that was locked: {' and '.join(other)} differ from bench/final/{lock.name}. It can't be scored.")
+    print(f"{name} has the same fingerprints as bench/final/{lock.name}.")
 
 
 if __name__ == "__main__":

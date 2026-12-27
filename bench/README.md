@@ -6,33 +6,54 @@ It answers two questions. How many public attack tools does awaf catch, next to 
 - `TRIES.md`: every scored try on a locked part, the bad ones too.
 - `TUNING.md`: what we saw on the part we tuned on, and why we changed the detector.
 - `RESULT.md` and `MODELS.md`: the first, smaller test from December 2026, which awaf didn't pass.
-- `sources/NORMAL.md` and `sources/ATTACKS.md`: where the traffic comes from, with links, dates and licences.
+- `DATA.md`: every file you need, with its page, size, licence and the command that prepares it.
+- `sources/NORMAL.md` and `sources/ATTACKS.md`: more about where the traffic comes from, with dates and the checksum of each download.
 
 ## Run it yourself
 
-The data isn't in this repository, because some licences don't allow it and it is large.
+You need Python 3.12 and [uv](https://docs.astral.sh/uv/). The commands below start from a fresh copy of this repository. `--group bench` adds the one package that only the benchmark uses.
 
-1. Download the sources listed in the two files above into `data/normal/<name>` and `data/attacks/<name>/raw`. Each section names its loader and the command. The addresses and names in them are other people's text, so treat them as untrusted: nothing in them should ever be run or opened as a page.
+1. The data isn't in this repository, because some licences don't allow it and it is large. This says which files are missing, and where to get each one:
+
+   ```
+   uv run --group bench python -m bench.data
+   ```
+
+   Download them by hand into the folders it names, then run the loader named beside each one. The addresses and names in these files are other people's text, so treat them as untrusted: nothing in them should ever be run or opened as a page. To keep the data in another folder than `data/`, put that folder in `AWAF_BENCH_DATA`.
 2. Mix the attacks into the normal traffic of the tuning part. Building one part needs up to 30 GB of memory.
 
    ```
-   uv run python -m bench.parts tune
-   uv run python -m bench.stages tune
+   uv run --group bench python -m bench.parts tune
+   uv run --group bench python -m bench.stages tune
    ```
 
 3. Score it. This takes a few minutes on 16 cores.
 
    ```
-   uv run python -m bench.measure tune
+   uv run --group bench python -m bench.measure tune
    ```
+
+   `bench/simple.json` holds the settings of the simple methods. `uv run --group bench python -m bench.simple tune` picks them again.
+
+## What to know before you trust it
+
+- **One rival is close to our own list.** awaf ships a changed copy of the OWASP Core Rule Set's list of protected files (`awaf/SENSITIVE-NAMES-SOURCE.txt` says what we changed). The same list is part of the simple method called "OWASP lists", and it helped to decide which requests in the normal logs came from real scanners. So awaf, a rival and the labels aren't independent of each other.
+- **No comparison with what AWS sells.** AWS Managed Rules, Amazon's IP reputation list and Bot Control aren't here. AWS runs them on live requests and doesn't publish the exact rules, so nobody can run them on old public logs. If you already pay for them, this benchmark can't tell you what awaf adds.
+- **Several simple methods at once.** The marks are held against the best single simple method. Next to it stands what several of them catch together, because a careful team would use more than one.
 
 ## The locked parts
 
-`final/` holds a fingerprint of each locked part, saved before any tuning. Building a locked part again must give the same fingerprint. A locked part is scored once, with `python -m bench.measure final1 --idea "what is different this time"`. The result goes into `tries/` and `TRIES.md` whatever it is. After that, the part can't be used to judge a new idea.
+`final/` holds a fingerprint of each locked part, saved before any tuning. Building a locked part again must give the same fingerprint, and `bench.parts` checks that. A locked part is scored once:
+
+```
+uv run --group bench python -m bench.measure final1 --idea "what is different this time"
+```
+
+Before it scores anything, this checks the data against the fingerprint, checks that all code is committed, and looks for an earlier try. Then it writes the try into `tries/`, before the first number is printed. The result goes into the same file, whatever it is, and gets a line in `TRIES.md`. After that, the part can't be used to judge a new idea. Running the same code again must give the same numbers. From the first try on, every rerun is written down as well, also one that was refused.
 
 ## The AI check
 
-- `python -m bench.busy practice` lists harmless busy moments, such as a sale or an app update, and sends nothing. With `--ask` it puts them to the AI reviewers, and awaf should hold them back.
-- `python -m bench.old_bursts` asks today's reviewers about bursts saved from the first test.
+- `uv run --group bench python -m bench.busy practice` lists harmless busy moments, such as a sale or an app update, and sends nothing. With `--ask` it puts them to the AI reviewers, and awaf should hold them back.
+- `uv run --group bench python -m bench.old_bursts` asks today's reviewers about bursts saved from the first test.
 
 Asking the AI costs money or part of a subscription. Both say how many questions they will ask.

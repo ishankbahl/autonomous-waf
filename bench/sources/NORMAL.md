@@ -42,11 +42,11 @@ The crawler share goes by the name a visitor gives. Checking the owner's network
 ### Load them
 
 ```
-python bench/sources/normal_eclog.py <final-log2.zip> <out>/normal.parquet
-python bench/sources/normal_sis.py <sis-log-201808-anonymous.txt> <out>/normal.parquet 2018-08-15
-python bench/sources/normal_secrepo.py <folder with the .gz files> <out>/normal.parquet
-python bench/sources/normal_registry.py <DockerRegistryTraces.tar.gz> dal09 <out>/normal.parquet
-python bench/sources/check_normal.py <out>/normal.parquet
+uv run --group bench python bench/sources/normal_eclog.py <final-log2.zip> <out>/normal.parquet
+uv run --group bench python bench/sources/normal_sis.py <sis-log-201808-anonymous.txt> <out>/normal.parquet 2018-08-15
+uv run --group bench python bench/sources/normal_secrepo.py <folder with the .gz files> <out>/normal.parquet
+uv run --group bench python bench/sources/normal_registry.py <DockerRegistryTraces.tar.gz> dal09 <out>/normal.parquet
+uv run --group bench python bench/sources/check_normal.py <out>/normal.parquet
 ```
 
 The sis archive needs `zpaq x sis-log.zpaq sis-log-201808-anonymous.txt` first.

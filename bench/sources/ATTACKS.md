@@ -19,7 +19,7 @@ The data folder is not in git. Each loader writes `data/attacks/<source>/campaig
 - `label_from` starts with "dataset" or "our rule" and says how the label was made.
 - `stage` is a number and a step name, such as `02 brute_force_login`. The number is the order in which the step first appeared. It is NULL where steps are not known.
 
-To run one loader: `python -I -X utf8 bench/sources/attack_<source>.py data/attacks/<source>/raw data/attacks/<source>`
+To run one loader: `uv run --group bench python -I -X utf8 bench/sources/attack_<source>.py data/attacks/<source>/raw data/attacks/<source>`
 
 ## How campaigns and names are made
 - **Campaign (unlabelled logs):** same rule as `bench/attacks.py`. Requests with the same User-Agent and JA4, no gap over an hour, 20 requests or more. Addresses are not used, so one campaign can hold many senders.
