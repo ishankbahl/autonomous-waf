@@ -26,6 +26,9 @@ DEFAULTS = {
     "surge": 1.0,
     "surge_from": 50,
     "newcomers": 12,
+    "w_posts": 0.6,
+    "posts_from": 30,
+    "posts_over": 3,
 }
 
 GROUPS = {
@@ -195,6 +198,7 @@ def score_range(con, start, end, base, params=None, events="events"):
         else:
             first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, sum(n) AS n, {probes} AS probes, {fails} AS fails, count(DISTINCT client) AS clients, 0 AS one FROM cells{only} GROUP BY w, {cols} HAVING sum(n) >= {p['min_requests']}")
     con.execute(f"CREATE OR REPLACE TEMP TABLE groups AS {' UNION ALL '.join(first)}")
+    # Forms are sent far less often than pages are read, so a smaller jump already means guessing.
     # A browser version not seen before is compared with the rest of its family, so an update is not a spike.
     con.execute(f"""CREATE OR REPLACE TEMP TABLE strong AS
         WITH g AS (SELECT g.*, k.fam FROM groups g LEFT JOIN names k ON k.ua = g.ua),
@@ -204,9 +208,10 @@ def score_range(con, start, end, base, params=None, events="events"):
             LEFT JOIN b_peak o ON o.kind = 'ua' AND o.a = g.ua
             LEFT JOIN b_peak f ON f.kind = replace(g.kind, 'ua', 'fam') AND f.a = g.fam AND f.b IS NOT DISTINCT FROM g.tmpl
             LEFT JOIN b_peak ff ON ff.kind = 'fam' AND ff.a = g.fam),
-        v AS (SELECT * EXCLUDE (before), CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
+        v AS (SELECT * EXCLUDE (before), (kind = 'method_tmpl' AND method NOT IN ('GET', 'HEAD') AND n >= {p['posts_from']}
+                AND greatest(n / (before + 1), one / (one_before + 1)) >= {p['posts_over']}) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
         SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), CASE WHEN kind = 'method_tmpl' THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
-        FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']})""")
+        FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts""")
     flags = []
     for kind in kinds:
         flags += scored(con, kind, base, p)
@@ -227,12 +232,12 @@ def scored(con, kind, base, p):
         focus = f"s.n / (SELECT sum(n) FROM cells c WHERE c.w = s.w AND c.{who} IS NOT DISTINCT FROM s.{who})"
     cur = con.execute(f"""
         WITH t AS (SELECT s.w, {', '.join('s.' + k for k in KEYS)}, any_value(s.n) AS n, any_value(s.clients) AS clients, any_value(s.probes) AS probes, any_value(s.peak) AS peak, any_value(s.volume) AS volume,
-                any_value(s.newagent)::INT AS newagent, count(DISTINCT c.net) AS nets, count(DISTINCT c.path) AS paths, count(DISTINCT c.ua) AS uas, avg(c.unseen::INT) AS unseen, coalesce(avg((c.status >= 400)::INT), 0) AS errors,
+                any_value(s.newagent)::INT AS newagent, any_value(s.posts)::INT AS posts, count(DISTINCT c.net) AS nets, count(DISTINCT c.path) AS paths, count(DISTINCT c.ua) AS uas, avg(c.unseen::INT) AS unseen, coalesce(avg((c.status >= 400)::INT), 0) AS errors,
                 greatest(count(DISTINCT c.path) FILTER (c.unseen OR c.status >= 400), count(DISTINCT c.client) FILTER (c.unseen OR c.status >= 400)) AS breadth
             FROM strong s JOIN cur c ON c.w = s.w AND {same} WHERE s.kind = '{kind}' GROUP BY s.w, {', '.join('s.' + k for k in KEYS)}),
         s AS (SELECT *, greatest(0, errors - {base['error_rate']}) AS err, least(1, ln(1 + breadth) / ln(11)) AS spread, least(1, ln(n / {p['min_requests']}.0) / ln(50)) AS size FROM t),
         x AS (SELECT *, {focus} AS focus FROM s)
-        SELECT *, round({p['w_volume']} * volume * focus + ({p['w_unseen']} * unseen + {p['w_errors']} * err) * spread + {p['w_newagent']} * newagent + {p['w_size']} * size, 6) AS score FROM x WHERE score >= {p['threshold']}""")
+        SELECT *, round({p['w_volume']} * volume * focus + ({p['w_unseen']} * unseen + {p['w_errors']} * err) * spread + {p['w_newagent']} * newagent + {p['w_posts']} * posts + {p['w_size']} * size, 6) AS score FROM x WHERE score >= {p['threshold']}""")
     named = [d[0] for d in cur.description]
     found = [dict(zip(named, r)) for r in cur.fetchall()]
     return [Flag(d["w"], kind, {k: d[k] for k in cols}, d["score"], int(d["n"]), {k: float(d[k]) if k in ("volume", "focus", "peak") else int(d[k]) if k == "newagent" else d[k] for k in FACTS}) for d in found]
