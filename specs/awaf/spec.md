@@ -421,7 +421,7 @@ Some ordinary things look like an attack. Each alert says so when one of them fi
 - A name that is new to the site and gets nearly only normal answers: the note says that it can be a search engine, a partner or a tool of the site's owner, and to find out who it is first. This holds for whatever the burst was found by, such as its fingerprint, when at least 90% of it came from a program's name that is new to the site.
 - When the log has no answers, awaf can't tell such visitors from an attack. The rule or limit stays, and the note says that the log does not say how the site answered.
 - When the same burst, or an earlier one that this advice would have counted too, was seen on other days, the note says how many bursts and on how many days, and that it can be a daily job of the site or a partner. It also says that the check against normal traffic can leave these bursts out.
-- When the page check left out good answers because their visitors look like the burst (AWAF-REPLAY), the note says how many. It says that this can be the attacker trying things out first or a small partner, and to find out who it is before the rule may block.
+- When the page check left out good answers because their visitors look like the burst (AWAF-REPLAY), the note says how many. It says that this can be the attacker trying things out first or a small partner, and to find out who it is before the rule may block. For a limit the note says that it would have held these answers on pages with little use (AWAF-LIMIT-SAFE).
 - A note never holds a visitor's address.
 
 ### AWAF-PIECES: Rules on pieces of page names
@@ -454,6 +454,9 @@ With fewer than 30,000 requests in the past week, a test without a single hit do
 
 **Acceptance criteria:**
 - A limit is offered only if it would have stopped at most 0.01% of the past week's normal requests.
+- A limit is also checked page by page. It is offered only if it would have held at most one in ten of the past week's good answers on any page people use, on all spellings of a page together, and on the small pages of a folder together (as in AWAF-REPLAY). Otherwise the next limit is tried, and when none is left there is no limit.
+- For a limit a page counts as used from 50 good answers in the past 7 days on, whoever got them. A limit holds one visitor for some minutes and closes no page, and a visitor who sends a few quick requests early could otherwise take every limit away. When a limit would have held more than one in ten of the good answers of a page with 10 to 49 of them, the alert says how many (AWAF-NOTES).
+- Small pages in different folders aren't added up for a limit. One fast reader of many small pages would rule out every limit.
 - A limit that stops only a part of a burst is offered when nothing better is safe, if that part is at least half.
 
 ### AWAF-HOSTILE-TEXT: Log text is data

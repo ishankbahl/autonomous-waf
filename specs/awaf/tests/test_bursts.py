@@ -497,3 +497,36 @@ def test_only_a_look_that_hardly_anyone_had_is_the_bursts_own():
         looks.append(rules.own_look(con, 100))
     # Four requests are more than 0.01% of 30,240, and three are not.
     assert looks == [("FALSE", []), ("fam = ? OR (fam = ? AND ja4 = ?)", ["acme/#", "acme/#", BROWSER_TLS])]
+
+
+def quick(n, page="/partner/upload", status=200, before=0):
+    """One partner's requests within a few minutes, two days before the burst."""
+    return [(DAY - timedelta(days=2, seconds=n - i + before), "10.7.0.1", USUAL, "POST", page.format(i), status, None) for i in range(n)]
+
+
+SLOWLY = [(DAY - timedelta(days=5, minutes=-3 * i), f"10.7.1.{i % 250}", USUAL, "POST", "/partner/upload", 200, None) for i in range(900)]
+
+
+# Traces: AWAF-LIMIT-SAFE, AWAF-NOTES
+@pytest.mark.parametrize("past, page, limit, note", [
+    ([], "/partner/upload", True, []), (quick(111), "/partner/upload", True, []), (quick(112), "/partner/upload", False, []), (quick(200), "/partner/upload", False, []),
+    ([*quick(200), *SLOWLY], "/partner/upload", True, []), (quick(200, status=404), "/partner/upload", True, []), (quick(200, "/partner/{}/x"), "/partner/{}/x", False, []),
+    ([*quick(100, status=404, before=49), *quick(49)], "/partner/upload", True, ["49"]), ([*quick(100, status=404, before=50), *quick(50)], "/partner/upload", False, []),
+], ids=["nobody came", "11 of 111 held", "12 of 112 held", "100 of 200 held", "100 of 1100 held", "none of them worked", "small pages of a folder", "49 on a page with little use", "50 on a page"])
+def test_a_limit_never_holds_much_of_a_page_that_people_use(past, page, limit, note):
+    scan = [(DAY + 5 * HOUR + timedelta(seconds=i * 0.3), f"99.9.0.{i % 3}", USUAL, "POST", page.format(i), 404, None) for i in range(900)]
+    [a] = run.run(busy(tls_site([*scan, *past], tls="NULL")), DAY, 1)
+    assert a.rule is None and bool(a.limit) == limit
+    assert [s.split(" answered")[0].split()[-1] for s in a.notes if "little use" in s] == note
+
+
+# Traces: AWAF-LIMIT-SAFE
+@pytest.mark.parametrize("pages, harm, spared", [
+    ({"/a": (49, 49)}, 0, 49), ({"/a": (4, 49)}, 0, 0), ({"/a": (9, 9)}, 0, 0), ({"/a": (50, 50)}, 1, 0), ({"/a": (5, 50)}, 0.1, 0), ({"/a": (25, 25), "/A/": (25, 25)}, 1, 25),
+    ({"/a/b": (25, 25), "/a/c": (0, 25)}, 0.5, 25), ({"/a/b": (25, 25), "/a/c": (0, 50)}, 0, 25), ({"/a/b": (40, 40), "/c/d": (40, 40)}, 0, 40),
+], ids=["little use", "little use, little harm", "hardly any use", "a used page", "a bit of a used page", "two spellings", "half a folder of small pages", "next to a busy page", "two folders"])
+def test_which_pages_count_for_a_limit(pages, harm, spared):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE hist (method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN, held INTEGER)")
+    con.executemany("INSERT INTO hist VALUES ('GET', ?, ?, 0, FALSE, ?)", [(page, every, held) for page, (held, every) in pages.items()])
+    assert rules.worst_page(con, {}, "SELECT tmpl, method, held AS good FROM hist", []) == (pytest.approx(harm), spared)
