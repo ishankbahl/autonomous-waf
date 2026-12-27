@@ -199,7 +199,7 @@ class Keeper:
         if not alone:
             if times == 1 or not self.spoken or self.log.lines:
                 self.spoken = True
-                self.log("problem", f"\n{what} {then} {again}\n", "error", name=name)
+                self.log("problem", f"\n{what} {then}{f' {again}' if self.service.first and not self.args.once else ''}\n", "error", name=name)
             if times >= 2 and old.get("told") != name:
                 self.told("start", name, what, f"{then} {again}", now, times)
             else:
@@ -334,9 +334,12 @@ class Service:
             self.began, new = clock(), not self.first
             fine = self.round()
             if not self.first:
+                self.log("stopped", "None of the firewalls could be set up, so awaf stopped.")
                 return 1
             if self.args.once:
                 return 0 if fine else 1
+            if new and (missing := [k.label for k in self.keepers if not k.watcher]):
+                self.log("start", f"Not set up yet: {', '.join(missing)}. awaf goes on trying by itself.")
             took = 0 if new else clock() - self.began
             if took > live.EVERY.total_seconds():
                 self.log("late", f"The last round took {timedelta(seconds=round(took))}. That is longer than 5 minutes, so messages come later. Give awaf more memory, or run it twice with half of the firewalls each.", "warning", seconds=round(took))

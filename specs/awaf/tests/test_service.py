@@ -165,6 +165,15 @@ def test_when_no_firewall_can_be_set_up_it_stops_and_says_why_for_each(office, c
     assert office.go(BEGAN + timedelta(hours=1)) == 1
     out = capsys.readouterr().out
     assert all(f"{label}: " in out for label in BLOCKS.values()) and office.now == BEGAN
+    assert "again at the next check" not in out and "None of the firewalls could be set up, so awaf stopped." in out
+
+
+# Traces: AWAF-SEVERAL
+def test_after_the_first_round_it_says_that_it_goes_on_trying_the_one_that_failed(office, capsys):
+    office.ready("shop")
+    office.clouds["blog"].fake.denied["ListWebACLs"] = "AccessDenied"
+    assert office.go(BEGAN + timedelta(minutes=3)) == 0
+    assert "Not set up yet: blog in Test. awaf goes on trying by itself." in capsys.readouterr().out
 
 
 # Traces: AWAF-SETTINGS
