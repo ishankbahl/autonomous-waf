@@ -69,7 +69,7 @@ STOPS = {
     "kept_not_opened": ("The kept logs in {folder} could not be opened: {why}.", "The file was not changed. Check the disk it is on, and how many files this user may have open."),
     "kept_damaged": ("The kept logs in {folder} cannot be opened. The file seems to be damaged.", "Delete them with `awaf watch --forget`, then run `awaf watch` again. It copies the past week again and goes on from there."),
     "watch_running": ("Another `awaf watch` is already running for {name}.", "Leave that one running, or stop it first with Ctrl+C."),
-    "no_settings_file": ("The settings file {file} cannot be read ({why}).", "Check the name after `--settings`, or the variable AWAF_SETTINGS, and that this user may read the file."),
+    "no_settings_file": ("The settings file {file} cannot be read ({why}).", "Check the file's name, and that this user may read it. The name is the one you typed, or the one in the variable AWAF_SETTINGS."),
     "settings_not_toml": ("The settings file {file} is not written the way TOML needs it: {why}.", "Correct that place. Text goes between quotes. Write Windows folders with / instead of \\."),
     "bad_settings": ("The settings file {file} has {count}:\n{list}", "Correct them, then check the file with `awaf settings FILE`. Nothing was read from AWS."),
     "no_such_block": ("No firewall in the settings file is called {name}. It has: {names}.", "Give one of these names after `--firewall`."),

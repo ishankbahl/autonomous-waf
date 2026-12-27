@@ -167,6 +167,14 @@ def test_a_file_that_is_no_settings_file_is_refused_with_a_text(tmp_path, conten
     assert stop.value.name == name and str(path) in str(stop.value)
 
 
+# Traces: AWAF-SETTINGS, AWAF-MESSAGES
+def test_a_missing_file_is_named_without_an_option_that_nobody_typed(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["settings", "nofile.json"]) == 1
+    said = "".join(capsys.readouterr())
+    assert "nofile.json" in said and "Check the file's name" in said and "AWAF_SETTINGS" in said and "--settings" not in said
+
+
 # Traces: AWAF-SETTINGS
 def test_the_checking_command_needs_no_aws_and_no_secrets(file, monkeypatch, capsys):
     monkeypatch.setattr(aws_setup.boto3, "Session", lambda *a, **k: pytest.fail("the check asked AWS"))

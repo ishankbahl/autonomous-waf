@@ -628,7 +628,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 
 **Acceptance criteria:**
 - Each missing piece (no sign-in, a sign-in program that does not work, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes, a second `awaf watch` on the same folder, a damaged log file) gives a plain sentence and a next step, with no error trace.
-- The next step can be typed as it is: it names the command that was run and the option that is missing. This also holds for an unknown word, Ctrl+C, reviewers that did not finish, and nothing to delete.
+- The next step can be typed as it is: it names the command that was run and the option that is missing. This also holds for an unknown word, Ctrl+C, reviewers that did not finish, and nothing to delete. A missing settings file is named without an option that wasn't typed.
 - A call that awaf refuses to make is a bug in awaf, and the message says where to report it.
 - An unexpected error saves a note with the error type and code places only, and no log contents.
 
