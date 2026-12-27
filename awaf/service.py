@@ -340,7 +340,8 @@ class Service:
             self.log("problem", text, "warning")
 
     def write_metrics(self):
-        if self.metrics:
+        # Without a folder of its own, this run would write over the numbers of the one that has it.
+        if self.metrics and any(k.lock for k in self.keepers):
             try:
                 metrics.write(self.metrics, [k.note for k in self.keepers if k.tried])
                 self.said.pop("metrics", None)

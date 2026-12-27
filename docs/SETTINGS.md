@@ -97,7 +97,7 @@ Amazon's own library does the sign-in. We did not try this on real accounts.
 - They take turns. Every five minutes awaf checks one after the other, and only that one is open in memory. With 1.5 million made-up requests in the past week for each, one firewall needed 307 MB at most and four needed 319 MB. All four at once needed about 1 GB. The first start of a firewall reads the whole week and needs more: 793 MB for the same week, or 559 MB with `memory = "500MB"`. We measured this on Windows.
 - Each has its own normal traffic, saved state, report and messages.
 - When one fails, because its sign-in ran out or its logs are gone, you get a message about it, and the others go on. awaf tries again at the next check and tells you when it works.
-- If a round takes longer than five minutes, awaf says so. Then run it twice, with half of the firewalls in each file and another `data` folder.
+- If a round takes longer than five minutes, awaf says so. Then run it twice, with half of the firewalls in each file, another `data` folder and another `metrics` file.
 
 ## Is it still working?
 
@@ -127,7 +127,7 @@ Also have something outside this computer look, because a computer that is off c
 
 ## Numbers for Prometheus
 
-With `metrics`, awaf writes the file again after each check. awaf opens no port. The form is the one that Prometheus' node exporter reads from its textfile folder. The name of the file must end in `.prom` there, and node exporter must be allowed to read it.
+With `metrics`, awaf writes the file again after each check. A second `awaf watch` that is refused, because one already runs, leaves the file alone. Two that run side by side each need a file of their own. awaf opens no port. The form is the one that Prometheus' node exporter reads from its textfile folder. The name of the file must end in `.prom` there, and node exporter must be allowed to read it.
 
 Every number has the labels `firewall` and `account`.
 

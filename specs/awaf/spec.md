@@ -277,6 +277,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - The last time logs were read is when AWS last let awaf look for new log files, also when there were none. That logs stopped shows in how far the newest line is behind and in the open problems, and `docs/SETTINGS.md` has an alarm for each.
 - It has no text from visitors. Names from the settings file cannot break its form.
 - A restart, or a folder that another run uses, does not set a counted number back or take the name of the firewall away.
+- A run that holds no folder writes no metrics. So a second `awaf watch` that is refused leaves the file of the one that runs as it is.
 
 ### AWAF-JSON-LOG: One JSON object per line
 **Verification:** test

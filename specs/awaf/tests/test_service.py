@@ -866,12 +866,28 @@ def test_a_restart_never_sets_the_counted_numbers_back(office):
 
 
 # Traces: AWAF-METRICS, AWAF-SEVERAL
-def test_firewalls_whose_folders_are_in_use_keep_their_own_names_in_the_metrics(office):
+def test_a_firewall_whose_folder_is_in_use_keeps_its_own_name_in_the_metrics(office):
     office.ready()
-    held = [lock.take(office.state(name).parent) for name in BLOCKS]
-    assert office.go(BEGAN + timedelta(minutes=5), "--metrics", "awaf.prom") == 1
+    held = lock.take(office.state("blog").parent)
+    assert office.go(BEGAN + timedelta(minutes=5), "--metrics", "awaf.prom") == 0
     names = re.findall(r'^awaf_errors_total\{firewall="(\w*)",account="(\w*)"\}', (office.folder / "awaf.prom").read_text("utf-8"), re.M)
     assert names == [("shop", "Production"), ("blog", "Test")]
+    held.close()
+
+
+# Traces: AWAF-METRICS, AWAF-STOP
+@pytest.mark.parametrize("words", [["--settings", "awaf.toml"], ["--yes"]])
+def test_a_second_run_that_is_refused_leaves_the_metrics_of_the_first_alone(office, capsys, words):
+    office.ready("shop")
+    shutil.copytree(office.made.path.parent, office.folder / "awaf-data" / "shop-acl")
+    assert office.go(BEGAN + timedelta(minutes=5), "--firewall", "shop", "--metrics", "awaf.prom") == 0
+    file = office.folder / "awaf.prom"
+    before, held = file.read_bytes(), [lock.take(folder) for folder in (office.state("shop").parent, office.folder / "awaf-data" / "shop-acl")]
+    capsys.readouterr()
+    office.at(office.now + timedelta(minutes=5))
+    assert cli.main(["watch", *words, "--firewall", "shop" if "--settings" in words else "shop-acl", "--metrics", "awaf.prom"]) == 1
+    assert "is already running for" in capsys.readouterr().out
+    assert file.read_bytes() == before and b"awaf_last_check_timestamp_seconds{" in before
     for lock_ in held:
         lock_.close()
 
