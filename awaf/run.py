@@ -43,11 +43,19 @@ class Alert:
         if days < detect.MIN_DAYS:
             out.append(f"There {'was no full day' if not days else 'was only 1 full day' if days == 1 else f'were only {days} full days'} of traffic to compare with, so this can be ordinary traffic that the log had not shown before.")
         fine, clients = facts.get("fine"), facts.get("clients", 0)
-        unknown = fine == 0 and not facts.get("errors") and not (self.rule and self.rule.listed)
+        # Bursts saved by older versions have no share of known codes.
+        known = facts.get("known", 1 if fine or facts.get("errors") else 0)
+        unknown = fine is not None and fine < rules.FINE and known < 1 - rules.FINE and not (self.rule and self.rule.listed)
+        shown = "the log does not say how the site answered" if unknown else "nearly all of the answers that the log shows were normal" if known < rules.FINE else ""
         if fine is not None and (fine >= rules.FINE or unknown) and clients >= detect.DEFAULTS["crowd_from"] and self.flag.n < rules.FEW_EACH * clients:
-            out.append(f"Many visitors sent only a few requests each, and {'the log does not say how the site answered' if unknown else 'nearly all of them got a normal answer'}. This can be a new page, form or app of your own site, so check that first.")
+            out.append(f"Many visitors sent only a few requests each, and {shown or 'nearly all of them got a normal answer'}. This can be a new page, form or app of your own site, so check that first.")
         elif (facts.get("newagent") or facts.get("stranger")) and fine is not None and (fine >= rules.FINE or unknown):
-            out.append(f"The name is new to this site, and {'the log does not say how the site answered' if unknown else 'nearly all of its requests got a normal answer'}. This can be a search engine, a partner or a tool of your own, so find out who it is first.")
+            out.append(f"The name is new to this site, and {shown or 'nearly all of its requests got a normal answer'}. This can be a search engine, a partner or a tool of your own, so find out who it is first.")
+        spared = self.replay.own_hits if self.advice and self.replay else 0
+        if spared and self.limit:
+            out.append(f"In the past week, this limit would have held {spared} answered requests on pages with little use, more than one in ten of what these pages got. That can be the attacker trying things out first, or a small partner of yours. Find out who it is before you let it block.")
+        elif spared:
+            out.append(f"In the past week, {spared} answered requests that this rule would have stopped came from visitors with the same name or fingerprint as this burst, on pages that hardly anyone else used. That can be the attacker trying things out first, or a small partner of yours. Find out who it is before you let it block.")
         other = len({round((f.window - self.flag.window) / detect.DAY) for f in self.again} - {0})
         bursts, on = len(self.again) + (self.replay.bursts if self.replay else 0), other + (self.replay.burst_days if self.replay else 0)
         if on:
@@ -114,6 +122,8 @@ def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
     if advice:
         # The same advice twice in a day is one alert, even when it stops only a part of the burst.
         earlier = next((a for a in reversed(drafted) if a.advice == advice and f.window - a.flag.window <= REPEAT_QUIET), None)
+    elif not earlier and rep and rep.refused:
+        earlier = next((a for a in alerts_that_count if turned_down_too(a, f, rep.refused)), None)
     if earlier and any(covers(a, f, bigger) for a in alerts if a is earlier or a.older is earlier):
         earlier.again.append(f)
         return None
@@ -176,6 +186,13 @@ def going_on(con, flag, alerts, drafted, events):
     # Usual forms to the page are in the table too, but are no part of the burst.
     share = told / (min(left, flag.n) if second else flag.n)
     return near[each.index(max(each))][0] if share >= 0.5 else None, share
+
+
+# Whether the alert is about the same attack at the same time, by the rule that was not safe for either of them.
+def turned_down_too(alert, flag, rule):
+    if alert.advice or not alert.replay or alert.replay.refused != rule or alert.small and flag.n >= SMALL:
+        return False
+    return any((g.since or g.window) <= flag.window and g.window >= (flag.since or flag.window) - detect.TEN for g in (alert.flag, *alert.again))
 
 
 # An alert without advice for the same visitor or name, from the past day, or the past week for a small one. A small one never stands in for a burst worth a message.

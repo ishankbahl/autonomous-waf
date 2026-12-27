@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import duckdb
 import pytest
-from conftest import CHROME, DAY, TOOL_TLS, tls_scan, tls_site
+from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
 
 from awaf import demo, detect, rules, run
 
@@ -281,6 +281,14 @@ def test_a_tool_that_says_it_is_not_a_browser_can_get_a_rule_on_its_name(status)
     assert [a.rule for a in found] == [rules.Rule(ua=name)]
 
 
+# Traces: AWAF-SPREAD
+@pytest.mark.parametrize("codes, on_name", [([200], False), ([200, None], False), ([200, None, None, None], False), ([404, None], True), ([None], True)], ids=["all", "half", "a quarter", "half and failed", "none"])
+def test_missing_answer_codes_do_not_count_as_failing(codes, on_name):
+    launch = [(*row[:5], codes[i % len(codes)], row[6]) for i, row in enumerate(crowd(200, 40, lambda i: f"/launch/{chr(97 + i % 20)}", ua=APP))]
+    found = alerts(launch)
+    assert found and all((a.rule == rules.Rule(ua=APP)) == on_name for a in found)
+
+
 OWN = "a new page, form or app of your own site"
 
 
@@ -325,6 +333,23 @@ def test_what_could_be_the_sites_own_launch_is_said_next_to_the_rule(launch, own
     found = run.run(tls_site(launch), DAY, 1)
     assert found and all(any(OWN in s for s in a.notes) == own for a in found)
     assert not any(row[1] in s for a in found for s in a.notes for row in launch)
+
+
+# Traces: AWAF-NOTES, AWAF-SPREAD
+@pytest.mark.parametrize("ua, codes, rule, words", [
+    (USUAL, [200, None], False, "answers that the log shows were normal"),
+    (USUAL, [200] * 8 + [None] * 2, False, "answers that the log shows were normal"),
+    (USUAL, [200] * 8 + [0] * 2, False, "answers that the log shows were normal"),
+    (USUAL, [200] * 19 + [None], False, "nearly all of them got a normal answer"),
+    (USUAL, [200] * 3 + [None] * 117, True, "answers that the log shows were normal"),
+    (USUAL, [404] + [None] * 19, True, "the log does not say how the site answered"),
+    (USUAL, [404, None], True, ""),
+    (APP, [200, None], True, "answers that the log shows were normal"),
+], ids=["half", "most", "most, the rest to come", "nearly all", "three", "few and failed", "half and failed", "app"])
+def test_missing_answer_codes_do_not_hide_a_launch(ua, codes, rule, words):
+    launch = [(*row[:5], codes[i % len(codes)], row[6]) for i, row in enumerate(crowd(120, 40, lambda i: "/launch", ua=ua, tls=TOOL_TLS))]
+    found = run.run(tls_site(launch), DAY, 1)
+    assert found and all((a.advice is not None, any(OWN in s and words in s for s in a.notes)) == (rule, bool(words)) for a in found)
 
 
 # Traces: AWAF-NOTES
@@ -416,5 +441,188 @@ def test_a_rule_may_hit_one_in_ten_of_a_page_at_most(sent, others, harm, passed)
     con = duckdb.connect()
     con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
     con.executemany("INSERT INTO hist VALUES (?, ?, 'POST', '/signin', ?, ?, FALSE)", [("sync/#", "sync/1", sent + 40, 40), ("x", "x", others, 0)])
-    rep = rules.Replay(7, 1_000_000, sent, 0, 1.0, worst_page_share=rules.page_harm(con, rules.Rule(ua="sync/1", method="POST", paths=("/signin",))))
+    rep = rules.Replay(7, 1_000_000, sent, 0, 1.0, worst_page_share=rules.page_harm(con, rules.Rule(ua="sync/1", method="POST", paths=("/signin",)))[0])
     assert rep.worst_page_share == pytest.approx(harm) and rep.passed == passed
+
+
+FORMS = tuple(f"/forms/{x}" for x in "signin signup reset contact quote refund claim invite verify leave report".split())
+
+
+def busy(con, times=99, until=DAY):
+    """On a busy site a hundred good answers a week are less than 0.01% of everything."""
+    con.execute("INSERT INTO events SELECT e.* FROM events e, range(?) WHERE path = '/' AND ts < ?", [times, until])
+    return con
+
+
+def answered(pages, each, ua=USUAL, tls=None, status=200, method="GET"):
+    """So many good answers in the past week on each of these pages, each for another visitor."""
+    return [(DAY - timedelta(days=1 + i % 6, minutes=11 * i + j), f"10.7.{j}.{i}", ua, method, page, status, tls) for j, page in enumerate(pages) for i in range(each)]
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("pages, each", [(FORMS, 9), (("/account/signin", "/account/signin/", "/account/Signin"), 9), (tuple(f"/account/signin?step={x}" for x in "abc"), 5)], ids=["eleven small pages", "one page with three spellings", "one page with three questions"])
+def test_a_rule_never_closes_small_pages_together(pages, each):
+    folder = pages[0].rpartition("/")[0]
+    con = busy(tls_site([*answered(pages, each), *tls_scan(USUAL, None, n=600, clients=20, path=lambda i: f"{folder}/{chr(97 + i % 26)}{chr(97 + i // 26)}")], tls="NULL"))
+    found = run.run(con, DAY, 1)
+    assert found and found[0].replay.normal_requests > 1_000_000
+    for a in found:
+        cond, vals = a.rule.sql() if a.rule else ("FALSE", [])
+        assert con.execute(f"SELECT count(*) FROM events WHERE client LIKE '10.7.%' AND {cond}", vals).fetchone()[0] < 10
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("pages, harm", [
+    ({"/a": (9, 9)}, 0), ({"/a": (5, 5), "/a/": (5, 5)}, 1), ({"/a": (5, 5), "/A?b=c": (5, 5)}, 1), ({"/a//b": (5, 5), "/a/b": (5, 5)}, 1),
+    ({"/a/b": (5, 5), "/a/c": (0, 95)}, 0), ({"/a/b": (3, 6), "/a/c": (0, 6)}, 0.25),
+    ({"/a/b": (5, 5), "/c/d": (4, 4)}, 0), ({"/a/b": (5, 5), "/c/d": (5, 5)}, 1), ({f"/{x}/y": (1, 9) for x in "abcdefghijkl"}, 1 / 9), ({"/a/b": (1, 11), "/a/c": (0, 9)}, 1 / 11),
+], ids=["one small page", "slash", "question mark and capitals", "two slashes", "next to a busy page", "half a folder of small pages", "nine on two folders", "ten on two folders", "a bit of many pages", "one page of ten"])
+def test_small_pages_count_together(pages, harm):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
+    con.executemany("INSERT INTO hist VALUES (?, ?, 'GET', ?, ?, 0, FALSE)", [row for page, (hit, every) in pages.items() for row in (("sync/#", "sync/1", page, hit), ("x", "x", page, every - hit))])
+    assert rules.page_harm(con, rules.Rule(ua="sync/1"))[0] == pytest.approx(harm)
+
+
+def on_forms(visitor, n, minutes=0, folder="/forms", ua=USUAL):
+    """One visitor who asks for pages next to small ones that people use."""
+    return [(DAY + 5 * HOUR + timedelta(minutes=minutes, seconds=i * 540 / n), visitor, ua, "GET", f"{folder}/{chr(97 + i % 26)}{chr(97 + i // 26)}", 404, None) for i in range(n)]
+
+
+# Traces: AWAF-ONE-ALERT
+@pytest.mark.parametrize("bursts, told", [
+    ([on_forms(f"99.9.0.{v}", 30) for v in range(20)], [30]),
+    ([on_forms(f"99.9.0.{v}", 60) for v in range(12)], [60]),
+    ([on_forms(f"99.9.0.{v}", 60, 10 * (v % 3)) for v in range(21)], [60]),
+    ([on_forms("99.9.0.1", 60), on_forms("99.9.0.2", 60, 40)], [60, 60]),
+    ([on_forms("99.9.0.1", 40), on_forms("99.9.0.2", 90, 10)], [40, 90]),
+    ([on_forms("99.9.0.1", 60), on_forms("99.9.0.2", 60, folder="/account")], [60, 60]),
+], ids=["twenty small", "twelve worth a message", "over half an hour", "half an hour later", "small, then worth a message", "on other pages"])
+def test_one_attack_whose_rule_is_turned_down_is_not_an_alert_for_each_visitor(bursts, told):
+    past = [*answered(FORMS, 10), *answered(("/account/signin",), 27)]
+    con = busy(tls_site([*past, *(r for b in bursts for r in b)], tls="NULL"), until=DAY + timedelta(days=1))
+    found = [a for a in run.run(con, DAY, 1) if a.flag.kind == "client"]
+    assert [(a.flag.n, a.advice) for a in found] == [(n, None) for n in told]
+    assert sum(1 + len(a.again) for a in found) == len(bursts)
+
+
+# Traces: AWAF-ONE-ALERT
+def test_a_burst_with_a_rule_of_its_own_is_never_lost_in_one_without():
+    con = busy(tls_site([*answered(FORMS, 10), *on_forms("99.9.0.1", 90), *on_forms("99.9.0.2", 60, ua="probe/1")], tls="NULL"), until=DAY + timedelta(days=1))
+    assert rules.Rule(ua="probe/1") in [a.rule for a in run.run(con, DAY, 1)]
+
+
+def scanner(tls=TOOL_TLS, early=0, page="/search/", known=True, before="acme-scan/1.0"):
+    """A program's scan of pages with nothing in common, and a few requests that looked the same earlier in the week."""
+    scan = tls_scan("acme-scan/1.0", tls, n=600, clients=20, path=lambda i: f"/{chr(97 + i % 26)}{chr(97 + i // 26)}/{chr(97 + i * 7 % 26)}{chr(97 + i % 23)}")
+    con = busy(tls_site([*scan, *answered([page], early, before, tls)]))
+    if not known:
+        con.execute("UPDATE events SET status = NULL")
+    return run.run(con, DAY, 1)
+
+
+# Traces: AWAF-REPLAY, AWAF-NOTES
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("early", [0, 9, 10, 49, 50])
+def test_a_few_early_requests_cannot_take_the_rule_away(early, known):
+    found = scanner(early=early, known=known)
+    assert found and found[0].flag.n == 600
+    assert bool(found[0].rule) == (early < 50) and (not found[0].rule or found[0].replay.normal_hits == early)
+    assert any(f" {early} answered requests " in s and "small partner" in s for s in found[0].notes) == (10 <= early < 50)
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("checks", [9, 14, 49])
+def test_a_rule_that_leaves_a_small_partner_alone_goes_first(checks):
+    scan = tls_scan("acme-scan/1.0", TOOL_TLS, n=600, clients=20, path=lambda i: f"/{chr(97 + i % 26)}{chr(97 + i // 26)}/{chr(97 + i * 7 % 26)}{chr(97 + i % 23)}")
+    partner = [*answered(["/status"], checks, "acme-scan/1.0", TOOL_TLS, method="HEAD"), *answered(["/search"], 4, "acme-scan/1.0", TOOL_TLS)]
+    found = run.run(busy(tls_site([*scan, *partner])), DAY, 1)
+    assert found and found[0].flag.n == 600 and found[0].rule and found[0].replay.covers == 1
+    if checks >= 10:
+        assert found[0].rule.method == "GET" and found[0].replay.normal_hits == 4
+        assert not any("small partner" in s for s in found[0].notes)
+
+
+# Traces: AWAF-REPLAY
+@pytest.mark.parametrize("own, others, harm, left", [(49, 0, 0, 49), (50, 0, 1, 0), (49, 10, 0, 49), (50, 10, 50 / 60, 0), (5, 95, 0, 0)])
+def test_the_bursts_own_look_counts_on_a_page_from_fifty_on(own, others, harm, left):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
+    con.executemany("INSERT INTO hist VALUES (?, ?, 'GET', '/a', ?, 0, FALSE)", [("sync/#", "sync/1", own), ("x", "x", others)])
+    assert rules.page_harm(con, rules.Rule(ua="sync/1"), own=("fam = ?", ["sync/#"])) == (pytest.approx(harm), left)
+
+
+# Traces: AWAF-REPLAY
+def test_only_a_look_that_hardly_anyone_had_is_the_bursts_own():
+    con = tls_site([*tls_scan(USUAL, TOOL_TLS, n=100), *tls_scan("acme/1", BROWSER_TLS, n=100, at=DAY + 9 * HOUR), *answered(["/search"], 3, "acme/2", BROWSER_TLS), *answered(["/"], 4, USUAL, TOOL_TLS)])
+    detect.build_baseline(con, DAY)
+    looks = []
+    for ua in (USUAL, "acme/1"):
+        con.execute("CREATE OR REPLACE TEMP TABLE suspects AS SELECT * FROM events WHERE ts >= ? AND ua = ? AND client LIKE '99.9.%'", [DAY, ua])
+        looks.append(rules.own_look(con, 100))
+    # Four requests are more than 0.01% of 30,240, and three are not.
+    assert looks == [("FALSE", []), ("fam = ? OR (fam = ? AND ja4 = ?)", ["acme/#", "acme/#", BROWSER_TLS])]
+
+
+def quick(n, page="/partner/upload", status=200, before=0):
+    """One partner's requests within a few minutes, two days before the burst."""
+    return [(DAY - timedelta(days=2, seconds=n - i + before), "10.7.0.1", USUAL, "POST", page.format(i), status, None) for i in range(n)]
+
+
+SLOWLY = [(DAY - timedelta(days=5, minutes=-3 * i), f"10.7.1.{i % 250}", USUAL, "POST", "/partner/upload", 200, None) for i in range(900)]
+
+
+# Traces: AWAF-LIMIT-SAFE, AWAF-NOTES
+@pytest.mark.parametrize("past, page, limit, note", [
+    ([], "/partner/upload", True, []), (quick(111), "/partner/upload", True, []), (quick(112), "/partner/upload", False, []), (quick(200), "/partner/upload", False, []),
+    ([*quick(200), *SLOWLY], "/partner/upload", True, []), (quick(200, status=404), "/partner/upload", True, []), (quick(200, "/partner/{}/x"), "/partner/{}/x", False, []),
+    ([*quick(100, status=404, before=49), *quick(49)], "/partner/upload", True, ["49"]), ([*quick(100, status=404, before=50), *quick(50)], "/partner/upload", False, []),
+], ids=["nobody came", "11 of 111 held", "12 of 112 held", "100 of 200 held", "100 of 1100 held", "none of them worked", "small pages of a folder", "49 on a page with little use", "50 on a page"])
+def test_a_limit_never_holds_much_of_a_page_that_people_use(past, page, limit, note):
+    scan = [(DAY + 5 * HOUR + timedelta(seconds=i * 0.3), f"99.9.0.{i % 3}", USUAL, "POST", page.format(i), 404, None) for i in range(900)]
+    [a] = run.run(busy(tls_site([*scan, *past], tls="NULL")), DAY, 1)
+    assert a.rule is None and bool(a.limit) == limit
+    assert [s.split(" answered")[0].split()[-1] for s in a.notes if "little use" in s] == note
+
+
+# Traces: AWAF-LIMIT-SAFE
+@pytest.mark.parametrize("pages, harm, spared", [
+    ({"/a": (49, 49)}, 0, 49), ({"/a": (4, 49)}, 0, 0), ({"/a": (9, 9)}, 0, 0), ({"/a": (50, 50)}, 1, 0), ({"/a": (5, 50)}, 0.1, 0), ({"/a": (25, 25), "/A/": (25, 25)}, 1, 25),
+    ({"/a/b": (25, 25), "/a/c": (0, 25)}, 0.5, 25), ({"/a/b": (25, 25), "/a/c": (0, 50)}, 0, 25), ({"/a/b": (40, 40), "/c/d": (40, 40)}, 0, 40),
+], ids=["little use", "little use, little harm", "hardly any use", "a used page", "a bit of a used page", "two spellings", "half a folder of small pages", "next to a busy page", "two folders"])
+def test_which_pages_count_for_a_limit(pages, harm, spared):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE hist (method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN, held INTEGER)")
+    con.executemany("INSERT INTO hist VALUES ('GET', ?, ?, 0, FALSE, ?)", [(page, every, held) for page, (held, every) in pages.items()])
+    assert rules.worst_page(con, {}, "SELECT tmpl, method, held AS good FROM hist", []) == (pytest.approx(harm), spared)
+
+
+LEAKS = ("/.git/config", "/.env", "/wp-config.php", "/.aws/credentials", "/.svn/entries", "/.htpasswd")
+
+
+def leaks(past, status=404, tls="NULL"):
+    """A scan for open files, and earlier requests as (visitor, page, answer code), some minutes apart."""
+    early = [(DAY - timedelta(days=5) + timedelta(minutes=17 * i), client, USUAL, "GET", page, code, None) for i, (client, page, code) in enumerate(past)]
+    return tls_site([*tls_scan(USUAL, None, n=600, clients=20, path=lambda i: LEAKS[i % 6], status=status), *early], tls=tls)
+
+
+# Traces: AWAF-NAMES, AWAF-REPLAY
+@pytest.mark.parametrize("past, hits", [
+    ([(f"10.9.0.{i % 2}", "/tools/.htaccess", None) for i in range(40)], 0), ([(f"10.9.0.{i % 2}", "/tools/.htaccess", 200) for i in range(10)], 0), ([(f"10.9.0.{i}", "/tools/.htaccess", None) for i in range(10)], 0),
+    ([("10.9.0.1", "/tools/.htaccess", None)] * 9, 9), ([(f"10.9.0.{i}", f"/{'abcde'[i % 5]}/.htaccess", 200) for i in range(10)], 0), ([("10.9.0.1", f"/tools/{x}", None) for x in (".htaccess", ".npmrc", ".profile")] * 4, 0),
+], ids=["two staff, codes not known", "two staff, ten good answers", "ten visitors once", "nine requests", "five small pages together", "a tool that comes back for three files"])
+def test_the_listed_names_never_close_a_page_that_people_use(past, hits):
+    con = leaks(past, status=None if past[0][2] is None else 404)
+    [a] = run.run(busy(con), DAY, 1)
+    cond, vals = a.rule.sql()
+    assert a.rule.listed and a.replay.normal_hits == hits
+    assert con.execute(f"SELECT count(*) FROM events WHERE ts < ? AND {cond}", [DAY, *vals]).fetchone() == (hits,)
+
+
+# Traces: AWAF-NAMES
+@pytest.mark.parametrize("past, hits", [
+    ([("99.8.0.1", page, 200) for page in LEAKS], 6), ([("99.8.0.1", "/?q=" + page, 200) for page in LEAKS * 4], 0), ([(f"99.8.0.{i}", page, None) for i in range(5) for page in LEAKS], 0),
+], ids=["each name once", "behind a question mark", "five sweeps, codes not known"])
+def test_a_few_early_requests_take_no_name_off_the_list(past, hits):
+    [a] = run.run(busy(leaks(past, status=past[0][2] and 404)), DAY, 1)
+    assert set(a.rule.listed) == set(rules.known_names()) and a.replay.normal_hits == hits

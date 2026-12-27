@@ -113,7 +113,7 @@ def test_traffic_that_comes_back_is_one_alert_that_says_so(tmp_path):
     later = DAY + timedelta(hours=9)
     r, page = build(tmp_path, tls_scan("x/1", TOOL_TLS) + tls_scan("x/1", TOOL_TLS, at=later))
     assert len(r.items) == 1 and scores_in(page)["alerts"][0]["came_back"] == 1
-    assert f"1 later burst too, on {later:%d %B at %H:%M}" in page
+    assert f"1 other burst too, on {later:%d %B at %H:%M}" in page
 
 
 def test_traffic_that_comes_back_much_later_points_to_the_old_rule(tmp_path):
@@ -298,8 +298,8 @@ def test_the_time_that_was_counted_in_the_days_before_is_named(since, peak, fact
 def test_a_page_that_people_use_is_named_as_the_reason_for_no_rule():
     f = detect.Flag(DAY, "tmpl", {"tmpl": "/signin"}, 2.0, 50, {"peak": 5, "unseen": 0, "errors": 0, "newagent": 0, "clients": 3})
     a = run.Alert(DAY, f, None, rules.Replay(7, 1_000_000, 92, 0, 1.0, worst_page_share=1.0), 7)
-    assert report.no_advice(a) == ("The closest one we tried would have hit 100% of this burst, but also 100% of the normal, answered requests to one page that your visitors use. "
-                                   "Turned into a block, it would keep them away from that page.")
+    assert report.no_advice(a) == ("The closest one we tried would have hit 100% of this burst, but also 100% of the normal, answered requests to one page, or to small pages together, that your visitors use. "
+                                   "Turned into a block, it would keep them away from there.")
     small = replace(a, replay=replace(a.replay, covers=0.5, worst_page_share=0.1))
     assert report.no_advice(small) == "The closest one we tried would have hit only 50% of this burst."
 

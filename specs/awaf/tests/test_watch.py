@@ -12,7 +12,7 @@ import pytest
 from conftest import BROWSER_TLS, CHROME, TOOL_TLS, WORDS, once_for_all_workers
 from fake_aws import ACCESS_BUCKET, FIREWALL_BUCKET, FakeAws
 
-from awaf import aws_logs, aws_setup, cli, places, rules, run, watch
+from awaf import aws_logs, aws_setup, cli, detect, places, rules, run, watch
 from awaf.messages import Stop
 from awaf.review import Verdict
 from bench import aws_files
@@ -639,7 +639,7 @@ def test_a_small_burst_that_later_logs_make_bigger_is_sent(live, tmp_path):
     assert len(live.told("burst")) == 3
 
 
-NEW_FIELDS = {"flag": ("since", "role", "because", "match"), "rule": ("parts", "listed"), "replay": ("bursts", "burst_days")}
+NEW_FIELDS = {"flag": ("since", "role", "because", "match"), "rule": ("parts", "listed"), "replay": ("bursts", "burst_days", "own_hits")}
 
 
 # CloudFront's answer codes come about an hour after the burst, and only they show that most requests worked.
@@ -670,7 +670,7 @@ def test_state_saved_by_version_0_2_0_still_loads(live):
     assert (a.limit, a.stages, a.flag.since, a.flag.role, a.flag.because, a.small) == (None, [], None, "", (), False)
     again = json.loads(watch.pack(item))
     assert {k: v for k, v in again.items() if k not in ("limit", "stages", "flag", "rule", "replay")} == {k: v for k, v in saved.items() if k not in ("flag", "rule", "replay")}
-    assert again["replay"] == saved["replay"] | {"bursts": 0, "burst_days": 0}
+    assert again["replay"] == saved["replay"] | {"bursts": 0, "burst_days": 0, "own_hits": 0}
 
     live.to(FIRST + timedelta(minutes=40))
     con = live.w.kept.con
@@ -686,6 +686,15 @@ def test_state_saved_by_version_0_2_0_still_loads(live):
     live.open()
     live.to(TODAY + timedelta(hours=6))
     assert len(live.told("burst")) == 2 and "scanner/1.0" in (live.out / "report.html").read_text("utf-8")
+
+
+# Traces: AWAF-RESTART, AWAF-ONE-ALERT
+def test_the_rule_that_was_turned_down_is_kept_over_a_restart():
+    flag, rule = detect.Flag(TODAY, "client", {"client": "99.9.0.1"}, 1.0, 60, {}), rules.Rule(prefix="/forms/", parts=(("ends", ".php"),))
+    for refused in (rule, None):
+        item = dict.fromkeys(watch.SAME) | {"alert": run.Alert(TODAY, flag, None, rules.Replay(7, 10, 5, 0, 1.0, refused=refused), 7.0)}
+        text = watch.pack(item)
+        assert watch.unpack(text)["alert"].replay == item["alert"].replay and ("refused" in json.loads(text)["replay"]) == bool(refused)
 
 
 # Traces: AWAF-RESTART, AWAF-STAGES-SHOWN, AWAF-LIMIT-ADVICE

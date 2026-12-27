@@ -97,6 +97,14 @@ def unpack_rule(x):
     return rules.Rule(**(x | {"paths": tuple(x["paths"]), "parts": tuple(tuple(p) for p in x.get("parts", ())), "listed": tuple(x.get("listed", ()))}))
 
 
+def pack_replay(rep):
+    return {k: v for k, v in asdict(rep).items() if k != "refused" or v}
+
+
+def unpack_replay(x):
+    return rules.Replay(**(x | ({"refused": unpack_rule(x["refused"])} if x.get("refused") else {})))
+
+
 def unpack_limit(x):
     return rules.Limit(**(x | {"on": unpack_rule(x["on"]), "outside": tuple(x["outside"])}))
 
@@ -109,14 +117,14 @@ def pack(item):
     return json.dumps({k: item[k] for k in SAME} | {
         "flag": pack_flag(a.flag), "again": [pack_flag(f) for f in a.again], "stages": [pack_flag(f) for f in a.stages],
         "rule": asdict(a.rule) if a.rule else None, "limit": asdict(a.limit) if a.limit else None,
-        "replay": asdict(a.replay) if a.replay else None, "history_days": a.history_days, "held": a.held} | ({} if a.codes is None else {"codes": a.codes}), default=float)
+        "replay": pack_replay(a.replay) if a.replay else None, "history_days": a.history_days, "held": a.held} | ({} if a.codes is None else {"codes": a.codes}), default=float)
 
 
 def unpack(text):
     x = json.loads(text)
     flag = unpack_flag(x["flag"])
     alert = run.Alert(
-        flag.window + TEN, flag, unpack_rule(x["rule"]) if x["rule"] else None, rules.Replay(**x["replay"]) if x["replay"] else None, x["history_days"],
+        flag.window + TEN, flag, unpack_rule(x["rule"]) if x["rule"] else None, unpack_replay(x["replay"]) if x["replay"] else None, x["history_days"],
         unpack_limit(x["limit"]) if x.get("limit") else None, [unpack_flag(f) for f in x["again"]], held=x["held"], stages=[unpack_flag(f) for f in x.get("stages", ())], codes=x.get("codes"))
     return {k: x[k] for k in SAME} | {"alert": alert}
 

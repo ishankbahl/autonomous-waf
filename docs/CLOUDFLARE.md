@@ -16,7 +16,7 @@ If your site is already behind Cloudflare and you can join their beta, use their
 | An attack in several stages | Describes one campaign that goes through several stages. Doesn't say that the stages are joined into one incident | Doesn't join them either today. Each stage that it notices is a burst of its own | That part isn't finished. An attacker who changes everything between two stages leaves nothing in the logs that links them |
 | Summary | A separate AI writes it in plain words | The same, or fixed text with AI off | |
 | Rule | Made from things like JA4, network, browser name, method and page. Never an address | The same, made by ordinary code. The AI never writes or changes it | |
-| Trying the rule | Replayed over the past 7 days. It should match almost nothing | The same, with a fixed limit: at most 1 in 10,000 normal requests, and no known search engine | |
+| Trying the rule | Replayed over the past 7 days. It should match almost nothing | The same, with fixed limits: at most 1 in 10,000 normal requests, no known search engine, and at most one in ten good answers of any page, or of small pages together | One site-wide share can hide that a rule shuts everybody out of a small page such as a sign-in form |
 | What the rule does | Challenges or blocks, if you choose to add it | Counts. You read the count, then decide on more | On AWS a challenge stops every app and API call that is not a browser, and we have no bot score to show that no real person is hit |
 | Who adds the rule | You. Short-lived automatic rules are planned | You. awaf never writes to AWS | A tool that only reads can't break your site |
 | Knowledge from other sites | Optional, from their threat research team | None | awaf sees only your own logs |

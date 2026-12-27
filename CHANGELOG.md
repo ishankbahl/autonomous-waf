@@ -12,7 +12,7 @@ Finding bursts
 - Some slow password guessing is flagged too: 30 forms or more to one page within an hour, or 100 within a day, when that is at least 3 times as many as in the busiest hour or day of the past week. Most slower attacks are still missed.
 - A program with a new name that copies your pages is flagged, even if every page exists. It has to ask for 100 pages or more, and for twice as many within ten minutes or an hour as your busiest reader asks for in ten minutes. Slower copying, or copying under a browser's name, is mostly missed.
 - When no rule is safe, awaf can suggest a limit on requests from one visitor.
-- A rule is not suggested when it would have hit more than one in ten of the good answers on any page that people use. Turned into a block, such a rule could lock everybody out of a small page, such as the sign-in page.
+- A rule is not suggested when it would have hit more than one in ten of the good answers on any page that people use. Turned into a block, such a rule could lock everybody out of a small page, such as the sign-in page. Pages too small to judge alone are counted together, and a limit is checked page by page too.
 - Many visitors who behave like ordinary readers, with a browser's name, a few requests each and normal answers, are still listed. But awaf suggests no limit for them, and no rule except one on file names that attackers are known to ask for.
 - An alert has a "Check first" note when something ordinary could explain it: a new page or app of your own, a search engine or partner with a new name, a daily job, or too few days of logs.
 - Small bursts without safe advice are listed once a day. They don't send a message of their own.

@@ -48,10 +48,10 @@ An attack can come from hundreds of addresses, each with one or two requests. No
 - A new version of a known browser on many visitors is not flagged for that, and neither is its new fingerprint.
 - A name seen on fewer than half of the past days, and never in such numbers, is still new.
 - 30 or more forms sent to one page in ten minutes are flagged when that is 3 times as many as at any time in the past week.
-- A new name on many visitors can be a rule of its own when at least half of their requests fail, or when they send about one request each to 12 or more different pages. In a log without answers, 8 or more pages that nobody asked for in the past week count as failing.
+- A new name on many visitors can be a rule of its own when at least half of their requests fail, or when they send about one request each to 12 or more different pages. That share goes by the requests whose answer code is known. When fewer than 10 are, 8 or more pages that nobody asked for in the past week count as failing.
 - When most of their requests get a normal answer, it can be the site's own new app, also when they only send forms. The name then gets a rule only together with pages that nobody read in the past week.
 - A tool's name that was used before gets a rule only together with the page or the method of its forms. That takes 12 or more visitors who send nearly nothing but forms to one page, and a name that was used at least 10 times in the past week, hardly ever for that page.
-- 12 or more visitors with fewer than 10 requests each get no rule and no limit when at least 90% of the requests came from a browser's name and got a normal answer: they behave like people who open a new page or form. The alert stays, with a note (AWAF-NOTES). A list of file names that attackers are known to ask for can still be a rule.
+- 12 or more visitors with fewer than 10 requests each get no rule and no limit when at least 90% of the requests came from a browser's name and got a normal answer: they behave like people who open a new page or form. The share is worked out over the requests whose answer code is known, and at least 10 of them have to be. The alert stays, with a note (AWAF-NOTES). A list of file names that attackers are known to ask for can still be a rule.
 - When their name is no browser's name, a safe rule stays and the same note is next to it: real attacks look like that, and so does a new app of the site itself.
 - A name that belongs to a browser, or that says it is a crawler, never gets such a rule. Every name that starts with Mozilla/ or Opera/ belongs to a browser, except one like "Mozilla/5.0 (compatible; Name/1.2)" that names no browser or engine.
 
@@ -403,6 +403,10 @@ The detector doesn't link bursts yet, so nobody sees this today. Before it does,
 - A crawler's name counts only from addresses its owner publishes, or from blocks registered to that company. A name with neither, such as Baiduspider or DotBot, is treated like any visitor.
 - A rule that hits more than 0.01% of normal requests in the past 7 days is rejected.
 - A rule that would have hit more than one in ten of the good answers on any one page is rejected, however few requests that page gets. A sign-in page can be a tiny part of a busy site, and such a rule, turned into a block, would lock everyone out. A page counts from 10 good answers in the past 7 days, and a request whose answer code isn't known counts as one. The report names this reason.
+- Spellings of a page are checked apart and together, because most sites answer them with the same page: a slash at the end, two slashes in a row, capitals and whatever follows a question mark make no other page. A name written with %-codes is still its own page.
+- Pages under 10 good answers are checked together too. The small pages of one folder count like one page. And a rule that would have hit 10 or more good answers on small pages anywhere is rejected, unless that is at most one in ten of the good answers these pages got.
+- Good answers to visitors who look like the burst count for a page only from 50 in the past 7 days on. Otherwise ten early requests to a page nobody uses would take every rule away. A name or a fingerprint is the burst's own look when at least 80% of the burst has it and at most 0.01% of the past week's normal requests had it. Good answers to everybody else count as before. When such answers were left out, the alert says how many (AWAF-NOTES).
+- A rule that needs this exception is suggested only when no other rule passes without it. The visitors with that look can be real ones, such as a program that checks whether the site is up, and a narrower rule may leave them alone.
 - A rule on a user agent is replayed against every version of that browser, so a newly released version of a common browser is rejected.
 - A name that asked for more than 10 different pages and nearly always got a normal answer is never a rule of its own, only together with pages that nobody read in the past week. It can be a program library, and other people's programs then have the same name. The replay cannot show that when none of them came in the past week.
 - With under 7 days of logs, the result says how many days were used.
@@ -417,8 +421,10 @@ Some ordinary things look like an attack. Each alert says so when one of them fi
 - With fewer than 3 full days of traffic before the burst, the note says how many there were.
 - Many visitors with a few requests each and nearly only normal answers: the note says that it can be a new page, form or app of the site itself.
 - A name that is new to the site and gets nearly only normal answers: the note says that it can be a search engine, a partner or a tool of the site's owner, and to find out who it is first. This holds for whatever the burst was found by, such as its fingerprint, when at least 90% of it came from a program's name that is new to the site.
-- When the log has no answers, awaf can't tell such visitors from an attack. The rule or limit stays, and the note says that the log does not say how the site answered.
+- The share of normal answers is worked out over the requests whose answer code is known. When more than one in ten codes are missing, the note says that it goes by the answers that the log shows.
+- When the log has no answers, awaf can't tell such visitors from an attack. The rule or limit stays, and the note says that the log does not say how the site answered. It says the same when fewer than one in ten codes are known and these are not nearly all normal.
 - When the same burst, or an earlier one that this advice would have counted too, was seen on other days, the note says how many bursts and on how many days, and that it can be a daily job of the site or a partner. It also says that the check against normal traffic can leave these bursts out.
+- When the page check left out good answers because their visitors look like the burst (AWAF-REPLAY), the note says how many. It says that this can be the attacker trying things out first or a small partner, and to find out who it is before the rule may block. For a limit the note says that it would have held these answers on pages with little use (AWAF-LIMIT-SAFE).
 - A note never holds a visitor's address.
 
 ### AWAF-PIECES: Rules on pieces of page names
@@ -436,6 +442,11 @@ Some ordinary things look like an attack. Each alert says so when one of them fi
 **Acceptance criteria:**
 - One rule holds the whole list, so it also covers the next name on the list that somebody tries.
 - Capitals are compared the way AWS does it: only A to Z.
+- A name comes off the list when, in the past 7 days, a known good bot or three readers asked for a page with it, or when one such page got 10 or more good answers. As for every rule, a request whose answer code isn't known counts as a good answer (AWAF-REPLAY).
+- When the pages with the names that are left got 10 or more good answers together, every name with a good answer comes off.
+- Fewer good answers take no name off. Otherwise one early request for each name would empty the list, on a site that answers every address with its start page. The report counts them among the normal requests the rule would have hit.
+- A visitor who asked for three or more different pages with listed names, and for none of them more than twice, was looking for open files. Requests of such visitors don't count when their answer codes aren't known. Requests that are known to have worked always count.
+- Only the path counts, because AWS compares nothing else. A name behind a question mark takes nothing off the list, and the rule doesn't cover it.
 
 ### AWAF-QUIET: Careful on a quiet site
 **Verification:** test
@@ -451,6 +462,9 @@ With fewer than 30,000 requests in the past week, a test without a single hit do
 
 **Acceptance criteria:**
 - A limit is offered only if it would have stopped at most 0.01% of the past week's normal requests.
+- A limit is also checked page by page. It is offered only if it would have held at most one in ten of the past week's good answers on any page people use, on all spellings of a page together, and on the small pages of a folder together (as in AWAF-REPLAY). Otherwise the next limit is tried, and when none is left there is no limit.
+- For a limit a page counts as used from 50 good answers in the past 7 days on, whoever got them. A limit holds one visitor for some minutes and closes no page, and a visitor who sends a few quick requests early could otherwise take every limit away. When a limit would have held more than one in ten of the good answers of a page with 10 to 49 of them, the alert says how many (AWAF-NOTES).
+- Small pages in different folders aren't added up for a limit. One fast reader of many small pages would rule out every limit.
 - A limit that stops only a part of a burst is offered when nothing better is safe, if that part is at least half.
 
 ### AWAF-HOSTILE-TEXT: Log text is data
@@ -574,14 +588,15 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - It knows a rule by the name in the JSON. That name ends with a mark made from what the rule matches, so two different rules never share a name. Rules with other names are not looked at.
 - For each rule it says how many requests it counted, on which days, and how many of those look like normal visitors.
 - "Normal" means what it means in the replay (AWAF-REPLAY): the same requests, the same share of 0.01%, and no known good bot. There is no other mark.
+- The pages are checked as in the replay too, for a limit as in AWAF-LIMIT-SAFE: at most one in ten of the good answers that normal visitors got on any page they use, or on small pages together. It is worked out over the last 7 days and over the whole time that can be judged, and the higher share counts. The output says how high it is. When answers were left out because only visitors who look like the attack used a page, it says how many.
 - It gives one next step for each rule:
   - keep counting, with the date to look again: until the rule has counted for 7 days and the site has had 30,000 normal requests in that time. Fewer can't show one in 10,000
   - give it more days of logs: the rule has counted for long enough, but the logs are too short
   - leave it on Count: even 90 days of logs would hold too little normal traffic
-  - safe to try as a challenge: 7 days, enough normal traffic, and no more normal requests than the replay allows
-  - narrow or remove: it counts more normal requests than that or a good bot, with the pages and browsers, in numbers
+  - safe to try as a challenge: 7 days, enough normal traffic, and no more normal requests than the replay allows, on the whole site and on every page
+  - narrow or remove: it counts more normal requests than that or a good bot, with the pages and browsers, in numbers. For one page this doesn't wait until the site has had enough traffic
   - remove: it counted nothing in the last 7 days, or nothing that was part of a burst
-- In the replay the rule's own burst lies outside the days that are checked. Here it lies inside. So a visitor who sent only a few requests in a burst counts as part of it, unless that visitor also read 3 or more other pages that worked. The output says how many requests that is.
+- In the replay the rule's own burst lies outside the days that are checked. Here it lies inside. So a visitor who sent only a few requests in a burst counts as part of it, unless that visitor also read 3 or more other pages that worked. A page whose answer code isn't known counts as one that worked. The output says how many requests that is.
 - It says whether the rule still counts the attack, and the last day it did.
 - A rule inside a rule group is found too. A rule that already challenges or blocks is shown with what it stopped, and gets no step that would make it stricter.
 - For a limit, it says that the logs show only the requests after the limit was reached.
@@ -628,7 +643,8 @@ Behind Cloudflare or CloudFront, every request reaches the firewall from the pro
 **Verification:** test
 
 **Acceptance criteria:**
-- An attack that uses a common browser name but its own fingerprint gets a rule on that fingerprint.
+- An attack that uses a common browser name but its own fingerprint gets a rule on that fingerprint, unless its visitors look like readers.
+- They look like readers when 12 or more of them send fewer than 10 requests each and get normal answers (AWAF-SPREAD). A new browser that opens a new page looks the same, so this gets an alert with a note, and no rule. The rule comes back when they send 10 requests each or when their requests fail.
 - A fingerprint that normal visitors use is never a rule.
 - Fingerprints are ignored until the 7 days of history have them.
 
@@ -641,6 +657,7 @@ Behind Cloudflare or CloudFront, every request reaches the firewall from the pro
 - A scan over a few pages, by many addresses, is one alert when one rule covers it.
 - Joining alerts never replaces a rule or a limit with nothing.
 - A burst that would get word for word the same rule or limit as an alert of the past day joins that alert, also when the rule stops only a part of it.
+- When no rule is safe for a burst, awaf remembers the rule that came closest. A later burst whose closest rule is word for word the same joins that alert, when it comes in the same ten minutes or right after them. So an attack from 20 addresses isn't an alert for each of them when its rule is turned down. A burst of 50 or more requests doesn't join an alert under 50, and one that gets a rule or a limit of its own is still an alert of its own.
 - A burst under 50 requests that comes back within a week is the same alert. It never hides a far bigger one.
 - An attack whose start was too small for any safe rule or limit is tried again when it is at least twice that size and bigger than ever. When there is safe advice then, that is a new alert.
 - In live watching, an attack that goes on over many checks, or over a restart, is still one alert.

@@ -221,8 +221,8 @@ def no_advice(alert):
     if r.passed:
         return f"The closest one we tried would have hit only {r.covers:.0%} of this burst."
     if r.worst_page_share > rules.MAX_PAGE_SHARE:
-        return (f"The closest one we tried would have hit {r.covers:.0%} of this burst, but also {r.worst_page_share:.0%} of the normal, answered requests to one page that your visitors use. "
-                "Turned into a block, it would keep them away from that page.")
+        return (f"The closest one we tried would have hit {r.covers:.0%} of this burst, but also {r.worst_page_share:.0%} of the normal, answered requests to one page, or to small pages together, that your visitors use. "
+                "Turned into a block, it would keep them away from there.")
     bots = f", and {count(r.good_bot_hits, 'request')} from known good bots such as search engines" if r.good_bot_hits else ""
     return f"The closest one we tried would have hit {r.covers:.0%} of this burst, but also {r.normal_hits:,} of {r.normal_requests:,} normal requests ({percent(r.share)}){bots}."
 
@@ -405,7 +405,7 @@ class Report:
         learned = min(detect.BASE_DAYS, self.logs.facts["days_of_logs"] - days)
         learn = f"<p>The {count(learned, 'day')} before that {'was' if learned == 1 else 'were'} only used to learn what is normal here, so {'its' if learned == 1 else 'their'} bursts are not listed.</p>"
         back = sum(len(i["alert"].again) for i in self.items)
-        again = f"<p>{count(back, 'later burst')} {'is' if back == 1 else 'are'} not listed, because {one} below already counts {'it' if back == 1 else 'them'} or the same thing was reported less than a day before.</p>" if back else ""
+        again = f"<p>{count(back, 'other burst')} {'is' if back == 1 else 'are'} not listed, because {one} below already counts {'it' if back == 1 else 'them'} or the same thing was reported less than a day before.</p>" if back else ""
         said = "Nothing unusual was found." if not total else f"{count(total, 'unusual burst')} of traffic. " + (f"None has {one} to try." if not ruled else f"{ruled} of them {'has' if ruled == 1 else 'have'} {one} to try." if ruled < total else f"It has {one} to try." if total == 1 else f"Each has {one} to try.")
         demo = '<p class="note">This is the demo. The traffic is a cut-down, changed copy of a real library\'s public web logs. The connection fingerprints and some of the attacks were added by us.</p>' if self.demo else ""
         ask = "" if not total else '<p>For each one, say if it was a real attack. Then press <a href="#send">Save scores</a> at the end.</p>'
@@ -516,7 +516,7 @@ class Report:
         if self.live:
             return f"<p>{f'The {one} below also counts' if a.advice else 'The same thing also came in'} {count(n, 'other burst')}, {when}. You got no separate message about {'it' if n == 1 else 'them'}.</p>"
         why = f"The {one} below would have counted" if a.advice else "The same thing came back in"
-        return f"<p>{why} {count(n, 'later burst')} too, {when}. {'It is' if n == 1 else 'They are'} not listed.</p>"
+        return f"<p>{why} {count(n, 'other burst')} too, {when}. {'It is' if n == 1 else 'They are'} not listed.</p>"
 
     def said(self, i):
         out = ""

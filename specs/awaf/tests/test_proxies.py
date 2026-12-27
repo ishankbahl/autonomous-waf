@@ -140,10 +140,12 @@ def test_a_limit_counts_in_aws_what_the_replay_counted(tmp_path, monkeypatch, wa
 def test_no_limit_is_given_where_a_visitor_can_choose_what_aws_counts(tmp_path, monkeypatch, way, around, why, step, look):
     past = [ask(START + timedelta(days=2, hours=i), f"10.4.0.{i}", way="none") for i in range(around)]
     page = start(tmp_path, monkeypatch, sent([*reading(), *noon(), *keen(), *rush(), *past], way))
-    # Without a limit for all three visitors each one is a burst of its own.
-    assert [i["alert"].advice for i in page.items] == [None] * 3 and not list((tmp_path / "out/rules").glob("awaf-2*"))
+    # Each of the three visitors is a burst of its own, and the same rule was turned down for all of them.
+    assert [i["alert"].advice for i in page.items] == [None] and not list((tmp_path / "out/rules").glob("awaf-2*"))
+    told = page.items[0]["alert"]
+    assert sorted(f.keys["client"] for f in (told.flag, *told.again)) == ["99.9.0.0", "99.9.0.1", "99.9.0.2"]
     cards = (tmp_path / "out/report.html").read_text(encoding="utf-8").split("No safe rule or limit")[1:]
-    assert len(cards) == 3
+    assert len(cards) == 1
     for text in [alerts.rule(i, tmp_path) for i in page.items] + cards:
         assert why in text and step in text
     assert all(look in card for card in cards)

@@ -65,11 +65,26 @@ def set_aside(con, first_day, end, bursts):
 def judge(con, first_day, end):
     window = "x.client = {0}.client AND x.w = time_bucket(INTERVAL 10 MINUTE, {0}.ts)"
     # Without access logs nobody knows if a page was there, so any page counts as read. That protects more visitors, not fewer.
-    con.execute(f"""CREATE OR REPLACE TEMP TABLE readers AS SELECT client FROM events e WHERE ts >= ? AND ts < ? AND coalesce({rules.GOOD}, TRUE) AND client IN (SELECT client FROM set_aside)
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE readers AS SELECT client FROM events e WHERE ts >= ? AND ts < ? AND ({rules.GOOD} OR {detect.ANSWER} IS NULL) AND client IN (SELECT client FROM set_aside)
         AND NOT EXISTS (FROM set_aside x WHERE {window.format('e')}) GROUP BY client HAVING count(DISTINCT tmpl) >= {rules.READER}""", [first_day, end])
     con.execute(f"""CREATE OR REPLACE TEMP TABLE judged AS SELECT *, CASE WHEN good_bot THEN 'bot' WHEN EXISTS (FROM set_aside x WHERE x.heavy AND {window.format('m')}) THEN 'attack'
         WHEN client IN (SELECT client FROM set_aside) AND client NOT IN (SELECT client FROM readers) THEN 'light' ELSE 'normal' END AS who
         FROM matched m WHERE through AND ts >= ? AND ts < ?""", [first_day, end])
+
+
+def by_page(con, name, limit, starts, end):
+    """The page check of the replay, over what normal visitors asked for since each of `starts`: the worst share, and the answers left out of it."""
+    mine = "EXISTS (FROM judged j WHERE j.rule = ? AND j.who {} AND j.ts = e.ts AND j.client = e.client AND j.tmpl = e.tmpl AND j.ua = e.ua)"
+    con.execute(f"CREATE OR REPLACE TEMP TABLE suspects AS SELECT ua, ja4 FROM events e WHERE {mine.format("IN ('attack', 'light')")}", [name])
+    attack = con.execute("SELECT count(*) FROM suspects").fetchone()[0]
+    found = []
+    for start in starts:
+        con.execute(f"""CREATE OR REPLACE TEMP TABLE asked AS SELECT tmpl, method, fam, ja4, FALSE AS good_bot, count(*) AS n, count(*) FILTER (status >= 400) AS bad, {mine.format("= 'normal'")} AS hit
+            FROM events e LEFT JOIN names USING (ua) WHERE ts >= ? AND ts < ? AND NOT good_bot AND {APART} AND (client NOT IN (SELECT client FROM set_aside) OR client IN (SELECT client FROM readers)) GROUP BY ALL""", [name, start, end])
+        con.execute("CREATE OR REPLACE TEMP VIEW hist AS FROM asked")
+        own: tuple[str, list] | None = None if limit else rules.own_look(con, attack) if attack else ("FALSE", [])
+        found.append(rules.worst_page(con, {}, "SELECT *, n - bad AS good FROM asked WHERE hit", [], own))
+    return max(share for share, _ in found), max(left for _, left in found)
 
 
 def most(con, column, name):
@@ -88,6 +103,8 @@ def look(con, name, first_day, end):
     who = dict(con.execute("SELECT who, count(*) FROM judged WHERE rule = ? GROUP BY who", [name]).fetchall())
     every = con.execute(f"SELECT count(*) FROM events e WHERE ts >= ? AND ts < ? AND NOT good_bot AND {APART}", [f.judged_from, end]).fetchone()[0]
     f.replay = rules.Replay((end - f.judged_from) / DAY, every, who.get("normal", 0), who.get("bot", 0), 1.0)
+    if f.replay.normal_hits:
+        f.replay.worst_page_share, f.replay.own_hits = by_page(con, name, f.limit, {f.judged_from, max(f.judged_from, end - WEEK)}, end)
     f.attack, f.light = who.get("attack", 0) + who.get("light", 0), who.get("light", 0)
     f.attack_last = con.execute("SELECT max(ts) FROM (SELECT ts FROM judged WHERE rule = $1 AND who IN ('attack', 'light') UNION ALL SELECT ts FROM matched WHERE rule = $1 AND NOT through)", [name]).fetchone()[0]
     f.visitors = con.execute("SELECT count(DISTINCT client) FROM judged WHERE rule = ? AND who = 'normal'", [name]).fetchone()[0]
@@ -147,7 +164,7 @@ def step(f):
     needed = days_to_judge(f) + 1 + detect.BASE_DAYS
     never = not enough and needed > MOST_DAYS
     # A few hits prove nothing until there is enough normal traffic to hold them against.
-    harm = r.good_bot_hits or r.normal_hits > rules.MAX_HIT_SHARE * max(r.normal_requests, rules.QUIET)
+    harm = r.good_bot_hits or r.worst_page_share > rules.MAX_PAGE_SHARE or r.normal_hits > rules.MAX_HIT_SHARE * max(r.normal_requests, rules.QUIET)
     if harm or never and r.normal_hits and not r.passed:
         return "harm", "Narrow it or remove it, because it hits visitors who look normal.", "Do not let it challenge or block. Add something to the rule that only the attack has, or take it out."
     if never:
@@ -192,6 +209,11 @@ def lines(f):
         out.append(f"Look like normal visitors: {hits}, out of {count(r.normal_requests, 'normal request')} in {count(round(r.days, 1), 'day').replace('.0 ', ' ')}. Up to 1 in {round(1 / rules.MAX_HIT_SHARE):,} is fine.")
         if r.normal_hits:
             out.append(f"  They asked for: {parts(f.pages)}. Their browsers: {parts(f.browsers)}.")
+        if r.worst_page_share:
+            out.append(f"On one page, or on small pages together, that is {r.worst_page_share:.0%} of the answered requests of normal visitors. Up to {rules.MAX_PAGE_SHARE:.0%} is fine.")
+        if r.own_hits:
+            whose = "on pages with little use, more than one in ten of what these pages got" if f.limit else "came from visitors with the same name or fingerprint as the attack, on pages that hardly anyone else used"
+            out.append(f"Not in that share: {r.own_hits} answered requests {whose}. That can be the attacker trying things out first, or a small partner of yours. Find out who it is before you go further.")
         if r.good_bot_hits:
             out.append(f"From known good bots, such as search engines: {r.good_bot_hits:,}. A rule must never hit those.")
     if f.attack_last and not on:

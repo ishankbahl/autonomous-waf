@@ -32,8 +32,8 @@ For each rule it prints how many requests it counted and when, how many of those
 |---|---|
 | Keep counting until a date | It has counted for less than 7 days, or for less time than your site needs to get 30,000 normal requests |
 | Give awaf more days of logs | The rule is old enough, but the logs don't go back far enough |
-| Safe to try as a challenge | 7 days, enough normal traffic, at most 1 in 10,000 normal requests counted, and no known good bot |
-| Narrow it or remove it | It counts more normal requests than that, or a known good bot such as a search engine |
+| Safe to try as a challenge | 7 days, enough normal traffic, at most 1 in 10,000 normal requests counted, at most 1 in 10 of the good answers on any page people use, and no known good bot |
+| Narrow it or remove it | It counts more normal requests than that, on the whole site or on one page, or a known good bot such as a search engine |
 | Remove it | It counted nothing for 7 days, or no longer counts the attack |
 | Leave it on Count | The site has too little traffic for the logs to show that the rule is safe |
 
