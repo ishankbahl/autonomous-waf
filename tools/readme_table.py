@@ -28,6 +28,10 @@ def block(found):
     def share(of):
         return sum(of(r) for r in rows) / len(rows)
 
+    off, off_sites = prove.without_list(found), found["without_name_list"]["sites"]
+    off_gap, off_low, off_high = prove.difference(off, best)
+    off_hits = ", ".join(f"{s['hit'] / s['requests']:.4%} at {s['site']}" for s in off_sites)
+    off_alarms = ", ".join(f"{s['false_alarms'] / s['days']:.2f} at {s['site']}" for s in off_sites)
     lines = [f"Measured on {len(rows)} attack tools and {sum(r['attacks'] for r in rows)} attacks, mixed into the logs of {len(sites)} sites and kept locked while awaf was tuned. Each tool counts once. "
              "An attack is caught when a rule or limit covers at least half of its requests, also those sent before the method reacted. The last column counts only what is stopped after that. "
              "[How it works](bench/README.md).", "",
@@ -35,20 +39,36 @@ def block(found):
              f"| awaf | {share(lambda r: r['ours']):.0%} | {share(lambda r: r['stopped']['ours']):.0%} |",
              f"| Best simple method: {best} | {means[best]:.0%} | {share(lambda r: r['stopped'][best]):.0%} |",
              f"| Difference, in points | {100 * gap:+.0f} (95% range {100 * low:+.0f} to {100 * high:+.0f}) | {100 * share(lambda r: r['stopped']['ours'] - r['stopped'][best]):+.0f} |"]
+    lines.append(f"| awaf without its rule from the OWASP name list | {sum(r['ours'] for r in off) / len(rows):.0%} | {sum(r['stopped'] for r in found['without_name_list']['tools']) / len(rows):.0%} |")
     lines += [f"| {n} | {share(lambda r, n=n: r['beside'][n]):.0%} | {share(lambda r, n=n: r['stopped'][n]):.0%} |" for n in prove.rows_beside(found)]
     only = found["beyond"]
-    lines += ["", "The last two rows were added on 2026-12-27 and are held against no mark. They show what a team gets that uses several of the simple methods at once.", "", f"Of all attacks, {only['ours only']} were caught only by awaf, {only['simple only']} only by a simple method, {only['both']} by both and {only['neither']} by neither. {NO_AWS_LISTS}", "",
+    lines += ["", "The last two rows were added on 2026-12-27 and are held against no mark. They show what a team gets that uses several of the simple methods at once.", "",
+              "The row without the name list was added on 2026-12-27, before any new locked part was scored, and is held against no mark. It shows how much of awaf's result comes from a list it borrowed. "
+              f"Without that rule the difference to the best simple method is {100 * off_gap:+.0f} points (95% range {100 * off_low:+.0f} to {100 * off_high:+.0f}). "
+              f"Normal requests hit without it: {off_hits}. False alarms a day: {off_alarms}.", "", f"Of all attacks, {only['ours only']} were caught only by awaf, {only['simple only']} only by a simple method, {only['both']} by both and {only['neither']} by neither. {NO_AWS_LISTS}", "",
               "| Site | Normal requests | Hit by awaf's rules | Hit by the simple method | False alarms a day | With small ones, which send no message | Alerts a day about real scanners |", "|---|---|---|---|---|---|---|"]
     lines += [f"| {s['site']} | {s['requests']:,} | {s['hit'] / s['requests']:.4%} | {found['simple_hits'][s['site']][best]:.4%} | {s['false_alarms'] / s['days']:.2f} | {prove.every_alarm(s):.2f} "
               f"| {s['scanner_alerts'] / s['days']:.2f} |" for s in sites]
     missed, stages = prove.missed_marks(found, best)
-    lines += [*stages, "", "Where it fails:", ""]
+    lines += [*stages, *simple_on_stages(found), "", "Where it fails:", ""]
     lines += [f"- Missed mark: {m}." for m in missed] or ["- It missed none of the marks we set before tuning."]
     worse = sorted(r["tool"] for r in rows if r["ours"] < r["simple"][best])
     more = f" and {len(worse) - NAMES_SHOWN} more" if len(worse) > NAMES_SHOWN else ""
     lines.append(f"- The simple method caught more against {len(worse)} of the {len(rows)} tools{': ' if worse else ''}{', '.join(worse[:NAMES_SHOWN])}{more}.")
     lines.append(f"- awaf caught nothing from {sum(r['ours'] == 0 for r in rows)} of the {len(rows)} tools.")
     return "\n".join(lines)
+
+
+def simple_on_stages(found):
+    """On each stage line that needs no alert, awaf beside the simple method that does best on it."""
+    methods, hits = found["stages_simple"], found["stages_simple_hits"].values()
+    worst = {m: max(site[m] for site in hits) for m in methods}
+    lines = ["", f"| Held against no mark | awaf, without fingerprints | awaf, with fingerprints | Most by any of the {len(methods)} simple methods | Which one, and the normal requests it hits |", "|---|---|---|---|---|"]
+    for name in prove.WITHOUT_ALERTS:
+        top = min(methods, key=lambda m, name=name: (-methods[m][name]["count"], worst[m]))
+        lines.append(f"| {name} | {prove.of(found['stages_same_yardstick'][name])} | {prove.of(found['stages_same_yardstick_with_fingerprints'][name])} | {prove.of(methods[top][name])} | {top}, up to {worst[top]:.4%} |")
+    return [*lines, "", "This table was added on 2026-12-27, before any new locked part was scored. It takes the best simple method anew for each line, which is kind to them. "
+            "A simple method makes no alerts, so stages found, stages joined and wrongly joined can't be measured for it."]
 
 
 def swapped(page, text):

@@ -37,9 +37,10 @@ You need Python 3.12 and [uv](https://docs.astral.sh/uv/). The commands below st
 
 ## What to know before you trust it
 
-- **One rival is close to our own list.** awaf ships a changed copy of the OWASP Core Rule Set's list of protected files (`awaf/SENSITIVE-NAMES-SOURCE.txt` says what we changed). The same list is part of the simple method called "OWASP lists", and it helped to decide which requests in the normal logs came from real scanners. So awaf, a rival and the labels aren't independent of each other.
+- **One rival is close to our own list.** awaf ships a changed copy of the OWASP Core Rule Set's list of protected files (`awaf/SENSITIVE-NAMES-SOURCE.txt` says what we changed). The same list is part of the simple method called "OWASP lists", and it helped to decide which requests in the normal logs came from real scanners. So awaf, a rival and the labels aren't independent of each other. awaf is therefore also scored without the rule made from that list.
 - **No comparison with what AWS sells.** AWS Managed Rules, Amazon's IP reputation list and Bot Control aren't here. AWS runs them on live requests and doesn't publish the exact rules, so nobody can run them on old public logs. If you already pay for them, this benchmark can't tell you what awaf adds.
 - **Several simple methods at once.** The marks are held against the best single simple method. Next to it stands what several of them catch together, because a careful team would use more than one.
+- **Attacks in several stages.** The simple methods are scored on these too, but only where a method without alerts can be measured. The other lines say "not measured".
 
 ## The locked parts
 

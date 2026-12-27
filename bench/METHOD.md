@@ -53,7 +53,9 @@ Eleven simple methods. Those that learn from a site do it again for every scored
 - **OWASP lists:** the scanner names, protected files, file endings and methods of the OWASP Core Rule Set 4.22.0. Its list of system files is left out of this one: the real rule looks for them in query strings, which these logs don't have. Matched against paths, it would block 54% of the homepage's normal requests.
 - **OWASP lists, only those quiet in the site's own week:** all five lists, each used only where it hits at most 0.01% of the 7 days before.
 
-awaf ships a changed copy of one of these OWASP lists, the protected files (`awaf/SENSITIVE-NAMES-SOURCE.txt` says what we changed). It uses the list as one sign among others. So where awaf and the OWASP lists catch the same attack, that is partly the same knowledge.
+awaf ships a changed copy of one of these OWASP lists, the protected files (`awaf/SENSITIVE-NAMES-SOURCE.txt` says what we changed). It uses the list only to write a rule for a burst it has found, not to find the burst. So where awaf and the OWASP lists catch the same attack, that is partly the same knowledge.
+
+**awaf without that list** (added 2026-12-27, before any new locked part was scored). awaf runs a second time over the same attacks and may not suggest the rule made from the list. It still finds the same bursts, and suggests another rule or a limit where it has one. The output says how many tools it then catches, the difference to the same rival with its range, the normal requests hit and the false alarms at each site. What is lost between the two runs is what awaf owes to the borrowed list. No mark is held against this line. It is measured only on the attacks by tools, not on the attacks in several stages.
 
 The rival is whichever of these has the best share of tools caught **on the locked part itself**. That is strict on us: nobody could know beforehand which one it would be. It stays the rival even if it hits more normal requests than we allow ourselves. Its normal hit is printed beside it.
 
@@ -89,7 +91,7 @@ An attacker looks around, comes back to guess passwords, then uses what was foun
 - **Attacks from many addresses** and **slow attacks** have one stage, and are on lines of their own.
 - Fingerprints of normal visitors, and of attackers who use a stock tool or a common browser, were recorded by us from ordinary browsers and script libraries on our own test site. The rare ones that an attacker keeps come from a public honeypot log (Finch).
 - Every line is printed twice, first without fingerprints and then with them. This page didn't say which of the two the marks below are held against. Since 2026-12-27, before any locked part was scored, it is the harder one: **without fingerprints**.
-- No simple method is scored on these lines, because none of them joins bursts. So they show what awaf does, not that it does better than something else.
+- The lines in the table below show what awaf does. Whether a simple method does as well is in a table of its own, described after it.
 
 | Line | How it's counted | Mark |
 |---|---|---|
@@ -101,6 +103,21 @@ An attacker looks around, comes back to guess passwords, then uses what was foun
 | one rule for two or more stages | chains that kept a fingerprint or a name | at least 50% |
 
 Slow attacks, and attackers who change everything between stages, are printed without a mark.
+
+**The eleven simple methods on these attacks** (added 2026-12-27, before any new locked part was scored). Until then no simple method was scored here, so nobody could see if one does as well as awaf. No mark is held against these lines. awaf and the simple methods are counted by the same code, on the lines that need no alert:
+
+| Line | How it's counted, for awaf and for a simple method |
+|---|---|
+| spread-out attacks caught | as in the table above |
+| slow attacks caught | the same, for the slow attacks |
+| stages caught | stages of all chains that are caught, each stage on its own. For awaf this is not "stages found": that line counts alerts, this one counts what a rule or limit covers |
+| multi-stage attacks with a safe rule | one rule covers half of the whole attack, on days when it is safe |
+| one rule for two or more stages | one safe rule covers half of each of two stages or more, in chains that kept a fingerprint or a name |
+
+- **Safe** has the same limit for a simple method as in awaf's own check: on the 7 days before, it hit at most 0.01% of the normal requests. That is looked at again for each day, and only what a method covers on its safe days counts. Without a week of normal requests before it, a day is not safe. One method on one site counts as one rule, also when it learns a new limit every day.
+- **stages found, stages joined and wrongly joined can't be measured** for a simple method. They are about alerts and the links between them, and a limit or a list makes neither. The output says "not measured", not 0.
+- Some of this helps the simple methods. Requests from real scanners in the logs, and the planted attacks themselves, are left out of the week a method is checked against, while awaf sees them in its week. awaf refuses a rule that hit a known search engine even once, and is more careful on a site with under 30,000 requests a week. Neither is asked of a simple method. And the README names the best of the eleven for each line, which nobody could pick beforehand.
+- The simple methods use no fingerprints, so they have one result. awaf has two, without and with.
 
 The generated chains were written by us. They show that the joining works as designed. They don't show how often real attackers behave this way.
 

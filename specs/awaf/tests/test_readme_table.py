@@ -35,9 +35,15 @@ def found(ours=0.9, simple=0.3, hit=20, alarms=2, joined=8):
     rows = [{"site": "shop", "tool": f"tool{i:02}", "kind": "fast", "attacks": 3, "ours": ours if i % 4 else 0.0, "simple": {BEST: simple, "list of script names": 0.1},
              "beside": {"two together": 0.55}, "stopped": {"ours": 0.4, BEST: 0.25, "two together": 0.45}} for i in range(40)]
     sites = [{"site": s, "requests": 1_000_000, "hit": hit, "days": 10, "false_alarms": alarms, "small_normal": 3, "scanner_alerts": 17} for s in SITES]
+    lines = {n: {"count": 3, "of": 10} for n in readme_table.prove.WITHOUT_ALERTS}
+    apart = dict.fromkeys(readme_table.prove.NEED_ALERTS)
+    simple_too = {BEST: lines | apart, "list of script names": lines | {"spread-out attacks caught": {"count": 4, "of": 10}, "slow attacks caught": {"count": 0, "of": 10}} | apart}
     return {"tools_in_benchmark": 60, "tools": rows, "per_site": rows, "sites": sites, "stages": {"stages joined": {"count": joined, "of": 10}},
             "stages_with_fingerprints": {"stages joined": {"count": 9, "of": 10}}, "beyond": {"ours only": 31, "simple only": 12, "both": 60, "neither": 17},
-            "simple_hits": {s: {BEST: 0.00005, "list of script names": 0.0} for s in SITES}, "beside_hits": {s: {"two together": 0.0001} for s in SITES}}
+            "simple_hits": {s: {BEST: 0.00005, "list of script names": 0.0} for s in SITES}, "beside_hits": {s: {"two together": 0.0001} for s in SITES},
+            "without_name_list": {"tools": [{"tool": r["tool"], "ours": r["ours"] / 3, "stopped": 0.2} for r in rows], "sites": [s | {"hit": 70, "false_alarms": 4} for s in sites], "beyond": {}},
+            "stages_same_yardstick": lines | {"spread-out attacks caught": {"count": 2, "of": 10}}, "stages_same_yardstick_with_fingerprints": lines, "stages_simple": simple_too,
+            "stages_simple_hits": {s: {BEST: 0.00005, "list of script names": 0.02 if s == "shop" else 0.0} for s in SITES}}
 
 
 def save(result):
@@ -81,6 +87,26 @@ def test_the_table_shows_the_simple_methods_together_and_what_only_they_caught(r
     text = readme_table.block(found())
     assert "| two together | 55% | 45% |" in text and "The last two rows were added on 2026-12-27 and are held against no mark." in text
     assert "Of all attacks, 31 were caught only by awaf, 12 only by a simple method, 60 by both and 17 by neither." in text
+
+
+# Traces: AWAF-PROOF, AWAF-BENCH
+def test_the_table_shows_awaf_without_the_list_it_borrowed(repo):
+    text = readme_table.block(found())
+    # 0.9 for 30 of the 40 tools is 68%, a third of that 22%, and the simple method has 30%.
+    assert "| awaf without its rule from the OWASP name list | 22% | 20% |" in text
+    assert "Without that rule the difference to the best simple method is -8 points (95% range " in text
+    assert "Normal requests hit without it: 0.0070% at shop, 0.0070% at library, 0.0070% at paper. False alarms a day: 0.40 at shop, 0.40 at library, 0.40 at paper." in text
+    assert "added on 2026-12-27, before any new locked part was scored" in text
+
+
+# Traces: AWAF-PROOF, AWAF-BENCH
+def test_the_readme_names_the_best_simple_method_on_each_stage_line(repo):
+    text = readme_table.block(found())
+    assert "| Held against no mark | awaf, without fingerprints | awaf, with fingerprints | Most by any of the 2 simple methods | Which one, and the normal requests it hits |" in text
+    assert "| spread-out attacks caught | 2 of 10 | 3 of 10 | 4 of 10 | list of script names, up to 2.0000% |" in text
+    # Where two methods do equally well the one that hits fewer normal requests is named.
+    assert f"| stages caught | 3 of 10 | 3 of 10 | 3 of 10 | {BEST}, up to 0.0050% |" in text
+    assert "A simple method makes no alerts, so stages found, stages joined and wrongly joined can't be measured for it." in text
 
 
 # Traces: AWAF-PROOF, AWAF-BENCH

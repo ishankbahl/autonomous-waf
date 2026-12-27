@@ -105,7 +105,23 @@ def stopped_by(masks, bits):
     return sum(n for mask, n in masks if mask & bits)
 
 
-def score(con, first, end, settings):
+def safe_covers(con, tests, scored):
+    """For each method, how many requests of each attack it covers on the days when it also hit at most 0.01% of the normal requests of the seven days before."""
+    hits = ", ".join(f"count(*) FILTER ({test})" for test in tests)
+    past = {day: (n, on) for day, n, *on in con.execute(f"""SELECT rules.day, count(*), {hits} FROM seen JOIN rules ON seen.day BETWEEN rules.day - {WEEK} AND rules.day - 1
+        WHERE label IS NULL GROUP BY 1""").fetchall()}
+    con.execute("CREATE OR REPLACE TEMP TABLE safe (day INTEGER, bits BIGINT)")
+    con.executemany("INSERT INTO safe VALUES (?, ?)", [[day, sum(1 << i for i, k in enumerate(past[day][1]) if k <= BUDGET * past[day][0]) if day in past else 0] for day in scored])
+    out = [{} for _ in tests]
+    asked = ", ".join(f"[count(*) FILTER (kept & {1 << i} > 0), count(*)]" for i in range(len(tests)))
+    for label, ever, *found in con.execute(f"SELECT label, bit_or(kept), {asked} FROM (SELECT label, client, mask & bits AS kept FROM marked JOIN safe USING (day) WHERE {ATTACK}) GROUP BY label, client").fetchall():
+        for i, (on, every) in enumerate(found):
+            # As in `score`, a limit is credited with every request of a visitor it stops at some point, a list only with what is on it.
+            out[i][label] = out[i].get(label, 0) + (every * (ever >> i & 1) if "> " in tests[i] else on)
+    return out
+
+
+def score(con, first, end, settings, safe=False):
     """Every simple method on one site: the share of normal requests it stops and the attacks it catches, alone and together."""
     count(con, first)
     days = by_day(con)
@@ -120,7 +136,7 @@ def score(con, first, end, settings):
     con.execute(f"CREATE OR REPLACE TEMP TABLE rules (day INTEGER, {', '.join(f'l{i} INTEGER' for i in range(len(CURVES)))}, {', '.join(f'q{i + 1} BOOLEAN' for i in range(len(lists)))})")
     con.executemany(f"INSERT INTO rules VALUES ({', '.join('?' * (1 + len(CURVES) + len(lists)))})", [[day, *limits, *(i + 1 in quiet for i in range(len(lists)))] for day, (limits, quiet) in rules.items()])
     mask = " + ".join(f"(coalesce({test}, false)::INT << {i})" for i, test in enumerate(tests))
-    con.execute(f"CREATE OR REPLACE TEMP TABLE marked AS SELECT label, client, {mask} AS mask FROM seen JOIN rules USING (day)")
+    con.execute(f"CREATE OR REPLACE TEMP TABLE marked AS SELECT label, client, day, {mask} AS mask FROM seen JOIN rules USING (day)")
     normal = con.execute("SELECT mask, count(*) FROM marked WHERE label IS NULL GROUP BY 1 ORDER BY 1").fetchall()
     masks, visitors = {}, {}
     for label, m, n in con.execute(f"SELECT label, mask, count(*) FROM marked WHERE {ATTACK} GROUP BY 1, 2").fetchall():
@@ -138,6 +154,9 @@ def score(con, first, end, settings):
         alone[name] = of(1 << i, sorted(x for x, ms in credit.items() if stopped_by(ms, 1 << i) >= HALF * size[x]))
         if i < len(CURVES):
             alone[name]["limits"] = [rules[day][0][i] for day in scored]
+    if safe:
+        for name, covers in zip(names, safe_covers(con, tests, scored), strict=True):
+            alone[name]["safe"] = covers
 
     def joined(some):
         return of(sum(1 << names.index(n) for n in some), sorted({x for n in some for x in alone[n]["caught"]}))
@@ -153,8 +172,8 @@ def look(part, site):
 
 
 def one_site(part, site, settings, **how):
-    first, _, end = parts.window(site, part)
-    return site, score(load(part, site, **how), first, end, settings)
+    first, _, end = parts.window(site, part.removeprefix("stages-"))
+    return site, score(load(part, site, **how), first, end, settings, safe=part.startswith("stages-"))
 
 
 def by_tool(camps, caught):

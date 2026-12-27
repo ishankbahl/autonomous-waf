@@ -2,6 +2,7 @@
 import json
 from datetime import datetime, timedelta
 
+import conftest
 import pytest
 
 from awaf import detect, rules, run, store
@@ -90,7 +91,7 @@ def part(tmp_path, monkeypatch):
     monkeypatch.setattr(measure.load, "__defaults__", (True, "1GB", 1))
     monkeypatch.setattr(simple.load, "__defaults__", ("1GB", 1))
 
-    def played(con, begin, days, params):
+    def played(con, begin, days, params, fits=None):
         names = {r[0] for r in con.execute("DESCRIBE events").fetchall()}
         assert "label" not in names, "the detector must never see the labels"
         assert (begin, days) == (BEGIN, 2)
@@ -265,6 +266,47 @@ def test_kept_rivals_go_stale_with_the_code_and_the_part(part, monkeypatch):
     assert len(ran) == 3
 
 
+# The same without the rule from the name list
+
+def test_only_the_rule_from_the_name_list_is_switched_off():
+    pages = [n if n.startswith("/") else f"/{n}" for n in rules.known_names()]
+    con = conftest.tls_site(conftest.tls_scan(conftest.CHROME.format(140), conftest.BROWSER_TLS, n=240, path=lambda i: pages[i]))
+    usual, without = run.run(con, conftest.DAY, 1), run.run(con, conftest.DAY, 1, fits=measure.no_name_list)
+    assert [bool(a.rule and a.rule.listed) for a in usual] == [True]
+    # The burst is still found, and another rule takes the place of the refused one.
+    assert [(a.at, a.flag.keys, a.flag.n) for a in without] == [(a.at, a.flag.keys, a.flag.n) for a in usual]
+    assert without[0].rule.parts and not without[0].rule.listed
+
+
+def test_awaf_is_scored_again_without_the_rule_from_the_name_list(part, monkeypatch, capsys):
+    names = rules.Rule(listed=(".env",))
+
+    def played(con, begin, days, params, fits=None):
+        if not con.execute("SELECT count(*) FROM events WHERE ua = 'evil/1'").fetchone()[0]:
+            return []
+        if fits is None or fits(names):
+            return [alert(65, flag(60, ua="evil/1"), rule=names), alert(120, flag(120, path="/login"), limit=LOGIN)]
+        return [alert(65, flag(60, ua="evil/1"), rule=EVIL), alert(699, flag(700, path="/shop"), rule=rules.Rule(paths=("/shop",)))]
+    monkeypatch.setattr(measure.runner, "run", played)
+    found = measure.measure("tune")[0]
+    assert {r["tool"]: r["ours"] for r in found["tools"]} == {"a": 0.5, "b": 1.0, "d": 0.0}
+    # With the list only the limit hits somebody normal: the sixth and seventh sign-in of one visitor.
+    assert [(s["site"], s["hit"], s["false_alarms"]) for s in found["sites"]] == [("small", 2, 0), ("quiet", 0, 0)]
+    off = found["without_name_list"]
+    # The rule that takes its place is made in the scan's sixth minute, so it stops five of the ten requests of one of the two attacks of "a".
+    assert off["tools"] == [{"tool": "a", "ours": 0.5, "stopped": 0.25}, {"tool": "b", "ours": 0.0, "stopped": 0.0}, {"tool": "d", "ours": 0.0, "stopped": 0.0}]
+    # It hits two requests of a normal visitor with the same browser name. The burst of eight normal visits is a false alarm, and its rule hits all eight.
+    assert [(s["site"], s["hit"], s["false_alarms"]) for s in off["sites"]] == [("small", 10, 1), ("quiet", 0, 0)]
+    assert off["beyond"] == {"ours only": 0, "simple only": 3, "both": 1, "neither": 0}
+    measure.show(found)
+    before, after = capsys.readouterr().out.split("awaf without its rule from the OWASP name list, added 2026-12-27, held against no mark")
+    assert before.startswith("tools 3: ours 0.500, best simple 1.000")
+    gap, low, high = prove.difference([{"ours": o, "simple": {"x": 1.0}} for o in (0.5, 0, 0)], "x")
+    assert f"tools caught 0.167, difference {gap:+.3f} ({low:+.3f} to {high:+.3f}) to the same simple method" in after
+    line = next(x for x in after.splitlines() if x.strip().startswith("small"))
+    assert "normal hit     10 of" in line and "false alarms 0.50 a day" in line
+
+
 # Attacks in several stages
 
 def stage(chain, number, kept="everything", what="generated", planted=10, visitors=1):
@@ -307,6 +349,61 @@ def test_the_stage_lines_by_hand():
     assert others["whole attack in one incident, kept network"] == {"count": 0, "of": 1}
 
 
+def test_the_lines_that_need_no_alert_are_counted_by_the_same_code():
+    rules_of = [{"t-00/0": 10, "t-00/1": 5}, {"t-01/0": 9}]
+    lines = measure.covered(CHAINS, {"t-00/0", "t-00/1", "t-01/0", "t-03/0", "t-05/0"}, rules_of)
+    assert lines == {
+        "spread-out attacks caught": {"count": 1, "of": 2},
+        "slow attacks caught": {"count": 1, "of": 1},
+        # Of the seven stages of t-00, t-01 and t-02. The spread-out and the slow attacks have only one stage each.
+        "stages caught": {"count": 3, "of": 7},
+        "multi-stage attacks with a safe rule": {"count": 1, "of": 3},
+        "one rule for two or more stages": {"count": 1, "of": 1},
+    }
+
+
+@pytest.fixture
+def staged(part):
+    """Three attacks on the small site: one of two stages, one from many addresses and a slow one. A normal visitor asked for a listed page the week before the first scored day."""
+    folder = part / "parts/stages-tune"
+    rows = [sent("w", -5000, 1, path="/.env"), sent("w", -3000, 9), sent("x1", 60, 10, "t-00/0", path="/.env"), sent("x2", 90, 10, "t-00/1", path="/b.sql"),
+            *(sent(f"m{i}", 200 + i, 1, "t-01/0", path="/one") for i in range(10)), sent("s", 300, 10, "t-02/0", path="/.env", every=600), sent("p", 100, 4)]
+    save(folder, "small", *rows)
+    (folder / "campaigns.json").write_text(json.dumps([stage("t-00", 0), stage("t-00", 1), stage("t-01", 0, what="many addresses", visitors=10), stage("t-02", 0, what="slow")]), encoding="utf-8")
+    return folder
+
+
+def test_the_simple_methods_on_attacks_in_several_stages(staged):
+    found = measure.measure_simple_stages("tune")
+    every = found["stages_simple"]
+    assert len(every) == 11 and simple.TOGETHER not in every
+    lists, limit = every["OWASP lists"], every["request limit, 5 minutes, set on the site's own week"]
+    assert lists["spread-out attacks caught"] == {"count": 0, "of": 1}
+    assert lists["slow attacks caught"] == {"count": 1, "of": 1}
+    assert lists["stages caught"] == {"count": 2, "of": 2}
+    # One of the ten normal requests of the week before was on a list, far more than one in ten thousand, so the lists catch it but aren't safe.
+    assert lists["multi-stage attacks with a safe rule"] == {"count": 0, "of": 1}
+    assert lists["one rule for two or more stages"] == {"count": 0, "of": 1}
+    # Nine requests in a row the week before put the limit at ten, which each stage of ten just doesn't reach.
+    assert limit["stages caught"] == {"count": 0, "of": 2} and limit["slow attacks caught"] == {"count": 0, "of": 1}
+    assert found["stages_simple_hits"]["small"]["OWASP lists"] == 0
+
+
+def test_a_line_that_needs_an_alert_is_not_measured_and_never_zero(staged, capsys, monkeypatch):
+    monkeypatch.setattr(measure.runner, "run", lambda *a, **k: [])
+    found = measure.measure_simple_stages("tune")
+    for lines in found["stages_simple"].values():
+        assert {k for k, v in lines.items() if v is None} == {"stages found", "stages joined", "wrongly joined"}
+    measure.main(["tune", "--only", "stages"])
+    out = capsys.readouterr().out.split("the eleven simple methods on attacks in several stages, added 2026-12-27, held against no mark")[1]
+    assert "stages found, stages joined, wrongly joined: not measured for a simple method, because it makes no alerts" in out
+    line = next(x for x in out.splitlines() if x.strip().startswith("OWASP lists  "))
+    assert [x.strip() for x in line.split("|")[1:]] == ["0 of 1", "1 of 1", "2 of 2", "0 of 1", "0 of 1", "small 0.0000%"]
+    # awaf's own numbers on the same lines stand above them.
+    ours = [x for x in out.splitlines() if x.strip().startswith("awaf")]
+    assert [x.split("|")[0].strip() for x in ours] == ["awaf without fingerprints", "awaf with fingerprints"] and "0 of 2" in ours[0]
+
+
 def test_a_rule_that_holds_only_one_stage_is_not_one_rule_for_two():
     mine = [{"caught": [], "alerts": [said(("1", "t-00/0"), ("2", "t-00/1"), covers={"t-00/0": 10, "t-00/1": 4})]}]
     lines, _ = measure.stage_lines(CHAINS, mine)
@@ -320,7 +417,7 @@ def test_stages_are_scored_without_fingerprints_first_and_then_with_them(part, m
     save(folder, "small", sent("w", -5000), sent("x1", 60, 10, "t-00/0", ua="evil/1", ja4="t13"), sent("x2", 90, 10, "t-00/1", ua="evil/1", ja4="t13"), sent("p", 100, 4))
     (folder / "campaigns.json").write_text(json.dumps([stage("t-00", 0), stage("t-00", 1)]), encoding="utf-8")
 
-    def played(con, begin, days, params):
+    def played(con, begin, days, params, fits=None):
         prints, = con.execute("SELECT count(ja4) FROM events").fetchone()
         return [alert(60, flag(60, ua="evil/1"), rule=rules.Rule(ja4="t13"), stages=[flag(90, ua="evil/1")])] if prints else []
     monkeypatch.setattr(measure.runner, "run", played)

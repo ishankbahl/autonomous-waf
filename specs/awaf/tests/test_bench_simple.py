@@ -114,6 +114,33 @@ def test_a_list_that_hits_normal_requests_is_off_until_a_week_later():
     assert got["hit"] == 0
 
 
+def test_a_method_is_safe_only_on_days_when_the_week_before_was_quiet_for_it():
+    # On day 2 somebody normal asked for a listed page and sent twelve requests at once. Day 9 still sees that in its week, day 10 doesn't.
+    normal = [sent("w", 2, 12, path="/.env"), sent("w", 6), sent("w", 9)]
+    attacks = [sent("a", 9, 12, label="t-0", path="/.env"), sent("b", 10, 12, label="t-1", path="/.env")]
+    con = site(*normal, *attacks)
+    got = simple.score(con, FIRST, FIRST + timedelta(days=11), ONE, safe=True)["methods"]
+    for name in ("OWASP lists", "request limit, one setting for all"):
+        assert got[name]["caught"] == ["t-0", "t-1"]
+        # The limit of ten stops only the last two requests, and is credited with all twelve of that visitor.
+        assert got[name]["safe"] == {"t-0": 0, "t-1": 12}
+    # What a site learns from its own week is safe for that week by the way it is learned.
+    assert got[OWN]["limits"][-1] == 5 and got[OWN]["safe"] == {"t-0": 0, "t-1": 12}
+
+
+def test_a_method_is_never_called_safe_on_a_day_with_no_week_before_it():
+    got = simple.score(site(sent("w", 7), sent("a", 7, 12, label="t-0", path="/.env")), FIRST, FIRST + timedelta(days=9), ONE, safe=True)["methods"]
+    assert got["OWASP lists"]["caught"] == ["t-0"] and got["OWASP lists"]["safe"] == {"t-0": 0}
+
+
+def test_the_safe_check_changes_no_other_number():
+    rows = [sent("w", 2, 12, path="/.env"), sent("a", 9, 12, label="t-0", path="/.env"), sent("v", 9, 14)]
+    usual = simple.score(site(*rows), FIRST, FIRST + timedelta(days=11), ONE)
+    more = simple.score(site(*rows), FIRST, FIRST + timedelta(days=11), ONE, safe=True)
+    assert {n: {k: v for k, v in m.items() if k != "safe"} for n, m in more["methods"].items()} == usual["methods"]
+    assert {k: v for k, v in more.items() if k != "methods"} == {k: v for k, v in usual.items() if k != "methods"}
+
+
 def test_methods_together_count_a_request_once_and_an_attack_when_one_of_them_catches_it():
     names = ["request limit, one setting for all", "OWASP lists"]
     # One visitor sends twelve requests for a listed page: the list hits all of them, the limit the last two, together it is twelve and not fourteen.
