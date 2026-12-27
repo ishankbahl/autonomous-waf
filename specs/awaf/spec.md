@@ -208,6 +208,92 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - `awaf watch --once` ends with exit code 1 if something was wrong.
 - One message a day says it is still watching.
 
+### AWAF-SETTINGS: One file says how to watch
+**Verification:** test
+
+`awaf watch --settings FILE`, or the variable `AWAF_SETTINGS`, names a TOML file. No file is looked for by itself, so a file somebody leaves in the folder changes nothing.
+
+**Acceptance criteria:**
+- The file can hold everything `awaf watch` can be told: the firewalls, one block each with a name, a sign-in profile and a site, the folders, the AI choice, memory and threads, the form of the log, findings and metrics.
+- It is checked whole before the first AWS call. All mistakes are shown at once, each with its place in the file and what to do.
+- An unknown word, a value of the wrong kind, a firewall listed twice, two firewalls that share a folder, and a variable that is not set are such mistakes.
+- It never holds a secret. It names the variable that holds a Slack or webhook address or a PagerDuty key. An address typed in its place is refused, and the text does not repeat it.
+- `awaf settings FILE` only checks the file, for a build pipeline. It ends with exit code 0 or 1, needs no AWS sign-in and no secrets, and lists the variables that must be set where awaf runs.
+- Words on the command line win over the file. Without a file everything works as before.
+
+### AWAF-SEVERAL: Several firewalls and accounts in one run
+**Verification:** test
+
+**Acceptance criteria:**
+- Each firewall has its own normal traffic, its own saved state, its own report and its own messages. Every message names the firewall, and the account if the file gives it a name.
+- They are checked one after another, and only the one being checked is open, so the memory needed does not grow with their number.
+- A firewall that fails (sign-in ran out, no logs, damaged state) is told in a message and tried again at the next check. The others are checked as always.
+- A firewall that could not be set up at the start is set up later, when the cause is gone, and a message says so.
+
+### AWAF-HEALTH: One command says if the watching works
+**Verification:** test
+
+**Acceptance criteria:**
+- `awaf health` prints one plain line for each firewall. Exit code 0 means that the logs of every firewall were read in the last 30 minutes. 3 means late, 4 never checked, 5 damaged, 6 not running. With several problems the highest number counts.
+- It reads small files that `awaf watch` writes. It uses no network and no AWS sign-in, and works while `awaf watch` runs.
+- With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this.
+
+### AWAF-MEMORY: Memory and threads can be limited
+**Verification:** test
+
+**Acceptance criteria:**
+- `--memory` and `--threads`, or the settings file, set what the database may use. A value it cannot work with is refused at the start.
+- Without them, awaf takes at most half of the memory the container or the computer has, and never more than 4 GB and 4 threads.
+
+### AWAF-METRICS: Numbers for a monitoring system
+**Verification:** test
+
+**Acceptance criteria:**
+- `--metrics FILE` writes the Prometheus text format to a file after every check. The file is replaced whole, so nobody reads half of one. awaf opens no port.
+- For each firewall it has: the last check, the last time logs were read, how far the newest log line is behind, requests read, bursts, messages sent and failed, log lines and files that could not be read, errors, open problems, and the size of the saved state.
+- It has no text from visitors. Names from the settings file cannot break its form.
+
+### AWAF-JSON-LOG: One JSON object per line
+**Verification:** test
+
+**Acceptance criteria:**
+- With `--log json` every line on standard output and standard error is one JSON object with a time, a level and an event name.
+- No line has a visitor address, a query string, or a secret.
+
+### AWAF-FINDINGS: Every burst as a line of JSON
+**Verification:** test
+
+`docs/FINDINGS.md` describes the form. It has a version number.
+
+**Acceptance criteria:**
+- There is one line when a burst is found and one for each later change, with the rule as AWS wants it, the replay numbers, the reasons, the parts of a longer attack, and what the reviewers said.
+- The lines go to the file named with `--findings`, and to the log with `--log json`. The webhook message has the same object, so the full rule leaves a container that has no shell and no open port, without anything written to AWS.
+- No line has a visitor address. Text from visitors is cleaned like in a message, stays inside JSON strings, and can never start a new line.
+
+### AWAF-MEND: Damaged state is put aside and made again
+**Verification:** test
+
+**Acceptance criteria:**
+- When the saved state is cut short, has wrong bytes in it, or comes from a newer version, awaf moves it to a file with "damaged" and the time in its name, says so in a message, and reads the past week of logs again. It never deletes the file by itself.
+- What was already told is kept in a second small file, replaced whole. After mending, old bursts are not sent again, they are still in the report, and messages that were waiting still go out.
+- Traffic from the time of the last good check on is still checked, up to a day back.
+- It mends once a day at most. If the new state is damaged too, the disk is probably bad: it says so and waits.
+- A full disk is not taken for damage.
+
+### AWAF-UNREAD: It says what it could not read
+**Verification:** test
+
+**Acceptance criteria:**
+- `awaf watch` counts log lines and log files it could not read, says so at that check, and puts the total in the daily message.
+- It says once that it leaves out access logs in parquet form, and repeats it in the daily message and the report.
+
+### AWAF-STOP: It stops cleanly, and never runs twice on one folder
+**Verification:** test
+
+**Acceptance criteria:**
+- Ctrl+C, and SIGTERM on Linux, stop `awaf watch` with exit code 0, also in the middle of a check. The saved state opens again afterwards.
+- A second `awaf watch` on the same folder stops at the start with a clear text, also while the first one is still copying its first week of logs.
+
 ### AWAF-NO-IP: No visitor addresses in rules, prompts or messages
 **Verification:** test
 
