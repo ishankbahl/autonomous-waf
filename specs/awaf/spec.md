@@ -34,6 +34,7 @@ A window is flagged by plain arithmetic. If nothing is flagged, no reviewer is c
 - When a name and a fingerprint fit a burst equally well, the burst is told by its name.
 - One visitor who asks 30 times or more in ten minutes for missing pages is flagged, even when it is only one page and readers of the site are much busier.
 - One visitor who loads or sends one page 100 times or more in ten minutes is flagged when nobody came near that in the past week. Below 100 that alone means nothing: a shopper who puts 30 things in a cart is left alone.
+- A program with a name that is new to the site is flagged when it asks for twice as many pages in ten minutes as the busiest reader of the past week, and for 100 or more, even if all these pages exist. A browser's name is never flagged for that alone.
 - Requests without a visitor address are flagged by their name, page or fingerprint, never as one visitor. No limit is suggested for them, because a limit counts by address.
 - A big file fetched in pieces counts as one request, so watching a film is not flagged. For the same reason a flood made only of pieces of one file is not seen.
 
@@ -64,12 +65,13 @@ Known limits: many visitors with a common browser name who send only a few forms
 - They count only from visitors for whom these forms are at least a third of all they ask for. Someone at work loads many pages between the forms.
 - 30 or more forms sent under one name by 12 or more visitors within an hour are flagged when that is 3 times as many as in the busiest hour of that name's family in the past week. This also works on a busy page, or when the forms go to several pages. It is not used for a name whose visitors mostly read.
 - 100 or more forms sent to one page within a day are flagged when that is 3 times as many as on that page's busiest day of the past week, and they still come at that pace in the last hour. These 24 hours reach into yesterday, so yesterday is not one of the days they are compared with. The page must have had forms in the past week, or they must come from 3 or more visitors: one person's long job is not guessing. This needs 3 known days, because fewer may hold no working day.
+- A program with a new name, on one to three visitors, is also flagged when it takes up to an hour to ask for that many pages.
 - Guessing that goes on for hours or days is one alert, also when a fast burst came first or midnight is in between.
 - A longer burst says nothing new when earlier alerts already have 90% of its requests, so it is not added to them.
 - Slow guessing does not hide behind a fast tool on the same page. When the rules and limits so far leave enough forms to be a burst of their own, those are compared with the earlier alerts, and get their own alert when these say too little about them.
 - It stays out of the usual traffic of the next days.
 
-Known limits: slower attacks, such as a few requests an hour for days, are mostly not seen. A guesser who loads 3 or more pages for each form is not counted, because people at work do the same. Pages that are read slowly, without forms, are not seen either. Many visitors with a new name who slowly read pages look the same as a new search engine, so they are not flagged.
+Known limits: slower attacks, such as a few requests an hour for days, are mostly not seen. A guesser who loads 3 or more pages for each form is not counted, because people at work do the same. A program that copies pages over several hours, or under a browser's name, is not seen either. Many visitors with a new name who slowly read pages look the same as a new search engine, so they are not flagged.
 
 ### AWAF-NO-AI-RULES: AI text never reaches a rule
 **Verification:** test
@@ -233,6 +235,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - A machine that anybody can rent at Amazon or Yandex Cloud does not count as DuckDuckGo's or Yandex's crawler, whatever name it uses.
 - A rule that hits more than 0.01% of normal requests in the past 7 days is rejected.
 - A rule on a user agent is replayed against every version of that browser, so a newly released version of a common browser is rejected.
+- A name that asked for more than 10 different pages and nearly always got a normal answer is never a rule of its own, only together with pages that nobody read in the past week. It can be a program library, and other people's programs then have the same name. The replay cannot show that when none of them came in the past week.
 - With under 7 days of logs, the result says how many days were used.
 - A rule counts as covering a request only if AWS would match it. A request without a browser name is not covered by a rule on a browser name.
 
@@ -244,6 +247,7 @@ Some ordinary things look like an attack. Each alert says so when one of them fi
 **Acceptance criteria:**
 - With fewer than 3 full days of traffic before the burst, the note says how many there were.
 - Many visitors with a few requests each and nearly only normal answers: the note says that it can be a new page, form or app of the site itself.
+- A name that is new to the site and gets nearly only normal answers: the note says that it can be a search engine, a partner or a tool of the site's owner, and to find out who it is first.
 - When the log has no answers, awaf can't tell such visitors from an attack. The rule or limit stays, and the note says that the log does not say how the site answered.
 - When the same burst, or an earlier one that this advice would have counted too, was seen on other days, the note says how many bursts and on how many days, and that it can be a daily job of the site or a partner. It also says that the check against normal traffic can leave these bursts out.
 - A note never holds a visitor's address.

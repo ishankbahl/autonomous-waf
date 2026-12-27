@@ -22,6 +22,10 @@ PER_FORM = 3
 # When a name has more than this many requests for each form, its visitors mostly read.
 READS_TOO = 2
 
+# Programs that open web pages all begin like a browser. Only a tool that says "compatible" and names no browser or engine is told apart.
+BROWSER = ("regexp_matches({0}, '^(Mozilla|Opera)/') AND NOT (regexp_matches({0}, '^Mozilla/[0-9.]+ [(]compatible;') "
+    "AND NOT regexp_matches({0}, '(?i)MSIE|Trident|Chrom|Safari|Firefox|Edg|WebKit|Gecko|KHTML|Opera|Presto|Konqueror|Android|iPhone|iPad|Mobile'))")
+
 # Tuned only on the tuning part of the benchmark, never on a locked part.
 DEFAULTS = {
     "min_requests": 10,
@@ -53,6 +57,8 @@ DEFAULTS = {
     "day_from": 100,
     # One page every six seconds for ten minutes is more than a person at work loads or sends.
     "one_from": 100,
+    # Times the busiest reader. In 128 days two crawlers got past twice, and nobody else whose name was new.
+    "copy_over": 2,
 }
 
 GROUPS = {
@@ -212,6 +218,29 @@ def keys_of(kind):
 FACTS = ("clients", "nets", "paths", "uas", "unseen", "errors", "peak", "volume", "focus", "newagent", "breadth", "probes", "fine")
 
 
+def copy_line(base, p):
+    """From how many requests on a program with a new name counts as copying the site. On a quiet site the busiest reader is no measure."""
+    return max(p["one_from"], p["copy_over"] * (base["client_peak"] + 1))
+
+
+def copying(con, start, end, base, p, events):
+    """A program with a new name on one to three visitors that reads far more in an hour than the busiest reader does in ten minutes."""
+    least = copy_line(base, p)
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE new_names AS SELECT * FROM ({rows_sql(events, f'e.ts >= {at(start - HOUR + TEN)} AND e.ts < {at(end)}')}) r
+        WHERE r.method IN ('GET', 'HEAD') AND r.ua IS NOT NULL AND NOT ({BROWSER.format('r.ua')}) AND NOT EXISTS (FROM b_peak b WHERE b.kind = 'fam' AND b.a = r.fam)""")
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE busy_copy AS SELECT w, ua, n FROM (SELECT w, ua, n AS now, sum(n) OVER (PARTITION BY ua ORDER BY w RANGE BETWEEN INTERVAL 50 MINUTE PRECEDING AND CURRENT ROW) AS n
+        FROM (SELECT w, ua, {ASKS} AS n FROM new_names GROUP BY ALL)) WHERE w >= {at(start)} AND least(n, now * 6) >= {least}""")
+    con.execute("CREATE OR REPLACE TEMP TABLE cur_copy AS SELECT c.* REPLACE (s.w AS w), c.w AS ten FROM busy_copy s JOIN new_names c ON c.ua = s.ua AND c.w BETWEEN s.w - INTERVAL 50 MINUTE AND s.w")
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_copy AS SELECT 'ua' AS kind, w, {keys_of('ua')}, any_value(s.n) AS n, 0 AS probes, 0 AS fails, TRUE AS newagent, FALSE AS crowd, FALSE AS posts, {base['client_peak']} AS peak,
+        least(2, ln((any_value(s.n) + 1.0) / ({base['client_peak']} + 1.0)) / ln(20)) AS volume FROM busy_copy s JOIN cur_copy c USING (w, ua) GROUP BY w, ua HAVING count(DISTINCT client) <= 3""")
+    flags = scored(con, "ua", base, p, "strong_copy", "cur_copy", "(SELECT *, 1 AS n FROM cur_copy)")
+    for f in flags:
+        f.since = f.window - HOUR + TEN
+        f.facts["busiest"] = con.execute("SELECT max(n) FROM (SELECT count(*) AS n FROM cur_copy WHERE w = ? AND ua = ? GROUP BY ten)", [f.window, f.keys["ua"]]).fetchone()[0]
+        f.facts["line"] = least
+    return flags
+
+
 def strongest(f):
     """The order in which bursts are taken. A name says more to a person than a fingerprint, so it wins a tie."""
     return -f.score, -f.n, f.kind.startswith("ja4"), f.kind, str(f.keys)
@@ -248,7 +277,7 @@ def score_range(con, start, end, base, params=None, events="events"):
         WITH g AS (SELECT g.*, k.fam FROM groups g LEFT JOIN names k ON k.ua = g.ua),
         j AS (SELECT g.*, coalesce(CASE WHEN g.ua IS NOT NULL AND o.a IS NULL THEN f.peak ELSE b.peak END, 0) AS before, coalesce(b.one, 0) AS one_before, coalesce(b.usual, 0) AS usual,
                 CASE WHEN known.tmpl IS NOT NULL AND g.refused >= {p['fails']} AND g.refused > coalesce(r.peak, 0) AND g.refused >= {p['fails_over']} * (coalesce(r.usual, 0) + 1) THEN ln((g.refused + 1.0) / (coalesce(r.usual, 0) + 1.0)) / ln(20) END AS refusals,
-                (g.kind = 'ua' AND ff.a IS NULL AND g.clients > 3) AS newagent,
+                (g.kind = 'ua' AND ff.a IS NULL AND (g.clients > 3 OR g.n >= {copy_line(base, p)} AND NOT ({BROWSER.format('g.ua')}))) AS newagent,
                 (g.clients >= {p['crowd_from']} AND g.n >= {p['crowd_sends']} AND ((g.kind = 'ua' AND (ff.a IS NULL OR (ff.usual = 0 AND g.n > ff.peak AND g.n >= {p['surge_from']}))) OR (g.kind = 'ja4' AND b.a IS NULL AND u.ja4 IS NULL))) AS crowd
             FROM g LEFT JOIN b_peak b ON b.kind = g.kind AND b.a = coalesce(g.ua, g.ja4, g.method, g.tmpl) AND b.b IS NOT DISTINCT FROM CASE WHEN g.kind IN ('ua', 'tmpl', 'ja4') THEN NULL ELSE g.tmpl END
             LEFT JOIN b_peak o ON o.kind = 'ua' AND o.a = g.ua
@@ -260,8 +289,8 @@ def score_range(con, start, end, base, params=None, events="events"):
         v AS (SELECT * EXCLUDE (before), (kind = 'method_tmpl' AND method NOT IN ('GET', 'HEAD') AND n >= {p['posts_from']}
                 AND (n >= {p['posts_over']} * (before + 1) OR (clients >= {p['crowd_from']} AND usual > 0 AND n > before AND n >= {p['fails_over']} * (usual + 1)))) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
         SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), least(2, coalesce(refusals, 0)), CASE WHEN kind = 'method_tmpl' AND one >= {p['one_from']} THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
-        FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd OR refusals IS NOT NULL""")
-    flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_longer(con, start, end, base, p, events)
+        FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd OR refusals IS NOT NULL OR (newagent AND n >= {copy_line(base, p)})""")
+    flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_longer(con, start, end, base, p, events) + copying(con, start, end, base, p, events)
     return sorted(flags, key=lambda f: (f.window, *strongest(f)))
 
 

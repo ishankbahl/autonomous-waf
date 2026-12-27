@@ -172,6 +172,18 @@ A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be tra
 
 **Not covered:** the seventh attack in an hour gets no message of its own. After a message, a burst of the same kind in the next days is told only if it is more than 5 times bigger. When awaf says "and more", open the report.
 
+### Copying your pages
+
+**Could try:** one program that asks for thousands of your real pages. Nothing fails, so there are no wrong pages to notice.
+
+**What stops it:** a program whose name is new to your site is flagged when it asks for twice as many pages, in ten minutes or in an hour, as your busiest reader asks for in ten minutes. It has to be 100 pages or more. The suggestion is a limit for each visitor, not a rule on the name: a program library has the same name for everybody who uses it.
+
+**Checked by:** AWAF-FLAG, AWAF-SLOW, AWAF-REPLAY, `test_a_program_with_a_new_name_that_copies_known_pages_is_flagged`.
+
+We measured it on the logs of a library, where the busiest reader asked for 446 pages in ten minutes. One address with the name of a program library asked for 1,500 pages in 10, 30 and 60 minutes, and for 3,000 in 30 and 60 minutes. All five were flagged, and got a limit that no reader of the past week went over.
+
+**Not covered:** the same 1,500 or 3,000 pages over four hours were **not flagged**. A program that uses a browser's name is flagged only when it asks for about 20 times as many pages as your busiest reader. A program that was already there on half of the days is not new.
+
 ### Somebody who reads our code
 
 **Could try:** the code is public, with every limit in it. An attacker can run it at home and stay just under.

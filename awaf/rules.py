@@ -7,7 +7,7 @@ from functools import cache
 from importlib.resources import files
 from itertools import combinations
 
-from awaf.detect import ANSWER, DEFAULTS, inside, newer_sql
+from awaf.detect import ANSWER, BROWSER, DEFAULTS, inside, newer_sql
 from awaf.store import family_sql
 
 MAX_HIT_SHARE = 0.0001
@@ -24,9 +24,6 @@ STEPS = (1000, 500, 300, 200, 100, 50, 30, 20, 15, 10)
 # Names that many real visitors share, or that a crawler gives itself: not enough for a rule of their own.
 CRAWLER = "regexp_matches({0}, '(?i)bot|crawl|spider|slurp|scrap|https?://|[(]\\+')"
 SHARED_NAME = "regexp_matches(coalesce({0}, '-'), '^Mozilla/|^Opera/|^-?$') OR " + CRAWLER
-# Programs that open web pages all begin like a browser. Only a tool that says "compatible" and names no browser or engine is told apart.
-BROWSER = ("regexp_matches({0}, '^(Mozilla|Opera)/') AND NOT (regexp_matches({0}, '^Mozilla/[0-9.]+ [(]compatible;') "
-    "AND NOT regexp_matches({0}, '(?i)MSIE|Trident|Chrom|Safari|Firefox|Edg|WebKit|Gecko|KHTML|Opera|Presto|Konqueror|Android|iPhone|iPad|Mobile'))")
 # On a site with fewer requests a week than this, a replay without a single hit still doesn't prove that a rule is safe.
 QUIET = 3 / MAX_HIT_SHARE
 QUIET_LEAST = 20
@@ -319,8 +316,9 @@ def candidates(con, total, p=DEFAULTS):
     # A browser or crawler name comes back next week, so it may only be stopped on pages this site does not have.
     used = [p for p in parts if pages & set(p) and in_use(con, Rule(**p))]
     few = broken < MIN_BROKEN and total < FEW_EACH * visitors and not swarm
-    # Many visitors who share a name and get good answers may use the site's own app: only a page nobody reads makes that name safe to stop.
-    own = visitors >= p["crowd_from"] and not swarm
+    # A name whose requests work can be the site's own app, or a program library that other people use too: only a page nobody reads makes it safe to stop.
+    reads = broken <= 1 - FINE and con.execute("SELECT count(DISTINCT path) FROM suspects").fetchone()[0] > MAX_PATHS
+    own = not swarm and (visitors >= p["crowd_from"] or reads)
     for k in range(1, len(parts) + 1):
         for combo in combinations(parts, k):
             keys = [a for d in combo for a in d]

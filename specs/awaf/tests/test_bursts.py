@@ -125,6 +125,13 @@ def test_one_day_with_far_more_requests_leaves_the_other_days_as_history():
 
 
 # Traces: AWAF-BASELINE
+def test_the_quieter_days_of_a_small_site_are_history():
+    con = tls_site([], tls="NULL")
+    con.execute("DELETE FROM events WHERE rowid NOT IN (SELECT rowid FROM events QUALIFY row_number() OVER (PARTITION BY ts::DATE ORDER BY hash(ts, client)) <= CASE WHEN day(ts) % 3 = 0 THEN 40 ELSE 200 END)")
+    assert detect.build_baseline(con, DAY)["days"] == 7
+
+
+# Traces: AWAF-BASELINE
 @pytest.mark.parametrize("days, tiny", [(2, 1), (3, 1), (4, 2), (7, 4), (7, 6)])
 def test_days_with_hardly_any_requests_are_not_history(days, tiny):
     readers = [(DAY + 5 * HOUR + timedelta(seconds=10 * i), f"10.7.0.{i}", USUAL, "GET", ("/", "/search", f"/item/{9000 + i}")[i % 3], 200, None) for i in range(60)]
@@ -310,6 +317,27 @@ def test_what_could_be_the_sites_own_launch_is_said_next_to_the_rule(launch, own
     found = run.run(tls_site(launch), DAY, 1)
     assert found and all(any(OWN in s for s in a.notes) == own for a in found)
     assert not any(row[1] in s for a in found for s in a.notes for row in launch)
+
+
+# Traces: AWAF-FLAG, AWAF-SLOW, AWAF-NOTES
+@pytest.mark.parametrize("ua, n, minutes, told", [("copier/1", 900, 9, 1), ("copier/1", 900, 50, 1), ("copier/1", 700, 9, 0), ("copier/1", 900, 240, 0), (IPHONE, 900, 9, 0)])
+def test_a_program_with_a_new_name_that_copies_known_pages_is_flagged(ua, n, minutes, told):
+    # The busiest readers load 400 pages in ten minutes.
+    readers = [(DAY - timedelta(days=d) + h * HOUR + timedelta(seconds=i), f"10.3.0.{h}", USUAL, "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(6) for i in range(400)]
+    copy = [(DAY + 5 * HOUR + timedelta(minutes=minutes) * (i / n), "98.7.0.1", ua, "GET", f"/item/{i % 400}", 200, None) for i in range(n)]
+    found = alerts([*readers, *copy])
+    # Many programs share the name of the library they are made with, so a rule on it would count other people too.
+    assert [(a.flag.kind, a.rule) for a in found] == [("ua", None)] * told
+    assert all("a search engine, a partner or a tool of your own" in " ".join(a.notes) for a in found)
+
+
+# Traces: AWAF-SPREAD
+@pytest.mark.parametrize("read", [True, False])
+def test_a_new_name_on_pages_the_site_never_had_is_flagged_sooner(read):
+    pages = [f"/help/{a}{b}" for a in "abcdef" for b in "abcdef"]
+    readers = [(DAY - timedelta(days=d) + timedelta(minutes=20 * i + v), f"10.3.{v}.{i}", USUAL, "GET", p, 200, None) for d in range(1, 8) for v in range(3) for i, p in enumerate(pages)]
+    found = alerts([*(readers if read else ()), *crowd(34, 34, lambda i: pages[i], ua="tool/1", status=None)])
+    assert [a.flag.kind for a in found] == ([] if read else ["ua"])
 
 
 # Traces: AWAF-NOTES, AWAF-SPREAD
