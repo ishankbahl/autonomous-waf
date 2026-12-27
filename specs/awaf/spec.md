@@ -247,6 +247,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - What is normal is worked out as often as with one firewall: once a day, and at most once an hour when late logs change it. Between two checks it lies in the saved state, and goes when the visits it came from go. A new start works it out again.
 - A firewall that fails (sign-in ran out, no logs, damaged state) is told in a message and tried again at the next check. The others are checked as always.
 - A firewall that could not be set up at the start is set up later, when the cause is gone, and a message says so. If none could be set up, awaf stops with exit code 1 and says why for each.
+- awaf sends no message about its very first start, because something that starts it again every minute would send one each time. With a settings file and a data folder that is kept, one message comes at the second start in a row that fails for the same reason. It says that awaf has stopped, and another one follows when it works again.
 
 ### AWAF-HEALTH: One command says if the watching works
 **Verification:** test

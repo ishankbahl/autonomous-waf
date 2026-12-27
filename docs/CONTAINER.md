@@ -62,7 +62,7 @@ docker exec awaf /opt/awaf/bin/awaf health
 docker cp awaf:/data/awaf-live ./awaf-live
 ```
 
-- The log says `read ... new requests` every five minutes.
+- The log says `read ... new requests` every five minutes. Wait for the first one. If AWS can't be reached or refuses at the very first start, awaf ends with exit code 1, Docker starts it again and again, and [you may get no message](WATCH.md#run-it-day-and-night). `docker logs awaf` says why.
 - The health is `healthy` while awaf goes round. When a round hangs, it turns `unhealthy` about 45 minutes after the last round ended, or after the start if it was the first round.
 - A round that has days of logs to read may take 3 hours, so there it turns `unhealthy` after about 3 hours and 15 minutes. This is the copy of the past week, and the first round after a start when awaf never read the logs before or last read them more than a day ago. With 45 minutes, a busy site could be restarted again and again before it has caught up.
 - Docker shows `unhealthy` but doesn't restart the container for it. ECS does. An AWS sign-in that ran out, logs that stopped, or an error inside awaf do not make it `unhealthy`, because a restart can't bring back a sign-in or logs, and after an error awaf tries again by itself. It sends a message about each.

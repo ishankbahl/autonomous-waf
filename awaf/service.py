@@ -228,7 +228,10 @@ class Keeper:
                 self.spoken = True
                 self.log("problem", f"\n{what} {then}{f' {again}' if self.service.first and not self.args.once else ''}\n", "error", name=name)
             if times >= 2 and old.get("told") != name:
-                self.told("start", name, what, f"{then} {again}", now, times)
+                # Without a firewall that is set up, awaf ends after this round.
+                ends = "awaf has stopped. Start it again when this is solved."
+                after = again if self.service.first else f"If none of the firewalls could be set up, {ends} Otherwise {again}" if self.service.several else ends
+                self.told("start", name, what, f"{then} {after}", now, times)
             else:
                 self.remember("start", name, old.get("what") if old.get("told") else what, times, old.get("told"))
         self.mark(state="damaged" if name in DAMAGE else "failing", problems=[what])

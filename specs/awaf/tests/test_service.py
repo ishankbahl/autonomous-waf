@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import duckdb
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from fake_aws import acl_arn
 from test_watch import ACCESS_BUCKET, BEGAN, FIREWALL_BUCKET, FIRST, S3, SECOND, Cloud, browsers, files, made, ready_at  # noqa: F401 - made is a fixture
 
@@ -319,6 +320,52 @@ def test_when_no_firewall_can_be_set_up_it_stops_and_says_why_for_each(office, c
     out = capsys.readouterr().out
     assert all(f"{label}: " in out for label in BLOCKS.values()) and office.now == BEGAN
     assert "again at the next check" not in out and "None of the firewalls could be set up, so awaf stopped." in out
+
+
+# Traces: AWAF-SEVERAL
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_container_that_never_got_set_up_and_restarts_in_a_loop_sends_one_message_at_most(office, capsys, kept):
+    denied, sent = office.clouds["shop"].fake.denied, []
+    denied["ListWebACLs"] = "ExpiredToken"
+    for minute in range(4):
+        assert office.go(BEGAN + timedelta(hours=1), "--firewall", "shop", start=BEGAN + timedelta(minutes=minute)) == 1
+        assert "Sign in again" in capsys.readouterr().out
+        sent.append(len(office.sent))
+        if not kept:
+            shutil.rmtree(office.folder / "kept", ignore_errors=True)
+    assert sent == ([0, 1, 1, 1] if kept else [0, 0, 0, 0])
+    if kept:
+        text = places.text(office.told("trouble", "shop")[0])
+        assert "awaf has stopped. Start it again when this is solved." in text and "tries again" not in text
+        denied.clear()
+        assert office.go(BEGAN + timedelta(minutes=10), "--firewall", "shop") == 0
+        assert len(office.told("trouble")) == len(office.told("fixed", "shop")) == 1
+
+
+# Traces: AWAF-SEVERAL
+def test_several_firewalls_that_never_got_set_up_send_one_message_each(office):
+    for cloud in office.clouds.values():
+        cloud.fake.denied["ListWebACLs"] = "ExpiredToken"
+    for _ in range(3):
+        assert office.go(BEGAN + timedelta(hours=1), start=BEGAN) == 1
+    for name in BLOCKS:
+        [trouble] = office.told("trouble", name)
+        assert "If none of the firewalls could be set up, awaf has stopped. Start it again when this is solved. Otherwise awaf tries again in 10 minutes." in places.text(trouble)
+
+
+# Traces: AWAF-SEVERAL
+@pytest.mark.parametrize("reached", [True, False])
+def test_without_a_settings_file_a_first_start_that_fails_only_says_so_on_the_screen(office, monkeypatch, capsys, reached):
+    def nobody_answers(*args, **kwargs):
+        raise EndpointConnectionError(endpoint_url="https://wafv2.us-east-1.amazonaws.com/")
+
+    office.clouds["shop"].fake.denied["ListWebACLs"] = "ExpiredToken"
+    if not reached:
+        monkeypatch.setattr(office.clouds["shop"].fake, "answer", nobody_answers)
+    office.at(BEGAN)
+    for _ in range(3):
+        assert cli.main(["watch", "--yes"]) == 1
+        assert ("Sign in again" if reached else "This computer could not reach AWS.") in capsys.readouterr().out and not office.sent
 
 
 # Traces: AWAF-SEVERAL
