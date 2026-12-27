@@ -26,7 +26,17 @@ The one command in the picture, `uvx autonomous-waf demo`, will work once awaf i
 ## How well it works
 
 <!-- benchmark: made by tools/readme_table.py, so don't edit it here -->
-On our first test, on 2026-12-25, awaf caught 24 of 60 attacks and gave more false alarms than we had allowed, a plain limit on failed requests did about as well or better, and [our own advice was to stop](bench/RESULT.md). A new, larger test, with a part that is never used for tuning, is being run now. There is no comparison with AWS Managed Rules, Amazon's IP reputation list or Bot Control. AWS runs those on live requests and doesn't publish the exact rules, so nobody can run them on old public logs.
+Our first test was on 2026-12-25, with 60 recorded attacks in the log of one site. A plain limit on failed requests did about as well as awaf, or better. Such a limit blocks a visitor for 4 hours after too many failed requests in 5 minutes.
+
+| First test | Attacks caught | Normal requests hit |
+|---|---|---|
+| awaf, as it was then | 24 of 60 | 0.0064% |
+| Limit of 50 failed requests, chosen before the test | 15 of 60 | 0% |
+| Limit of 20 failed requests, tried after the test | 34 of 60 | 0.0154%, over the 0.01% we allow |
+
+13 of the 24 that awaf caught were one tool that came back 13 times. With each tool counted once, the limit of 50 did better: 7.4 of 17 tools, against 6.0 for awaf. awaf also gave 1.14 false alarms a day, and we had allowed 1. So [our advice at the time](bench/RESULT.md) was to stop working on awaf.
+
+We did go on. awaf now has [a new way to find bursts](CHANGELOG.md), and a new, larger test, with a part that is never used for tuning, is being run now. There is no comparison with AWS Managed Rules, Amazon's IP reputation list or Bot Control. AWS runs those on live requests and doesn't publish the exact rules, so nobody can run them on old public logs.
 <!-- end of benchmark -->
 
 If your site has no limit on failed requests yet, [start with that](docs/QUESTIONS.md#isnt-a-simple-rate-limit-enough).

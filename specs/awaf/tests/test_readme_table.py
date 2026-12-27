@@ -61,10 +61,16 @@ def test_our_own_readme_holds_what_the_script_makes():
 def test_with_no_result_the_readme_says_what_is_known(repo, capsys):
     assert readme_table.main([]) == 0 and readme_table.main(["--check"]) == 0
     page = (repo / "README.md").read_text(encoding="utf-8")
-    assert "awaf caught 24 of 60 attacks and gave more false alarms than we had allowed" in page and "| awaf |" not in page
-    assert "a plain limit on failed requests did about as well or better" in page and "[our own advice was to stop](bench/RESULT.md)" in page
-    result = (pathlib.Path(__file__).resolve().parents[3] / "bench" / "RESULT.md").read_text(encoding="utf-8")
-    assert "**Recommendation: stop.**" in result and "(24 of 60 against 0)" in result and "| False alarms a day | at most 1 | 1.14 | missed |" in result
+    result = (ROOT / "bench" / "RESULT.md").read_text(encoding="utf-8")
+    for shown, measured in ((("awaf, as it was then", "24 of 60", "0.0064%"), "| Ours | 24 of 60 | 0.0064% |"),
+                            (("Limit of 50 failed requests, chosen before the test", "15 of 60", "0%"), "| Over 50 failures (the setting frozen beforehand) | 15 of 60 | 0% |"),
+                            (("Limit of 20 failed requests, tried after the test", "34 of 60", "0.0154%, over the 0.01% we allow"), "| Over 20 failures | 34 of 60 | 0.0154% |"),
+                            (("7.4 of 17 tools, against 6.0 for awaf",), "7.4 of 17 tools against our 6.0"), (("13 of the 24 that awaf caught were one tool",), "13 of our 24 catches are one tool"),
+                            (("1.14 false alarms a day, and we had allowed 1.",), "| False alarms a day | at most 1 | 1.14 | missed |"),
+                            (("[our advice at the time](bench/RESULT.md) was to stop working on awaf",), "**Recommendation: stop.**")):
+        assert " | ".join(shown) in page and measured in result
+    assert "blocks a visitor for 4 hours after too many failed requests in 5 minutes" in page and "blocks a visitor for 4 hours after too many failed requests in 5 minutes" in result
+    assert "| awaf |" not in page
     assert "isn't there yet" in capsys.readouterr().out
 
 
