@@ -610,6 +610,19 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - A second run copies only what is missing.
 - `awaf start` deletes its working database at the end, also when the run fails. `awaf watch` keeps its own until `--forget`.
 
+### AWAF-SAMPLE-LOGS: Logs to try it on, without AWS
+**Verification:** test
+
+`awaf sample-logs` writes a folder of made-up AWS WAF logs, so that `awaf start FOLDER` can be tried with no AWS account. `awaf/sample_logs.py` makes them.
+
+**Acceptance criteria:**
+- The folder `awaf-sample-logs` has 9 full days of logs for one site, as `.log.gz` files in the folders and the format AWS uses. The files take less than 1 MB.
+- The log lines are the same every time and on every system. Writing them again changes nothing.
+- Every visitor address is from the ranges kept for documentation (RFC 5737), and the site is on `example.com`.
+- One burst is planted on the last day: 300 requests for pages the site doesn't have, from 60 visitors, all by a tool called `sample-scanner/1.0`.
+- `awaf start awaf-sample-logs --no-ai` finishes with no network, lists that burst and no other, and names its tool and its pages. Its rule counts the whole burst and none of the normal requests before it.
+- The command says which burst is planted, and what to type next.
+
 ### AWAF-MESSAGES: Every stop says what to do next
 **Verification:** test
 

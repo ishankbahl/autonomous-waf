@@ -13,7 +13,7 @@ from test_watch import BEGAN, FIRST, live, made, typed  # noqa: F401 - fixture
 
 from awaf import cli, health, places
 
-COMMANDS = {"demo", "start", "watch", "alerts", "questions", "permissions", "rules", "settings", "health"}
+COMMANDS = {"demo", "sample-logs", "start", "watch", "alerts", "questions", "permissions", "rules", "settings", "health"}
 # Words that only an AI's answer may put next to a burst.
 CLAIMS = re.compile(r"attack confirmed|likely attack|confirmed \d+ of|the ai reviewers say", re.I)
 

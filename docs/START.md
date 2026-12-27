@@ -104,7 +104,16 @@ Copy the log files into one folder yourself and run:
 awaf start FOLDER
 ```
 
-If the folder's name has a space in it, put quotes around it. The folder can hold the firewall's logs, the access logs, or both. This needs no AWS access, and works with the network off.
+If the folder's name has a space in it, put quotes around it. The folder can hold the firewall's logs, the access logs, or both, also in folders inside it. Leave the files as AWS wrote them. Firewall logs are `.log.gz` files. This needs no AWS access, and works with the network off.
+
+To see it work first, use made-up logs:
+
+```
+awaf sample-logs
+awaf start awaf-sample-logs --no-ai
+```
+
+They are firewall logs only, so the report says that it had no access logs, fingerprints or networks to go by. That is expected here.
 
 ## If your firewall doesn't save its logs yet
 

@@ -34,4 +34,4 @@ awaf writes a file called `awaf-error.txt`. It holds the versions, the kind of e
 uv tool uninstall autonomous-waf
 ```
 
-Then delete the folders `awaf-data`, `awaf-report`, `awaf-live` and `awaf-demo`. If you set up messages, also delete the `.awaf` folder in your home folder. If you added a rule in AWS, it stays there until you delete it.
+Then delete the folders `awaf-data`, `awaf-report`, `awaf-live`, `awaf-demo` and `awaf-sample-logs`, where you ran awaf. If you set up messages, also delete the `.awaf` folder in your home folder. If you added a rule in AWS, it stays there until you delete it.

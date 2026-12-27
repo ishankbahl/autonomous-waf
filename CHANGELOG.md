@@ -35,6 +35,7 @@ AI check
 
 Running it
 
+- `awaf sample-logs` writes nine days of made-up AWS WAF logs with one planted burst, so you can try `awaf start FOLDER` without an AWS account.
 - A container that runs as an ordinary user on a read-only disk, and a Terraform module for AWS Fargate. We ran it against a fake AWS, not yet on a real account.
 - `awaf permissions --bucket NAME` and `--log-group NAME` print a policy that opens only the logs you name. The Terraform module's role can no longer read CloudWatch log groups, which it never needed.
 - The Terraform module can encrypt the saved state and awaf's output with a KMS key of your own (`kms_key_arn`).

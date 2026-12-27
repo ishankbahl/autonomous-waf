@@ -1,4 +1,4 @@
-# The `awaf` command: demo, start, rules, watch, alerts, questions and permissions (2026-12-25)
+# The `awaf` command: demo, sample-logs, start, rules, watch, alerts, questions and permissions (2026-12-25)
 import argparse
 import contextlib
 import json
@@ -195,6 +195,15 @@ def confirm(plan, folder, args):
             say(f"Pick a number from 4 to {len(plan.days) - 1}.")
         elif answer in ("n", "no", ""):
             raise Stop("copy_said_no", command=args.command)
+
+
+def write_samples(args):
+    from awaf import sample_logs as made
+    say("Writing made-up AWS WAF logs...")
+    files, requests = made.write(made.FOLDER)
+    say(f"Done. {files} small files with {requests:,} requests over {made.DAYS} days are in {pathlib.Path(made.FOLDER).resolve()}")
+    say(f"One burst is planted in them, on {made.BURST_AT:%d %B %Y at %H:%M} UTC: {made.BURST} requests for old pages that don't exist, by a tool called {made.SCANNER}.")
+    say(f"To see if awaf finds it, run: awaf start {made.FOLDER} --no-ai")
 
 
 def log_folder(args):
@@ -605,6 +614,8 @@ def parser():
     show = commands.add_parser("demo", parents=[output("awaf-demo")], help="show a report made from built-in sample data, no AWS needed")
     show.add_argument("--profile", help="the AWS profile to use, only for --bedrock")
     show.set_defaults(run=demo, own=show)
+    made = commands.add_parser("sample-logs", help="write a folder of made-up AWS WAF logs, to try `awaf start FOLDER` with")
+    made.set_defaults(run=write_samples, own=made)
     go = commands.add_parser("start", parents=[output("awaf-report")], help="make a report from your own logs")
     go.add_argument("folder", nargs="?", metavar="FOLDER", help="a folder of log files you already have (leave out to find them in AWS)")
     go.add_argument("--profile", help="the AWS profile to use")

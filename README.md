@@ -37,6 +37,19 @@ If your site has no limit on failed requests yet, [start with that](docs/QUESTIO
 - An AWS sign-in that can read those logs, or the log files in a folder on your computer. `awaf permissions` prints the read-only policy it needs. [One of the permissions can be left out](docs/START.md#1-let-awaf-read-your-logs).
 - Access logs from CloudFront or the load balancer are optional. They show which requests failed, so awaf finds more with them.
 
+## Try it on log files, without AWS
+
+```
+awaf sample-logs
+awaf start awaf-sample-logs --no-ai
+```
+
+The first command writes a folder called `awaf-sample-logs` where you are. It holds nine days of made-up logs, in the files AWS WAF would write, for a shop that doesn't exist. One burst is planted in them.
+
+The second command reads that folder the way it would read your own logs. It should end with `Done. 1 unusual burst of traffic, 1 with a rule to try.` and open the report, `awaf-report/report.html`. The burst in it is the planted one: 300 requests from 60 visitors within 10 minutes, for old pages that don't exist, by a tool called `sample-scanner/1.0`. `--no-ai` leaves the AI check off, so nothing leaves your computer.
+
+This shows you how awaf works. It says nothing about how well it finds real attacks.
+
 ## Run it on your site
 
 ```
@@ -48,7 +61,8 @@ It finds your firewall and its logs, and says how much it would copy and the mos
 | Command | What it does |
 |---|---|
 | `awaf start` | Makes a report from your logs in AWS |
-| `awaf start FOLDER` | The same, from log files you already have. Works with no AWS access and no network |
+| `awaf start FOLDER` | The same, from [log files you already have](docs/START.md#if-you-cant-sign-in-to-aws-from-this-computer). Works with no AWS access and no network |
+| `awaf sample-logs` | Writes a folder of made-up logs to try that on |
 | `awaf start --summary FILE` | Also writes a small file with counts only, [made for passing on](docs/REPORT.md#what-you-can-send-to-somebody) |
 | `awaf rules` | About a week after you add a rule, once `awaf start` has copied the new logs: says what the rule has counted and [what to do next](docs/RULES.md) |
 | `awaf alerts` | Sets up where messages go: Slack, PagerDuty, email or any https address |

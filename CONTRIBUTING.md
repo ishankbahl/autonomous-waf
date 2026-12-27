@@ -4,7 +4,7 @@ Thanks for helping. Small fixes can go straight to a pull request. For anything 
 
 ## Never share real logs
 
-Firewall logs hold your visitors' addresses. Don't put log lines, reports or screenshots of them in an issue, a pull request or a test. Make up a small example instead. The sample in `awaf/sample` and the ones in `specs/awaf/tests` show how.
+Firewall logs hold your visitors' addresses. Don't put log lines, reports or screenshots of them in an issue, a pull request or a test. Make up a small example instead. `awaf sample-logs` writes a folder of made-up firewall logs that awaf can read, and `awaf/sample_logs.py` shows how they are made.
 
 ## Set up
 
