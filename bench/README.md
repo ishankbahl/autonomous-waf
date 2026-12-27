@@ -4,6 +4,7 @@ It answers two questions. How many public attack tools does awaf catch, next to 
 
 - `METHOD.md`: how it works, and the marks we set before any tuning.
 - `TRIES.md`: every scored try on a locked part, the bad ones too.
+- `TUNING.md`: what we saw on the part we tuned on, and why we changed the detector.
 - `RESULT.md` and `MODELS.md`: the first, smaller test from December 2026, which awaf didn't pass.
 - `sources/NORMAL.md` and `sources/ATTACKS.md`: where the traffic comes from, with links, dates and licences.
 
