@@ -13,7 +13,6 @@ RUN uv build --wheel --build-constraints /src/tools/build-packages.txt --require
  && uv venv /opt/awaf \
  && uv pip install --python /opt/awaf --require-hashes -r /files/packages.txt \
  && uv pip install --python /opt/awaf --no-deps --no-index /files/*.whl
-COPY deploy/health.py /opt/awaf/health.py
 
 FROM python:3.12.16-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 ARG VERSION=unknown REVISION=unknown
@@ -37,6 +36,6 @@ VOLUME ["/data", "/tmp"]
 USER 10001:10001
 # Python ignores the usual stop signal when it is process 1. awaf stops cleanly on Ctrl+C, which is this one.
 STOPSIGNAL SIGINT
-HEALTHCHECK --interval=5m --timeout=20s --start-period=5m --retries=3 CMD ["/opt/awaf/bin/python", "-I", "/opt/awaf/health.py"]
+HEALTHCHECK --interval=5m --timeout=20s --start-period=5m --retries=3 CMD ["/opt/awaf/bin/awaf", "health", "--running"]
 ENTRYPOINT ["/opt/awaf/bin/awaf"]
 CMD ["watch", "--yes"]

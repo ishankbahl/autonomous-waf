@@ -52,7 +52,18 @@ The first start copies about a week of logs, so give it time. Then:
 aws logs tail /awaf/awaf --follow
 ```
 
-You should see `read ... new requests` every five minutes, and one message a day even when nothing happens. If the daily message stops, awaf isn't running. ECS restarts the task by itself about 45 minutes after the checks stop. A task that has just started gets 3 hours for its first check.
+Every line is one JSON object. You should see one with `"event": "check"` every five minutes, and get one message a day even when nothing happens. If the daily message stops, awaf isn't running. ECS restarts the task by itself about 45 minutes after awaf stops going round. Copying the first week may take up to 3 hours. For plain lines instead, set `log_form = "text"`.
+
+## Get a rule out
+
+Nothing can connect to the task, so awaf writes each burst to its output, with the whole rule. This shows the ones of the last day:
+
+```sh
+aws logs filter-log-events --log-group-name /awaf/awaf --filter-pattern '{ $.event = "finding" }' \
+  --start-time $(( ($(date +%s) - 86400) * 1000 )) --query 'events[].message' --output text
+```
+
+The field `rule` is what the AWS WAF console takes in its JSON editor. It only counts. [Findings as JSON lines](../../docs/FINDINGS.md) explains the rest. A webhook message has the same object under `finding`. For the report as a page, run `awaf start` on your own computer.
 
 ## What it costs
 
@@ -85,9 +96,10 @@ Everything else is limited to your web ACL, your log buckets, or your own accoun
 
 ## Good to know
 
-- **The saved state is on a network disk.** The database awaf uses, DuckDB, [advises against that](https://duckdb.org/docs/2.0/guides/performance/environment) for files it writes to. One task at a time uses the file, and the old task stops before a new one starts. This has not been tried on a real AWS account. If the state is ever damaged, awaf stops and its output says so. Give it a new disk, and it reads about a week of logs again: `terraform apply -replace='module.awaf.aws_efs_file_system.state[0]'`. To do without the network disk, set `keep_state = false`. Every restart then reads the week again, and says nothing about a burst that happened while it was down.
-- **The report and the rule files stay inside.** The message has the main facts. For the full report and the rule, run `awaf start` on your own computer.
-- **Code 137 means it ran out of memory.** Raise `memory`.
+- **The saved state is on a network disk.** The database awaf uses, DuckDB, [advises against that](https://duckdb.org/docs/2.0/guides/performance/environment) for files it writes to. One task at a time uses the file, and the old task stops before a new one starts. This has not been tried on a real AWS account. If the state is ever damaged, awaf puts the file aside, says so in a message, reads the past week again and goes on. The damaged file stays on the disk, which costs a little. If it happens twice in a day, use a new disk: `terraform apply -replace='module.awaf.aws_efs_file_system.state[0]'`. To do without the network disk, set `keep_state = false`. Every restart then reads the week again, and says nothing about a burst that happened while it was down.
+- **The log group holds findings.** They have no visitor addresses, but they name pages of your site and how your rules work. Decide who may read the group.
+- **Code 137 means it ran out of memory.** Raise `memory`. awaf gives its database half of what the task has.
+- **One module watches one web ACL.** Use the module once for each. The [settings file](../../docs/SETTINGS.md) for several is for a server or Docker.
 - **Anyone who can read secrets or ECS tasks in your account** may be able to see the message address or the output. The module doesn't change who that is.
 - **Change something, such as the image:** edit, then `terraform apply` again. There is a gap of a few minutes while the task restarts. No logs are missed, because they wait in the bucket.
 
@@ -111,4 +123,5 @@ aws ecr delete-repository --repository-name awaf --force
 - `access_log_bucket`: lets awaf see more of each request than the WAF logs hold.
 - `log_kms_key_arns`: needed when a log bucket is encrypted with a key of your own.
 - `webhook_kind = "slack"`: when the address is a Slack one.
+- `log_form = "text"`: plain lines instead of JSON, without the rules in them.
 - `assign_public_ip = false`: for subnets with a NAT gateway.

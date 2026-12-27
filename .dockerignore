@@ -1,7 +1,6 @@
 # Only what the image is built from is sent to Docker, so logs and keys in this folder never are (2026-12-27)
 *
 !awaf
-!deploy/health.py
 !LICENSE
 !pyproject.toml
 !README.md

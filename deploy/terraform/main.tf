@@ -57,7 +57,7 @@ resource "aws_ecs_task_definition" "awaf" {
     name      = "awaf"
     image     = var.image
     essential = true
-    command   = concat(["watch", "--yes", "--no-ai", "--firewall", var.web_acl_arn], var.site == null ? [] : ["--site", var.site])
+    command   = concat(["watch", "--yes", "--no-ai", "--firewall", var.web_acl_arn], var.site == null ? [] : ["--site", var.site], ["--log", var.log_form])
 
     user                   = "10001:10001"
     privileged             = false
@@ -73,7 +73,7 @@ resource "aws_ecs_task_definition" "awaf" {
     ]
 
     healthCheck = {
-      command     = ["CMD", "/opt/awaf/bin/python", "-I", "/opt/awaf/health.py"]
+      command     = ["CMD", "/opt/awaf/bin/awaf", "health", "--running"]
       interval    = 300
       timeout     = 20
       retries     = 3
