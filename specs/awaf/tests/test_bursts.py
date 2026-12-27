@@ -281,6 +281,14 @@ def test_a_tool_that_says_it_is_not_a_browser_can_get_a_rule_on_its_name(status)
     assert [a.rule for a in found] == [rules.Rule(ua=name)]
 
 
+# Traces: AWAF-SPREAD
+@pytest.mark.parametrize("codes, on_name", [([200], False), ([200, None], False), ([200, None, None, None], False), ([404, None], True), ([None], True)], ids=["all", "half", "a quarter", "half and failed", "none"])
+def test_missing_answer_codes_do_not_count_as_failing(codes, on_name):
+    launch = [(*row[:5], codes[i % len(codes)], row[6]) for i, row in enumerate(crowd(200, 40, lambda i: f"/launch/{chr(97 + i % 20)}", ua=APP))]
+    found = alerts(launch)
+    assert found and all((a.rule == rules.Rule(ua=APP)) == on_name for a in found)
+
+
 OWN = "a new page, form or app of your own site"
 
 
@@ -325,6 +333,23 @@ def test_what_could_be_the_sites_own_launch_is_said_next_to_the_rule(launch, own
     found = run.run(tls_site(launch), DAY, 1)
     assert found and all(any(OWN in s for s in a.notes) == own for a in found)
     assert not any(row[1] in s for a in found for s in a.notes for row in launch)
+
+
+# Traces: AWAF-NOTES, AWAF-SPREAD
+@pytest.mark.parametrize("ua, codes, rule, words", [
+    (USUAL, [200, None], False, "answers that the log shows were normal"),
+    (USUAL, [200] * 8 + [None] * 2, False, "answers that the log shows were normal"),
+    (USUAL, [200] * 8 + [0] * 2, False, "answers that the log shows were normal"),
+    (USUAL, [200] * 19 + [None], False, "nearly all of them got a normal answer"),
+    (USUAL, [200] * 3 + [None] * 117, True, "answers that the log shows were normal"),
+    (USUAL, [404] + [None] * 19, True, "the log does not say how the site answered"),
+    (USUAL, [404, None], True, ""),
+    (APP, [200, None], True, "answers that the log shows were normal"),
+], ids=["half", "most", "most, the rest to come", "nearly all", "three", "few and failed", "half and failed", "app"])
+def test_missing_answer_codes_do_not_hide_a_launch(ua, codes, rule, words):
+    launch = [(*row[:5], codes[i % len(codes)], row[6]) for i, row in enumerate(crowd(120, 40, lambda i: "/launch", ua=ua, tls=TOOL_TLS))]
+    found = run.run(tls_site(launch), DAY, 1)
+    assert found and all((a.advice is not None, any(OWN in s and words in s for s in a.notes)) == (rule, bool(words)) for a in found)
 
 
 # Traces: AWAF-NOTES

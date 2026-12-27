@@ -43,11 +43,14 @@ class Alert:
         if days < detect.MIN_DAYS:
             out.append(f"There {'was no full day' if not days else 'was only 1 full day' if days == 1 else f'were only {days} full days'} of traffic to compare with, so this can be ordinary traffic that the log had not shown before.")
         fine, clients = facts.get("fine"), facts.get("clients", 0)
-        unknown = fine == 0 and not facts.get("errors") and not (self.rule and self.rule.listed)
+        # Bursts saved by older versions have no share of known codes.
+        known = facts.get("known", 1 if fine or facts.get("errors") else 0)
+        unknown = fine is not None and fine < rules.FINE and known < 1 - rules.FINE and not (self.rule and self.rule.listed)
+        shown = "the log does not say how the site answered" if unknown else "nearly all of the answers that the log shows were normal" if known < rules.FINE else ""
         if fine is not None and (fine >= rules.FINE or unknown) and clients >= detect.DEFAULTS["crowd_from"] and self.flag.n < rules.FEW_EACH * clients:
-            out.append(f"Many visitors sent only a few requests each, and {'the log does not say how the site answered' if unknown else 'nearly all of them got a normal answer'}. This can be a new page, form or app of your own site, so check that first.")
+            out.append(f"Many visitors sent only a few requests each, and {shown or 'nearly all of them got a normal answer'}. This can be a new page, form or app of your own site, so check that first.")
         elif (facts.get("newagent") or facts.get("stranger")) and fine is not None and (fine >= rules.FINE or unknown):
-            out.append(f"The name is new to this site, and {'the log does not say how the site answered' if unknown else 'nearly all of its requests got a normal answer'}. This can be a search engine, a partner or a tool of your own, so find out who it is first.")
+            out.append(f"The name is new to this site, and {shown or 'nearly all of its requests got a normal answer'}. This can be a search engine, a partner or a tool of your own, so find out who it is first.")
         spared = self.replay.own_hits if self.advice and self.replay else 0
         if spared and self.limit:
             out.append(f"In the past week, this limit would have held {spared} answered requests on pages with little use, more than one in ten of what these pages got. That can be the attacker trying things out first, or a small partner of yours. Find out who it is before you let it block.")

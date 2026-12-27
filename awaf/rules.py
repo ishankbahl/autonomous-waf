@@ -41,6 +41,8 @@ FINE = 0.9
 # How often a name was used in the past week before we say what it is used for, and how much of that use may look like the burst.
 KNOWN_USES = 10
 OWN_SHARE = 0.01
+# Fewer known answer codes than this say nothing about the rest of a burst.
+KNOWN_ANSWERS = 10
 # Someone who also read this many pages in the week is a reader, so a name they ask for may be a broken link of the site.
 READER = 3
 # Somebody who tries this many listed names, and none of them this often, is looking for open files.
@@ -234,12 +236,11 @@ def one_tool(con, ua, p):
     """Whether many visitors at once share a name this site never saw and do what readers don't; it is neither a browser nor a crawler that says who it is."""
     if ua in (None, "", "-") or known_name(con, ua):
         return False
-    visitors, total, asked, new, failed = con.execute(f"""SELECT count(DISTINCT client), count(*), count(DISTINCT path), count(DISTINCT tmpl) FILTER (unseen),
-        avg(coalesce({ANSWER} >= 400, unseen)::INT) FROM suspects""").fetchone()
-    known = con.execute(f"SELECT coalesce(avg(({ANSWER} IS NOT NULL)::INT), 0) >= 0.5 FROM suspects").fetchone()[0]
+    visitors, total, asked, new, known, failed, unseen = con.execute(f"""SELECT count(DISTINCT client), count(*), count(DISTINCT path), count(DISTINCT tmpl) FILTER (unseen),
+        count({ANSWER}), avg(({ANSWER} >= 400)::INT), avg(coalesce({ANSWER} >= 400, unseen)::INT) FROM suspects""").fetchone()
     # Visitors who get what they ask for, all from the same few pages, may be using the site's own new app.
     # Without answers in the log, pages that nobody read last week count as failing. One new page can be the site's own.
-    failing = failed >= MIN_BROKEN and (known or new >= p["probes"])
+    failing = failed >= MIN_BROKEN if known >= KNOWN_ANSWERS else unseen >= MIN_BROKEN and new >= p["probes"]
     return visitors >= p["crowd_from"] and (failing or (total < 2 * visitors and asked >= p["crowd_from"])) and tool_name(con, ua)
 
 
@@ -556,8 +557,8 @@ def slow_down(con, flag, base, events="events", fits=None):
 
 def like_readers(con, p):
     """Whether many visitors with a browser each asked for a little and nearly all of it was answered fine, as with a new page of the site itself."""
-    fine, visitors, total = con.execute(f"SELECT avg(coalesce({ANSWER} < 400 AND {BROWSER.format('ua')}, FALSE)::INT), count(DISTINCT client), count(*) FROM suspects").fetchone()
-    return fine >= FINE and visitors >= p["crowd_from"] and total < FEW_EACH * visitors
+    fine, known, visitors, total = con.execute(f"SELECT avg(coalesce({ANSWER} < 400 AND {BROWSER.format('ua')}, FALSE)::INT) FILTER ({ANSWER} IS NOT NULL), count({ANSWER}), count(DISTINCT client), count(*) FROM suspects").fetchone()
+    return known >= KNOWN_ANSWERS and fine >= FINE and visitors >= p["crowd_from"] and total < FEW_EACH * visitors
 
 
 def suggest(con, flag, base, handled=(), fits=None, events="events"):
