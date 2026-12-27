@@ -2,10 +2,13 @@
 import contextlib
 import io
 import json
+import os
 import sys
 from datetime import UTC, datetime
 
 from .review import ADDRESS
+
+LOST = "Some lines before this one could not be written. Is the disk with this log full? The messages were sent as always."
 
 
 def stamp():
@@ -15,6 +18,36 @@ def stamp():
 # Escaping everything outside plain ASCII keeps a hidden character from starting a new line in somebody's log tool.
 def line(**facts):
     return json.dumps(facts, ensure_ascii=True, default=str) + "\n"
+
+
+class Steady(io.TextIOBase):
+    """A stream that goes on when its disk is full or nobody reads it any more."""
+
+    def __init__(self, to):
+        # A program without a window has no streams at all.
+        self.to, self.lost = to or open(os.devnull, "w", encoding="utf-8"), False
+
+    def writable(self):
+        return True
+
+    def isatty(self):
+        try:
+            return self.to.isatty()
+        except ValueError:
+            return False
+
+    def write(self, text):
+        self.trying(self.to.write, text)
+        return len(text)
+
+    def flush(self):
+        self.trying(self.to.flush)
+
+    def trying(self, do, *args):
+        try:
+            do(*args)
+        except (OSError, ValueError):
+            self.lost = True
 
 
 class Lines(io.TextIOBase):
@@ -53,6 +86,10 @@ class Log:
         self.say, self.lines, self.before = say, lines, before
 
     def __call__(self, event, text, level="info", **facts):
+        to = self.lines.to if self.lines else sys.stdout
+        if getattr(to, "lost", False):
+            to.lost = False
+            self("problem", LOST, "warning")
         if self.lines:
             self.lines.put(event, level, text, **facts)
         else:
@@ -72,16 +109,15 @@ class Log:
 
 
 @contextlib.contextmanager
-def as_json(wanted):
-    """Turns stdout and stderr into JSON lines for a while. Gives the stdout one, or None."""
-    if not wanted:
-        yield None
-        return
+def steady(as_json):
+    """Watching goes on when stdout or stderr fails. With as_json both become JSON lines, and it gives the stdout one."""
     before = sys.stdout, sys.stderr
-    out, wrong = Lines(before[0]), Lines(before[1], "error")
+    out, wrong = (Steady(stream) for stream in before)
+    if as_json:
+        out, wrong = Lines(out), Lines(wrong, "error")
     sys.stdout, sys.stderr = out, wrong
     try:
-        yield out
+        yield out if as_json else None
     finally:
         out.flush()
         wrong.flush()

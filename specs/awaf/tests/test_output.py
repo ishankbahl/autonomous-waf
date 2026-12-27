@@ -204,3 +204,11 @@ def test_a_stop_ends_with_0_closes_the_file_and_a_new_run_goes_on(office, capsys
     assert signal.getsignal(getattr(signal, name)) is before
     office.each = lambda: None
     assert office.go(BEGAN + timedelta(minutes=20)) == 0 and len(office.told("start")) == len(BLOCKS)
+
+# Traces: AWAF-SILENCE
+def test_a_program_without_a_window_still_watches(office):  # noqa: F811
+    office.ready("shop")
+    for name in ("stdout", "stderr"):
+        office.patch.setattr(sys, name, None)
+    assert office.go(BEGAN + timedelta(minutes=10), "--firewall", "shop") == 0
+    assert office.told("start")

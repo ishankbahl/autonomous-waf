@@ -204,7 +204,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - Missing logs, a failed AWS sign-in, a full disk, a damaged log file, a report that could not be saved and a message that could not be sent are each reported once, and once more when fixed.
-- A full disk, a closed terminal window or an open report file never stops the messages.
+- A full disk, a closed terminal window, a log that takes no more lines or an open report file never stops the messages. Once the log takes lines again, it says that some are missing.
 - `awaf watch --once` ends with exit code 1 if something was wrong.
 - One message a day says it is still watching.
 

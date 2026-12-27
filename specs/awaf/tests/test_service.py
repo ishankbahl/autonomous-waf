@@ -1,6 +1,8 @@
 """`awaf watch` for several firewalls at once, with a settings file and a made-up clock (2026-12-27)."""
+import io
 import re
 import shutil
+import sys
 from datetime import datetime, timedelta
 
 import duckdb
@@ -144,6 +146,34 @@ def test_one_firewall_that_cannot_be_read_is_told_and_does_not_stop_the_other(of
     office.clouds["blog"].fake.denied.clear()
     assert office.go(FIRST + timedelta(minutes=50)) == 0
     assert len(office.told("fixed", "blog")) == len(office.told("burst", "blog")) == len(office.told("burst", "shop")) == 1
+
+
+class Out(io.StringIO):
+    """A terminal, pipe or log file that can stop taking text."""
+    wrong = None
+
+    def write(self, text):
+        if self.wrong:
+            raise self.wrong
+        return super().write(text)
+
+
+# Traces: AWAF-SILENCE, AWAF-JSON-LOG
+@pytest.mark.parametrize("words", [(), ("--log", "json", "--firewall", "shop"), ("--log", "json")])
+@pytest.mark.parametrize("wrong", [OSError(28, "No space left on device"), BrokenPipeError(32, "Broken pipe"), ValueError("I/O operation on closed file")])
+def test_output_that_cannot_be_written_never_stops_the_messages(office, words, wrong):
+    office.ready()
+    out = Out()
+    office.patch.setattr(sys, "stdout", out)
+    office.patch.setattr(sys, "stderr", out)
+    out.wrong = wrong
+
+    def later():
+        out.wrong = None if office.now >= FIRST + timedelta(minutes=30) else wrong
+    office.each = later
+    assert office.go(FIRST + timedelta(minutes=45), *words) == 0
+    assert len(office.told("burst", "shop")) == 1 and len(office.told("burst")) == (1 if "shop" in words else 2)
+    assert not office.told("trouble") and out.getvalue().count("Some lines before this one could not be written") == 1
 
 
 # Traces: AWAF-SEVERAL

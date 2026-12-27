@@ -360,7 +360,7 @@ def watch(args, make, open_kept, say, save_error):
                 job.memory, job.threads = args.memory or wanted.memory, args.threads or wanted.threads
         if as_json and not all(job.yes for job in jobs):
             raise Stop("json_needs_yes")
-        with output.as_json(as_json) as lines:
+        with output.steady(as_json) as lines:
             service = Service(args, jobs, make, open_kept, say, save_error, lines, wanted)
             try:
                 return service.run()
