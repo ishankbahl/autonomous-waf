@@ -41,6 +41,7 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 **Acceptance criteria:**
 - Unless the person chose it, Claude Code is never started.
 - It runs with no tools, plugins, hooks or project files. If it reports that a tool is on, its answer is dropped.
+- It is told not to save the questions on the computer.
 - Text from visitors goes in as the message, never on the command line.
 - The addresses and passwords for messages are not passed on to it.
 - The tool never reads or passes on a password or token, and never prints the account's email. It asks Claude Code which kind of sign-in is in use, and says if the questions may be billed instead of counting towards a Claude plan.
@@ -75,7 +76,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - It says what the sign-in and the libraries add that it cannot show.
 - For a small burst (AWAF-SMALL) it says that nothing is sent about it.
 
-### AWAF-BEDROCK: AI review inside the person's own AWS account
+### AWAF-BEDROCK: AI review through the person's own AWS account
 **Verification:** test
 
 Only with `--bedrock REGION`. The questions, the fixed answer fields and the time limit are the same as for the other two ways. Built to AWS's documentation and tested against a stand-in server. No real call to Bedrock has been made.
@@ -85,6 +86,8 @@ Only with `--bedrock REGION`. The questions, the fixed answer fields and the tim
 - The person names the region. Every question goes to that region, in the AWS account of the sign-in they picked. If the sign-in changes to another account later, nothing is sent.
 - A Bedrock token left in the terminal is not used, because it could belong to another account.
 - Before the first question it says which account and region are used, where AWS can answer the questions, and that AWS can keep them.
+- Nothing awaf shows says that the questions stay inside the person's account. They go to AWS.
+- `docs/AI.md` says for each way of asking who gets the questions, how long they are kept and if they can be used for training, with links to the companies' own pages and the day those were read.
 - A version of the model that can answer anywhere in the world is used only if the person names it.
 - A model or profile that is not Claude, or an ARN from another region or account, is refused before anything is sent.
 - `awaf permissions --bedrock REGION` adds the permission to ask that one model, and nothing else.

@@ -20,6 +20,7 @@ AI check
 
 - It can use Amazon Bedrock. We tested this against a stand-in, not yet against the real service.
 - `awaf questions` prints exactly what would be sent, and sends nothing.
+- The page about the AI check says [who gets the summary, how long they keep it and if it is used for training](docs/AI.md#who-gets-it-and-how-long-they-keep-it), for each way of asking. It no longer says that Bedrock keeps the questions inside your AWS account. AWS can keep them for up to 30 days, also in another region.
 - More private numbers are blanked out of what is sent, and out of alerts: 7 digits or more instead of 9, sort codes, short numbers after a word such as `customer`, and some short codes.
 - A burst is never confirmed when the reviewer who looks for an attack found little.
 - The AI check is told how the visitors behaved, such as how many were refused and then got in, so it holds back more harmless busy moments.

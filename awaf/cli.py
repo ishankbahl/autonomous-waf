@@ -19,7 +19,7 @@ from awaf.messages import Stop
 AI_TELLS = "For each burst, except small ones that get no message, a summary goes to {}: the most common page paths, browser names, methods and status codes, the time, and counts. If it looks like part of a longer attack, the times and counts of the earlier bursts go too. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
 AI_SENDS = AI_TELLS.format("Anthropic")
 AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst."
-AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To keep the questions in your own AWS account instead, start again with --bedrock and an AWS region."
+AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To send it to AWS instead of Anthropic, start again with --bedrock and an AWS region."
 AI_WAYS = [("claude_code", "Yes, through the Claude Code on this computer (recommended)"), ("ai", "Yes, through the Claude API, which bills you"), ("no_ai", "No, send nothing to anyone")]
 AI_OFF = "The AI check is off, so nobody confirms the bursts. Add --claude-code, --ai or --bedrock REGION to turn it on."
 
@@ -507,7 +507,7 @@ def ai_options():
     ask.add_argument("--claude-code", action="store_true", help="ask three AI reviewers about each burst, through the Claude Code on this computer")
     ask.add_argument("--ai", action="store_true", help="the same, through the Claude API, which bills you")
     ask.add_argument("--no-ai", action="store_true", help="do not ask any AI")
-    bedrock_options(options, ask, "the same, through Amazon Bedrock in your own AWS account and this region, which bills you")
+    bedrock_options(options, ask, "the same, through Amazon Bedrock, which sends them to AWS and bills your AWS account")
     return options
 
 
