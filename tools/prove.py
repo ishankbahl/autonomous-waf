@@ -242,6 +242,8 @@ def i_launch(args):
     folder = pathlib.Path(args.launch)
     drafts = [p for p in sorted(folder.glob("*.md")) if p.name != "WAITING.md"]
     need(len(drafts) >= 6, f"only {len(drafts)} drafts")
+    gaps = {p.name: p.read_text(encoding="utf-8").count("{{") for p in drafts}
+    need(not any(gaps.values()), "still has {{gaps}} to fill: " + ", ".join(f"{name} {n}" for name, n in gaps.items() if n))
     wrong, matched = numbers_match.check(drafts)
     need(not wrong, f"{len(wrong)} numbers have no evidence, first: {wrong[0] if wrong else ''}")
     return "DONE", f"{len(drafts)} drafts, {matched} numbers matched to evidence", [f"- {p.name}" for p in drafts]

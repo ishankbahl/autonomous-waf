@@ -23,7 +23,7 @@ If your site is already behind Cloudflare and you can join their beta, use their
 ## What is worse here
 
 - **Slower.** The wait for log files comes on top of the 10 minutes.
-- **Less to learn from.** Our small models learned from a few public logs. Cloudflare has the traffic of many sites.
+- **Less to learn from.** Our small models learned from one public log. Cloudflare has the traffic of many sites.
 - **Fewer people looking after it.** This is one person's project. See [SECURITY.md](../SECURITY.md) for what you can expect.
 - **Not proven at a company yet.** Our numbers come from public and made-up traffic. See [the benchmark](../bench/README.md).
 

@@ -1,4 +1,5 @@
 # Traces: AWAF-PROOF
+import argparse
 import json
 import pathlib
 import subprocess
@@ -156,3 +157,14 @@ def test_a_workflow_github_has_not_seen_says_what_to_do(repo, monkeypatch):
     monkeypatch.setattr(prove.urllib.request, "urlopen", unknown)
     with pytest.raises(prove.NotYet, match="GitHub has not seen container.yml yet: push the branch first"):
         prove.github_run("container.yml", "a" * 40)
+
+
+def test_a_draft_with_an_empty_gap_is_not_done(tmp_path):
+    for n in range(6):
+        (tmp_path / f"post-{n}.md").write_text("It read the logs.\n", encoding="utf-8")
+    (tmp_path / "facts.json").write_text('{"ours": [], "others": []}', encoding="utf-8")
+    args = argparse.Namespace(launch=str(tmp_path))
+    assert prove.i_launch(args)[0] == "DONE"
+    (tmp_path / "post-3.md").write_text("It caught {{caught}} of them.\n", encoding="utf-8")
+    with pytest.raises(prove.NotYet, match="post-3.md"):
+        prove.i_launch(args)

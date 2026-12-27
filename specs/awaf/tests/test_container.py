@@ -110,7 +110,7 @@ def test_only_a_version_tag_publishes_and_it_publishes_what_was_checked():
         assert "permissions:" not in job and "docker push" not in job and "docker login" not in job, name
 
 
-# Traces: AWAF-TERRAFORM
+# Traces: AWAF-ALWAYS-ON
 def test_the_role_holds_exactly_what_awaf_permissions_prints():
     policies = {n: body for text in CODE.values() for n, body in blocks(text, "aws_iam_role_policy").items() if "aws_iam_role.task.id" in body}
     assert set(policies) == {"read", "log_keys"}
@@ -121,7 +121,7 @@ def test_the_role_holds_exactly_what_awaf_permissions_prints():
     assert "length(var.log_kms_key_arns) > 0 ? 1 : 0" in policies["log_keys"]
 
 
-# Traces: AWAF-TERRAFORM
+# Traces: AWAF-ALWAYS-ON
 def test_no_role_gets_rights_in_another_way():
     everything = "\n".join(CODE.values())
     assert set(re.findall(r'^resource "(aws_iam_\w+)"', everything, re.M)) == {"aws_iam_role", "aws_iam_role_policy"}
@@ -132,7 +132,7 @@ def test_no_role_gets_rights_in_another_way():
                                       "logs:CreateLogStream", "logs:PutLogEvents", "secretsmanager:GetSecretValue"]
 
 
-# Traces: AWAF-TERRAFORM
+# Traces: AWAF-ALWAYS-ON
 def test_no_action_has_a_star_and_every_star_resource_is_explained():
     for name, text in CODE.items():
         assert not [a for a in actions(text) if "*" in a], name
@@ -150,7 +150,7 @@ def test_no_action_has_a_star_and_every_star_resource_is_explained():
     assert skips and all(re.match(r"CKV\w+:.{20,}", x) for x in skips)
 
 
-# Traces: AWAF-TERRAFORM
+# Traces: AWAF-ALWAYS-ON
 def test_the_message_address_never_reaches_terraform():
     everything = "\n".join(CODE.values())
     assert "aws_secretsmanager_secret_version" not in everything and "secret_string" not in everything
@@ -158,7 +158,7 @@ def test_the_message_address_never_reaches_terraform():
     assert re.search(r"secrets\s*=\s*\[\{[^}]*valueFrom\s*=\s*data\.aws_secretsmanager_secret\.webhook\.arn", everything)
 
 
-# Traces: AWAF-TERRAFORM
+# Traces: AWAF-ALWAYS-ON
 def test_nothing_can_connect_to_the_task_and_its_disk_is_locked():
     everything = "\n".join(CODE.values())
     inward = blocks(everything, "aws_vpc_security_group_ingress_rule")

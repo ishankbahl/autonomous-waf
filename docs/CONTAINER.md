@@ -15,7 +15,7 @@ docker cp awaf-demo:/data/awaf-demo ./awaf-demo
 docker rm -v awaf-demo
 ```
 
-Open `awaf-demo/report.html`. The demo uses made-up traffic, and `--network none` means it can't connect to anything.
+Open `awaf-demo/report.html`. The demo uses a changed copy of a public log with four made-up bursts, and `--network none` means it can't connect to anything.
 
 ## Watch your site with Docker
 
