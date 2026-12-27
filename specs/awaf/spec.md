@@ -175,6 +175,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 
 **Acceptance criteria:**
 - A rule can only use user agent, method, path, connection fingerprint (JA4) and network number (ASN).
+- A limit counts the requests of each address, and names none.
 - The text sent to a reviewer or in a message has `[address]` in place of addresses.
 
 ### AWAF-REPLAY: No rule without a replay
@@ -332,9 +333,15 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Verification:** test
 
 **Acceptance criteria:**
-- Each rule passes Amazon's own definition of a WAF rule.
-- The AWS version hits the same requests as the rule that was replayed.
-- A rule AWS cannot hold is not offered, and the next best rule is tried.
+- Each rule and each limit passes Amazon's own definition of a WAF rule, and only counts.
+- The AWS version hits the same requests as the rule that was replayed. That holds for pieces of page names, for the list of sensitive names in any mix of capitals, and for the pages a limit counts.
+- A percent-encoded name (`%2egit`) is not the plain name (`.git`), in the replay and in AWS.
+- A rule or limit AWS cannot hold is not offered, and the next best one is tried. AWS takes at most 200 characters in a text or a pattern, 5,000 capacity units, spans of 1, 2, 5 or 10 minutes, and limits from 10 requests. The API reference allows patterns of 512 characters, but the quotas page says 200, so 200 is used.
+- A piece of a page name that the replay can't check, because it holds a number or cuts into a name that may hold one, is not offered.
+
+**Known differences:**
+- The replay also turns a few foreign letters into plain ones (the Kelvin sign becomes `k`), and AWS does not. Such a path counts in the replay and not in AWS.
+- AWS estimates how fast an address sends, and can take a while to react. So a limit in AWS may count a little more or less than the replay.
 
 ### AWAF-REPORT: One page that opens anywhere
 **Verification:** test
