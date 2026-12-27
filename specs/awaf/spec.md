@@ -142,7 +142,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 
 **Acceptance criteria:**
 - After a restart, `awaf watch` goes on from where it was, and does not repeat a message it has saved as sent.
-- `awaf watch --forget` deletes the kept logs, also a file that was put aside as damaged and the copies left by a start that was cut off. With several firewalls it needs `--firewall NAME`, so it never deletes more than one.
+- `awaf watch --forget` deletes the kept logs, also a file that was put aside as damaged and the copies left by a start that was cut off. It does so too when a file that was put aside is all that is left. It names copied logs that no watch uses, and leaves them. With several firewalls it needs `--firewall NAME`, so it never deletes more than one.
 - State saved by version 0.2.0 still loads: its bursts, rules and answers stay as they were, and a burst it already sent is not sent again.
 - Limits, pieces of page names, listed names and the parts of a longer attack are the same after a restart.
 

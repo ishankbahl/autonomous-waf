@@ -128,6 +128,38 @@ def test_only_the_firewall_that_is_checked_has_its_saved_logs_open(office):
     assert max(most) == 1 and len(most) >= 8
 
 
+# Traces: AWAF-MEND, AWAF-WATCH
+@pytest.mark.parametrize("words", [(), ("--firewall", "shop-acl"), ("--settings", "awaf.toml", "--firewall", "shop")])
+def test_forgetting_also_deletes_a_file_that_was_put_aside_when_nothing_else_is_left(office, capsys, words):
+    folder = office.folder / ("kept/shop" if "--settings" in words else "awaf-data/shop-acl")
+    folder.mkdir(parents=True)
+    (office.folder / "awaf.toml").write_text(SETTINGS.format(more=""), "utf-8")
+    for name in ("watch.damaged-20260106-040000.duckdb", "watch.damaged-20260106-040000.duckdb.wal", "told.damaged-20260106-040000.json"):
+        (folder / name).write_text("192.0.2.1", "utf-8")
+        assert cli.main(["watch", "--forget", *words]) == 0 and "Deleted the kept logs" in capsys.readouterr().out
+        assert not (folder / name).exists()
+    assert cli.main(["watch", "--forget", *words]) == 0 and "nothing to delete" in capsys.readouterr().out
+
+
+# Traces: AWAF-MEND
+def test_forgetting_asks_which_one_when_files_were_put_aside_for_two_firewalls(office, capsys):
+    for name in ("shop-acl", "blog-acl"):
+        (office.folder / "awaf-data" / name).mkdir(parents=True)
+        (office.folder / "awaf-data" / name / "watch.damaged-20260106-040000.duckdb").write_text("192.0.2.1", "utf-8")
+    assert cli.main(["watch", "--forget"]) == 1 and "blog-acl, shop-acl" in capsys.readouterr().out
+    assert len(list(office.folder.glob("awaf-data/*/watch.damaged-*"))) == 2
+
+
+# Traces: AWAF-WATCH
+def test_forgetting_names_copied_logs_that_no_watch_uses(office, capsys):
+    logs = office.folder / "awaf-data" / "shop-acl" / "logs"
+    (logs / "waf").mkdir(parents=True)
+    (logs / "waf" / "one.gz").write_text("192.0.2.1", "utf-8")
+    assert cli.main(["watch", "--forget"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing to delete" in out and f"{logs} holds copied logs with visitor addresses" in out and (logs / "waf" / "one.gz").exists()
+
+
 # Traces: AWAF-SEVERAL
 def test_what_is_normal_is_worked_out_once_a_day_for_each_firewall_and_not_at_every_check(office):
     built, real, found = [], detect.build_baseline, {}

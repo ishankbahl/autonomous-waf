@@ -254,14 +254,22 @@ def open_watched(path, args=None):
         raise Stop("watch_running", name=path.parent.name) from None
 
 
-def watched(args):
-    """The saved logs to go on with. After damage only the small file with what was told may be left."""
-    from awaf import told
+# After damage only the small file with what was told may be left to go on with. A file that was put aside also has visitor addresses.
+GO_ON = ("watch.duckdb", "told.json")
+ALL_KEPT = (*GO_ON, "watch.duckdb.wal", "health.json", "watch.damaged-*", "told.damaged-*")
+
+
+def kept_files(folder, names=ALL_KEPT):
+    return [p for name in names for p in folder.glob(name) if p.is_file()]
+
+
+def watched(args, names=GO_ON):
+    """The saved logs to go on with, or with other names to delete."""
     if getattr(args, "state", None):
         return pathlib.Path(args.state).resolve() / "watch.duckdb"
     top = pathlib.Path(args.data)
-    folders = [top / folder_name(firewall_name(args.firewall))] if args.firewall else sorted({p.parent for name in ("watch.duckdb", told.NAME) for p in top.glob(f"*/{name}")})
-    found = [(p / "watch.duckdb").resolve() for p in folders if (p / "watch.duckdb").is_file() or (p / told.NAME).is_file()]
+    folders = [top / folder_name(firewall_name(args.firewall))] if args.firewall else sorted(p for p in top.glob("*") if p.is_dir())
+    found = [(p / "watch.duckdb").resolve() for p in folders if kept_files(p, names)]
     if len(found) > 1:
         raise Stop("many_watched", names=", ".join(p.parent.name for p in found))
     return found[0] if found else None
@@ -424,15 +432,17 @@ def watch(args):
 
 
 def forget(args):
-    from awaf import health, lock, told
+    from awaf import lock
     if args.settings:
         jobs = settings.jobs(args, settings.load(args.settings))
         if len(jobs) > 1:
             raise Stop("many_watched", names=", ".join(job.name for job in jobs))
         args = jobs[0]
-    path = watched(args)
-    if not path or not any((path.parent / name).is_file() for name in (path.name, told.NAME, health.NAME)):
+    path = watched(args, ALL_KEPT)
+    if not path or not kept_files(path.parent):
         say("Nothing is being watched from this folder, so there is nothing to delete.")
+        for logs in sorted(p for p in ([path.parent / "logs"] if path else pathlib.Path(args.data).glob("*/logs")) if p.is_dir()):
+            say(f"{logs.resolve()} holds copied logs with visitor addresses. Delete that folder when you no longer need it.")
         return
     held = lock.take(path.parent)
     if not held:
@@ -449,7 +459,7 @@ def forget(args):
         held.close()
     delete_watched(path)
     delete_copies(path.parent / "logs")
-    for old in (*path.parent.glob("watch.damaged-*"), *path.parent.glob("told.damaged-*"), path.parent / told.NAME, path.parent / health.NAME):
+    for old in kept_files(path.parent):
         old.unlink(missing_ok=True)
     say(f"Deleted the kept logs in {path.parent}.")
     if out and pathlib.Path(out).is_dir():
