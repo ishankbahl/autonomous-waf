@@ -43,11 +43,15 @@ KNOWN_USES = 10
 OWN_SHARE = 0.01
 # Someone who also read this many pages in the week is a reader, so a name they ask for may be a broken link of the site.
 READER = 3
+# Somebody who tries this many listed names, and none of them this often, is looking for open files.
+SWEEP = 3
 HALF = 0.5
 GOOD = "(status BETWEEN 200 AND 299 OR status = 304)"
 NOT_APART = "NOT EXISTS (FROM d_apart x WHERE x.heavy AND x.client = e.client AND x.w = time_bucket(INTERVAL 10 MINUTE, e.ts))"
 # AWS lowers only A to Z, and lower() would also turn a few foreign letters into plain ones.
 LOWER = "translate({}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
+# AWS looks for the listed names in the path alone, without what follows a question mark.
+PATH_ONLY = f"split_part({LOWER}, '?', 1)"
 MATCH = {"starts": "starts_with({0}, {1})", "ends": "ends_with({0}, {1})", "has": "contains({0}, {1})", "is": "{0} = {1}"}
 
 
@@ -84,7 +88,7 @@ class Rule:
             parts.append("(" + " OR ".join(MATCH[how].format("tmpl", "?") for how, _ in self.parts) + ")")
             vals += [text for _, text in self.parts]
         if self.listed:
-            parts.append(f"regexp_matches({LOWER.format('tmpl' if grouped else 'path')}, ?)")
+            parts.append(f"regexp_matches({PATH_ONLY.format('tmpl' if grouped else 'path')}, ?)")
             vals.append("|".join(re.escape(re.sub("[0-9]+", "*", w) if grouped else w) for w in self.listed))
         if self.ja4 is not None:
             parts.append("coalesce(ja4 = ?, FALSE)")
@@ -263,19 +267,30 @@ def weekly(con):
 
 
 def quiet_names(con, base, events):
-    """The well-known sensitive names this site can do without, and how many requests of its readers they would still have met in the past week."""
+    """The well-known sensitive names this site can do without, and how many normal requests of the past week they would still have met."""
     if "names" not in base:
         day = base["day"]
+        page = PATH_ONLY.format("path")
         rows = con.execute(f"""WITH e AS (SELECT * FROM {events} e WHERE ts >= ? AND ts < ? AND {NOT_APART}),
-            ask AS (SELECT {LOWER.format('path')} AS page, client, count(*) AS n, bool_or(good_bot OR {GOOD}) AS needed FROM e WHERE regexp_matches({LOWER.format('path')}, ?) GROUP BY ALL),
-            readers AS (SELECT client FROM e WHERE {GOOD} AND client IN (SELECT client FROM ask) GROUP BY client HAVING count(DISTINCT tmpl) >= {READER})
-            SELECT page, bool_or(needed) OR count(r.client) >= 3, coalesce(sum(n) FILTER (r.client IS NOT NULL), 0) FROM ask LEFT JOIN readers r USING (client) GROUP BY page""",
+            ask AS (SELECT {page} AS page, client, count(*) AS n, count(*) FILTER ({GOOD}) AS good, count(*) FILTER ({ANSWER} IS NULL) AS unknown, bool_or(good_bot) AS bot FROM e WHERE regexp_matches({page}, ?) GROUP BY ALL),
+            sweeps AS (SELECT client AS sweeper FROM ask GROUP BY client HAVING count(*) >= {SWEEP} AND max(n) < {SWEEP}),
+            readers AS (SELECT client AS reader FROM e WHERE {GOOD} AND client IN (SELECT client FROM ask) GROUP BY client HAVING count(DISTINCT tmpl) >= {READER}),
+            asked AS (SELECT *, good + CASE WHEN sweeper IS NULL THEN unknown ELSE 0 END AS fine FROM ask LEFT JOIN sweeps ON client = sweeper LEFT JOIN readers ON client = reader)
+            SELECT page, bool_or(bot) OR count(reader) >= 3 OR sum(fine) >= {PAGE_USED}, sum(fine)::BIGINT, sum(CASE WHEN reader IS NULL THEN fine ELSE n END)::BIGINT FROM asked GROUP BY page""",
             [day - timedelta(days=7), day, Rule(listed=known_names()).sql()[1][0]]).fetchall()
-        kept = [w for w in known_names() if not any(w in page for page, needed, _ in rows if needed)]
-        hits = sum(n for page, _, n in rows if any(w in page for w in kept))
-        if hits > MAX_HIT_SHARE * weekly(con):
-            kept, hits = [w for w in kept if not any(w in page for page, _, n in rows if n)], 0
-        base["names"] = tuple(kept), hits
+
+        def without(names, pages):
+            return [w for w in names if not any(w in page for page in pages)]
+
+        def met(names, col):
+            return sum(row[col] for row in rows if any(w in row[0] for w in names))
+
+        kept = without(known_names(), [page for page, needed, *_ in rows if needed])
+        if met(kept, 2) >= PAGE_USED:
+            kept = without(kept, [page for page, _, fine, _ in rows if fine])
+        if met(kept, 3) > MAX_HIT_SHARE * weekly(con):
+            kept = without(kept, [page for page, *_, n in rows if n])
+        base["names"] = tuple(kept), met(kept, 3)
     return base["names"]
 
 

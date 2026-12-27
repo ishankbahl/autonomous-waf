@@ -439,6 +439,11 @@ Some ordinary things look like an attack. Each alert says so when one of them fi
 **Acceptance criteria:**
 - One rule holds the whole list, so it also covers the next name on the list that somebody tries.
 - Capitals are compared the way AWS does it: only A to Z.
+- A name comes off the list when, in the past 7 days, a known good bot or three readers asked for a page with it, or when one such page got 10 or more good answers. As for every rule, a request whose answer code isn't known counts as a good answer (AWAF-REPLAY).
+- When the pages with the names that are left got 10 or more good answers together, every name with a good answer comes off.
+- Fewer good answers take no name off. Otherwise one early request for each name would empty the list, on a site that answers every address with its start page. The report counts them among the normal requests the rule would have hit.
+- A visitor who asked for three or more different pages with listed names, and for none of them more than twice, was looking for open files. Requests of such visitors don't count when their answer codes aren't known. Requests that are known to have worked always count.
+- Only the path counts, because AWS compares nothing else. A name behind a question mark takes nothing off the list, and the rule doesn't cover it.
 
 ### AWAF-QUIET: Careful on a quiet site
 **Verification:** test

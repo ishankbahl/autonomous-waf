@@ -530,3 +530,34 @@ def test_which_pages_count_for_a_limit(pages, harm, spared):
     con.execute("CREATE TABLE hist (method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN, held INTEGER)")
     con.executemany("INSERT INTO hist VALUES ('GET', ?, ?, 0, FALSE, ?)", [(page, every, held) for page, (held, every) in pages.items()])
     assert rules.worst_page(con, {}, "SELECT tmpl, method, held AS good FROM hist", []) == (pytest.approx(harm), spared)
+
+
+LEAKS = ("/.git/config", "/.env", "/wp-config.php", "/.aws/credentials", "/.svn/entries", "/.htpasswd")
+
+
+def leaks(past, status=404, tls="NULL"):
+    """A scan for open files, and earlier requests as (visitor, page, answer code), some minutes apart."""
+    early = [(DAY - timedelta(days=5) + timedelta(minutes=17 * i), client, USUAL, "GET", page, code, None) for i, (client, page, code) in enumerate(past)]
+    return tls_site([*tls_scan(USUAL, None, n=600, clients=20, path=lambda i: LEAKS[i % 6], status=status), *early], tls=tls)
+
+
+# Traces: AWAF-NAMES, AWAF-REPLAY
+@pytest.mark.parametrize("past, hits", [
+    ([(f"10.9.0.{i % 2}", "/tools/.htaccess", None) for i in range(40)], 0), ([(f"10.9.0.{i % 2}", "/tools/.htaccess", 200) for i in range(10)], 0), ([(f"10.9.0.{i}", "/tools/.htaccess", None) for i in range(10)], 0),
+    ([("10.9.0.1", "/tools/.htaccess", None)] * 9, 9), ([(f"10.9.0.{i}", f"/{'abcde'[i % 5]}/.htaccess", 200) for i in range(10)], 0), ([("10.9.0.1", f"/tools/{x}", None) for x in (".htaccess", ".npmrc", ".profile")] * 4, 0),
+], ids=["two staff, codes not known", "two staff, ten good answers", "ten visitors once", "nine requests", "five small pages together", "a tool that comes back for three files"])
+def test_the_listed_names_never_close_a_page_that_people_use(past, hits):
+    con = leaks(past, status=None if past[0][2] is None else 404)
+    [a] = run.run(busy(con), DAY, 1)
+    cond, vals = a.rule.sql()
+    assert a.rule.listed and a.replay.normal_hits == hits
+    assert con.execute(f"SELECT count(*) FROM events WHERE ts < ? AND {cond}", [DAY, *vals]).fetchone() == (hits,)
+
+
+# Traces: AWAF-NAMES
+@pytest.mark.parametrize("past, hits", [
+    ([("99.8.0.1", page, 200) for page in LEAKS], 6), ([("99.8.0.1", "/?q=" + page, 200) for page in LEAKS * 4], 0), ([(f"99.8.0.{i}", page, None) for i in range(5) for page in LEAKS], 0),
+], ids=["each name once", "behind a question mark", "five sweeps, codes not known"])
+def test_a_few_early_requests_take_no_name_off_the_list(past, hits):
+    [a] = run.run(busy(leaks(past, status=past[0][2] and 404)), DAY, 1)
+    assert set(a.rule.listed) == set(rules.known_names()) and a.replay.normal_hits == hits
