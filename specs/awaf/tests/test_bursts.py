@@ -125,6 +125,16 @@ def test_a_burst_that_goes_on_is_one_alert_even_when_its_limit_stops_only_part_o
     assert len(found) == 1 and len(found[0].again) >= 3
 
 
+# Traces: AWAF-ONE-ALERT, AWAF-LIMIT-SAFE
+def test_an_attack_that_grows_gets_the_advice_its_start_was_too_small_for():
+    def growing(visitors):
+        times = [600 * i / 55 for i in range(55)] + [600 + 2 * i for i in range(1500)]
+        return alerts([*SIGN_IN, *((DAY + 5 * HOUR + timedelta(seconds=t), f"99.9.0.{i % visitors}", USUAL, "POST", "/signin", 200, None) for i, t in enumerate(times))])
+    first, second = growing(6)
+    assert first.advice is None and second.limit and second.replay.normal_hits == 0 and len(second.again) == 4
+    assert [a.advice for a in growing(40)] == [None]
+
+
 # Traces: AWAF-ONE-ALERT
 def test_a_tool_that_comes_back_from_other_addresses_for_something_else_is_the_same_alert_when_its_rule_covers_it():
     scan = tls_scan("Collector/2.0", None, n=240, clients=40)

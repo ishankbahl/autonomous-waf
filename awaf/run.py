@@ -86,10 +86,13 @@ def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
         return None
     earlier = covering(con, f, drafted, events) or went_on or repeated(f, alerts_that_count)
     advice = rep = None
-    if not earlier:
+    # The start of an attack can be too small for any advice, so ask again each time it is bigger than ever.
+    grown = earlier and not earlier.advice and f.n >= 2 * earlier.flag.n and all(f.n > g.n for g in earlier.again)
+    if not earlier or grown:
         advice, rep = rules.suggest(con, f, base, [a.rule for a in drafted if a.rule], fits, events)
+    if advice:
         # The same advice twice in a day is one alert, even when it stops only a part of the burst.
-        earlier = next((a for a in reversed(drafted) if advice and a.advice == advice and f.window - a.flag.window <= REPEAT_QUIET), None)
+        earlier = next((a for a in reversed(drafted) if a.advice == advice and f.window - a.flag.window <= REPEAT_QUIET), None)
     if earlier and any(covers(a, f, bigger) for a in alerts if a is earlier or a.older is earlier):
         earlier.again.append(f)
         return None

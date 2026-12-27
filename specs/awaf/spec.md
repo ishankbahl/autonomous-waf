@@ -398,6 +398,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - Joining alerts never replaces a rule or a limit with nothing.
 - A burst that would get word for word the same rule or limit as an alert of the past day joins that alert, also when the rule stops only a part of it.
 - A burst under 50 requests that comes back within a week is the same alert. It never hides a far bigger one.
+- An attack whose start was too small for any safe rule or limit is tried again when it is at least twice that size and bigger than ever. When there is safe advice then, that is a new alert.
 - In live watching, an attack that goes on over many checks, or over a restart, is still one alert.
 - In live watching, a later burst more than 5 times as big as the one already sent is a new alert. A report over past days lists it with the first one.
 - A burst that was not sent stands for later ones like it for a day at most, and only while they are not more than twice as big.
