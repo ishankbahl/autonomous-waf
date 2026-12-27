@@ -6,6 +6,8 @@ The AI never writes or changes a rule. Ordinary code does that, with the AI chec
 
 Bursts that aren't confirmed stay in the report, after the confirmed ones.
 
+One kind is never sent at once: a few addresses that copy your public pages. In the logs, a partner's tool and a stranger who copies the site look the same, and only you know which it is. So you get a line in the daily message that asks "is this yours?". If you want a message each time, turn the AI check off: then every burst is sent, except small ones.
+
 ## How far to trust it
 
 In our test, on bursts it had not learned from, it confirmed all 41 attacks and wrongly confirmed 1 of 4 false alarms. That is a small test on one public log. [How we tested it](../bench/MODELS.md).

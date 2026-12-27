@@ -116,7 +116,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - The reviewers are told what a strong, fair or weak case means, that any of these numbers can be faked, and that no single one settles it.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
 - When the attack reviewer itself finds the case for an attack weak or missing, the burst is never confirmed. At most it is "unclear".
-- A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
+- A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a visitor was refused (401 or 403), because pages that refuse people aren't public. It also never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
 - With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.
@@ -602,7 +602,8 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - There are at least 60 final moments, at least 6 of each kind, and each kind says why it is hard. Practice moments are separate, on other days.
 - The final moments are locked by their hash. A changed file is refused.
 - A moment that is never flagged is counted apart from one the reviewers held back.
-- Every old burst is rebuilt from its data. One that is not found again stops the comparison.
+- Every old burst is built again from what was saved: its time, its numbers and its texts. The detector is not asked to find it again, and the output says so. Saved numbers stay, and only new facts are added.
+- An old burst that can't be built again, or could be two different ones, stops the comparison.
 - Old and new answers are turned into a label the same way. The lower of the two old counts is the one to beat.
 - Nothing is asked twice for the same question, and a changed instruction is asked again. A stopped run carries on later, and a result is saved only when every answer is in.
 - `bench/busy.py` asks nothing unless told to.

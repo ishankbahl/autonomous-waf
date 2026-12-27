@@ -51,7 +51,7 @@ def only_reads(data):
     return (
         "earlier_stages" not in data and data["different_visitors"] <= 10 and data["different_networks"] <= 2 and data["different_pages"] >= data["requests"] / 2
         and data["share_that_failed"] != "unknown" and data["share_with_a_known_status"] >= 0.9 and data["share_that_failed"] <= 0.2
-        and all(m["text"] in ("GET", "HEAD") for m in data["visitor_text"]["methods"]))
+        and data["visitors"]["refused"] == 0 and all(m["text"] in ("GET", "HEAD") for m in data["visitor_text"]["methods"]))
 
 
 # One reviewer alone may neither confirm nor dismiss a burst.
