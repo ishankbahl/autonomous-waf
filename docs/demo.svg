@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 813 300" role="img" aria-label="The demo in a terminal. $ uvx autonomous-waf demo Building a report from the sample that comes with this tool. This takes a few seconds. The logs have 138,922 requests. Checking the last 2 days of them... Days checked: 0% (0 of 2) Days checked: 50% (1 of 2) Days checked: 100% (2 of 2) Done. 4 unusual bursts of traffic, 3 with a rule to try and 1 with a limit. Not confirmed: no AI looked at them, so some may be normal traffic. Report: awaf-demo/report.html For your own site, run: awaf start">
+<style>text{font:14px ui-monospace,SFMono-Regular,Consolas,Menlo,monospace}.t{fill:#d7dce2}.c{fill:#8fd694}
+@media (prefers-reduced-motion:no-preference){@keyframes k1{0%,12.5%{opacity:0}12.6%,100%{opacity:1}}.r1{animation:k1 10.4s infinite}@keyframes k2{0%,17.3%{opacity:0}17.4%,100%{opacity:1}}.r2{animation:k2 10.4s infinite}@keyframes k3{0%,20.2%{opacity:0}20.3%,100%{opacity:1}}.r3{animation:k3 10.4s infinite}@keyframes k4{0%,31.7%{opacity:0}31.8%,100%{opacity:1}}.r4{animation:k4 10.4s infinite}@keyframes k5{0%,41.3%{opacity:0}41.4%,100%{opacity:1}}.r5{animation:k5 10.4s infinite}@keyframes k6{0%,42.3%{opacity:0}42.4%,100%{opacity:1}}.r6{animation:k6 10.4s infinite}@keyframes k7{0%,42.3%{opacity:0}42.4%,100%{opacity:1}}.r7{animation:k7 10.4s infinite}@keyframes k8{0%,42.3%{opacity:0}42.4%,100%{opacity:1}}.r8{animation:k8 10.4s infinite}@keyframes k9{0%,42.3%{opacity:0}42.4%,100%{opacity:1}}.r9{animation:k9 10.4s infinite}@keyframes k10{0%,42.3%{opacity:0}42.4%,100%{opacity:1}}.r10{animation:k10 10.4s infinite}}</style>
+<rect width="813" height="300" rx="8" fill="#14181d"/>
+<circle cx="24" cy="20" r="5" fill="#3b444f"/>
+<circle cx="42" cy="20" r="5" fill="#3b444f"/>
+<circle cx="60" cy="20" r="5" fill="#3b444f"/>
+<text class="c r0" x="18" y="58" xml:space="preserve">$ uvx autonomous-waf demo</text>
+<text class="t r1" x="18" y="80" xml:space="preserve">Building a report from the sample that comes with this tool. This takes a few seconds.</text>
+<text class="t r2" x="18" y="102" xml:space="preserve">The logs have 138,922 requests. Checking the last 2 days of them...</text>
+<text class="t r3" x="18" y="124" xml:space="preserve">Days checked: 0% (0 of 2)</text>
+<text class="t r4" x="18" y="146" xml:space="preserve">Days checked: 50% (1 of 2)</text>
+<text class="t r5" x="18" y="168" xml:space="preserve">Days checked: 100% (2 of 2)</text>
+<text class="t r7" x="18" y="212" xml:space="preserve">Done. 4 unusual bursts of traffic, 3 with a rule to try and 1 with a limit.</text>
+<text class="t r8" x="18" y="234" xml:space="preserve">Not confirmed: no AI looked at them, so some may be normal traffic.</text>
+<text class="t r9" x="18" y="256" xml:space="preserve">Report: awaf-demo/report.html</text>
+<text class="t r10" x="18" y="278" xml:space="preserve">For your own site, run: awaf start</text>
+</svg>

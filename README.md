@@ -33,6 +33,10 @@ awaf demo
 
 This needs no AWS account. It opens a report made from a public web log that comes with the tool.
 
+![What the demo prints](docs/demo.svg)
+
+The picture shows the command for a machine with nothing installed. It works once the package is on PyPI, which it isn't yet. Until then, use `awaf demo` after the install above.
+
 ## 3. Run it on your site
 
 Sign in to AWS the way you normally do for the `aws` command. If you have never done that, install the [AWS command line](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) and run `aws login`. Then:
