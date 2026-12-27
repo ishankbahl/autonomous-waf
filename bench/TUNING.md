@@ -74,7 +74,7 @@ Two other counts look less good for awaf:
 
 ### awaf without the list it borrowed
 
-Added on 2026-12-27 and measured that day at `7a20a8a`, where every number in the tables above is still the same. No mark is held against it. awaf ships a changed copy of an OWASP list of file names and can make a rule from it. Here that rule is switched off and everything else stays the same.
+Added on 2026-12-27 and measured that day at `7a20a8a`, where the numbers of `814afe0` above came out the same again. No mark is held against it. awaf ships a changed copy of an OWASP list of file names and can make a rule from it. Here that rule is switched off and everything else stays the same.
 
 | | With the rule from the list | Without it | OWASP lists |
 |---|---|---|---|
