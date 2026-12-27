@@ -59,7 +59,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - With no AI program and no connection, `demo` and `start` give every burst its own part in the report, its requests as a file, and a rule file when a safe rule was found.
 - The rules and the request files are the same, byte for byte, as with the AI on.
 - The report, the last lines printed and every message say that no AI looked at the bursts, so some may be normal traffic. None of them calls a burst an attack.
-- `watch` sends every burst, marked as not confirmed, and says so when it starts. A day with nothing new is reported as "No new unusual bursts".
+- `watch` sends every burst except small ones (AWAF-SMALL), marked as not confirmed, and says so when it starts. A day with nothing new is reported as "No new unusual bursts".
 - `alerts`, `permissions` and `questions` never need an AI.
 
 ### AWAF-QUESTIONS: Read what would be sent, before anything is
@@ -109,7 +109,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - A status that has not arrived yet is given as "unknown", never as zero failures. The shares count only the requests whose status is known, and that share is given too.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
-- With the AI check off, every burst is sent, marked "not confirmed".
+- With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.
 - `awaf start` and `awaf watch` ask once whether to use the AI. No answer means no.
 
@@ -143,12 +143,15 @@ With the AI check on, three reviewers answer, and a second small model turns the
 **Acceptance criteria:**
 - After a restart, `awaf watch` goes on from where it was, and does not repeat a message it has saved as sent.
 - `awaf watch --forget` deletes the kept logs.
+- State saved by version 0.2.0 still loads: its bursts, rules and answers stay as they were, and a burst it already sent is not sent again.
+- Limits, pieces of page names, listed names and the parts of a longer attack are the same after a restart.
 
 ### AWAF-ALERT: Messages to the places the person set up
 **Verification:** test
 
 **Acceptance criteria:**
-- Slack, PagerDuty, email and any https address get the same facts: what happened, how serious it is, the rule, and how many normal requests it would have hit last week.
+- Slack, PagerDuty, email and any https address get the same facts: what happened, how serious it is, the rule or limit, how many normal requests it would have hit last week, and how much of the burst it covers.
+- With no safe rule or limit, the message says so, and why the closest one was not safe.
 - Text from visitors shows as plain text, with no working links, mentions or formatting.
 - At most 6 attack messages go out in an hour. The rest are counted in one line.
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
