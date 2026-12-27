@@ -1,0 +1,156 @@
+# Builds the package twice, lists what it installs, signs both, and runs the demo from it on clean machines (2026-12-27)
+name: package
+on:
+  push:
+    branches: [main, "work/**"]
+  pull_request:
+  schedule:
+    - cron: "43 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.13.13"
+
+jobs:
+  build:
+    name: build twice and list the packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Build in two folders, and compare every byte
+        run: |
+          tools=(--build-constraints "$PWD/tools/build-packages.txt" --require-hashes)
+          uv build "${tools[@]}" --python 3.12 -o files
+          (umask 077; git clone -q . "$RUNNER_TEMP/another folder")
+          (umask 077; cd "$RUNNER_TEMP/another folder"; TZ=Asia/Tokyo uv build "${tools[@]}" --python 3.14 -o "$RUNNER_TEMP/again")
+          diff -r files "$RUNNER_TEMP/again"
+      - name: List what it installs
+        run: |
+          uv export --locked --no-dev --format cyclonedx1.5 -q -o "$RUNNER_TEMP/raw.json"
+          python3 tools/package_list.py "$RUNNER_TEMP/raw.json" files/*.whl files/packages.cdx.json
+          uv export --locked --no-dev --no-emit-project --no-header -q -o files/packages.txt
+          cd files
+          sha256sum -- *.whl *.tar.gz packages.* | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: files
+          if-no-files-found: error
+          retention-days: 90
+
+  # Alone in its own job, because only this one may sign. It runs no code from this project.
+  sign:
+    name: sign
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: files
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: files/*
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            files/*.whl
+            files/*.tar.gz
+          sbom-path: files/packages.cdx.json
+
+  verify:
+    name: check the signature, and that a changed file fails
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: files
+      - run: |
+          ours=(--repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --deny-self-hosted-runners)
+          here=(--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/package.yml")
+          for file in files/*; do gh attestation verify "$file" "${ours[@]}" "${here[@]}"; done
+          for file in files/*.whl files/*.tar.gz; do gh attestation verify "$file" "${ours[@]}" "${here[@]}" --predicate-type https://cyclonedx.org/bom; done
+
+          wheel=$(echo files/*.whl)
+          gh attestation download "$wheel" --repo "$GITHUB_REPOSITORY"
+          saved=$(echo sha256*.jsonl)
+          cp "$wheel" changed.whl
+          printf x >> changed.whl
+          # The first line must pass, so a failure below comes from the change and from nothing else.
+          gh attestation verify "$wheel" "${ours[@]}" "${here[@]}" --bundle "$saved"
+          must_fail() { if gh attestation verify "$@"; then echo "::error title=Signature::This passed and should not: $*"; exit 1; fi; }
+          must_fail changed.whl "${ours[@]}" "${here[@]}" --bundle "$saved"
+          must_fail changed.whl "${ours[@]}" "${here[@]}"
+          must_fail "$wheel" "${ours[@]}" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/checks.yml" --bundle "$saved"
+          echo "::notice title=Signature::$(ls files | wc -l) files signed by GitHub for commit $GITHUB_SHA and checked. A changed file and another workflow's name both fail."
+
+  demo:
+    name: demo on a clean ${{ matrix.name }} machine
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, system: ubuntu-latest }
+          - { name: Windows, system: windows-latest }
+          - { name: Mac, system: macos-latest }
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 15
+    permissions: {}
+    defaults:
+      run:
+        shell: bash
+    env:
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+          ignore-empty-workdir: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: files
+      - name: Run the demo the way a new user would
+        run: |
+          mkdir empty
+          cd empty
+          uvx --from ../files/*.whl awaf demo
+          test -s awaf-demo/report.html
+      - name: Install exactly the listed packages, and compare
+        run: |
+          uv venv -q exact
+          uv pip install -q --python exact --require-hashes -r files/packages.txt
+          uv pip install -q --python exact --no-deps files/*.whl
+          uv pip freeze -q --python exact | tr -d '\r' | grep == | sort > installed.txt
+          grep -oE '^[a-z0-9-]+==[^ ]+' files/packages.txt | sort > listed.txt
+          diff listed.txt installed.txt
+          mkdir again
+          cd again
+          uv run --no-project --python ../exact awaf demo
+          test -s awaf-demo/report.html
+      - run: echo "::notice title=Demo on $NAME::awaf demo ran from the built file with exit code 0 and made its report ($(wc -c < empty/awaf-demo/report.html | tr -d ' ') bytes), with the newest packages and with exactly the $(wc -l < listed.txt | tr -d ' ') listed ones."

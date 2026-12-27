@@ -200,6 +200,29 @@ One visitor must not be able to stop the tool with an odd request, and nobody sh
 - The database cannot fetch a web address or an add-on, and nothing in a log can switch that back on.
 - `python tools/network_calls.py` runs the same check and prints what each command tried to reach.
 
+### AWAF-PACKAGE-LIST: What you install is on one list
+**Verification:** test
+
+Every build comes with a list of the packages awaf installs, in the CycloneDX format, made from `uv.lock`.
+
+**Acceptance criteria:**
+- The list names awaf itself with its version and the hash of the built file, and every other package with its version and file hashes.
+- A list that lacks a package awaf asks for, or a version or hash, is refused. No list is written.
+- The same build gives the same list, byte for byte.
+
+### AWAF-SIGNED-BUILD: Anybody can check a build
+**Verification:** manual
+
+`.github/workflows/package.yml` does all of this on every push. It publishes no release and no package.
+
+**Acceptance criteria:**
+- Two builds of the same commit, from two folders, are the same byte for byte.
+- GitHub signs the built files and the package list. The signature names this project, the workflow and the exact commit. No password or key of ours is involved.
+- A file changed by one byte, and a signature from another workflow, fail the check.
+- On Linux, Windows and Mac machines without a copy of this project, `awaf demo` runs from the built file and makes its report.
+
+**Verification (manual):** open the last run of the `package` workflow for the commit. It must be green, with the notes Package list, Signature, Demo on Linux, Demo on Windows and Demo on Mac.
+
 ### AWAF-APPROVE: A person puts the rule in
 **Verification:** manual
 
