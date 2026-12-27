@@ -256,3 +256,11 @@ def test_a_loader_without_its_download_stops_and_writes_nothing(tmp_path, script
         done = subprocess.run([sys.executable, "-I", "-X", "utf8", ROOT / "bench/sources" / script, tmp_path / raw, tmp_path / "out"], capture_output=True, text=True, encoding="utf-8")
         assert done.returncode == 1 and "bench/DATA.md" in done.stderr and "Traceback" not in done.stderr
         assert not (tmp_path / "out").exists()
+
+
+# Traces: AWAF-BENCH
+def test_the_first_mix_names_every_missing_file_before_it_starts(tmp_path):
+    (tmp_path / "library").touch()
+    done = subprocess.run([sys.executable, ROOT / "bench/attacks.py", *(tmp_path / n for n in ("library", "finch", "artex", "out"))], capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 1 and "Traceback" not in done.stderr
+    assert "finch" in done.stderr and "artex" in done.stderr and "library " not in done.stderr and "bench/DATA.md" in done.stderr

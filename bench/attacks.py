@@ -90,6 +90,9 @@ def generated(rng, common_uas):
 
 
 def main(library, finch_file, artex_file, out, history=7):
+    gone = [f for f in (library, finch_file, artex_file) if not pathlib.Path(f).exists()]
+    if gone:
+        raise SystemExit(f"{', '.join(gone)} missing. bench/DATA.md says what to download, and from where.")
     rng = random.Random(SEED)
     con = store.connect()
     first, last = con.execute(f"SELECT date_trunc('day', min(ts)) + INTERVAL 1 DAY, date_trunc('day', max(ts)) FROM '{library}'").fetchone()
