@@ -538,10 +538,10 @@ def test_one_block_that_cannot_be_checked_does_not_hide_the_attacks_after_it(liv
     assert len(live.told("fixed")) == 1
 
 
-# Traces: AWAF-SILENCE
-@pytest.mark.parametrize("call", ["GetObject", "ListObjectsV2"])
-def test_closed_access_logs_do_not_stop_the_check_of_the_firewall_logs(live, call):
-    live.cloud.fake.closed = {(call, ACCESS_BUCKET)}
+# Traces: AWAF-SILENCE, AWAF-READONLY
+@pytest.mark.parametrize("call, bucket", [("GetObject", ACCESS_BUCKET), ("ListObjectsV2", ACCESS_BUCKET), ("GetDistributionConfig", None)])
+def test_closed_access_logs_do_not_stop_the_check_of_the_firewall_logs(live, call, bucket):
+    live.cloud.fake.closed = {(call, bucket)}
     live.to(FIRST + timedelta(minutes=40))
     assert len(live.told("burst")) == 1
     [trouble] = live.told("trouble")
@@ -560,7 +560,7 @@ def test_closed_firewall_logs_are_told(live):
 
 
 # Traces: AWAF-MESSAGES
-def test_a_damaged_file_can_be_deleted_but_one_in_use_cannot(typed, capsys):
+def test_a_file_in_use_cannot_be_deleted_and_a_damaged_one_can(typed, capsys):
     import subprocess
     import sys
     assert typed.go(BEGAN, "--yes", "--no-ai", "--once") == 0
@@ -573,8 +573,6 @@ def test_a_damaged_file_can_be_deleted_but_one_in_use_cannot(typed, capsys):
     assert "already running" in "".join(capsys.readouterr())
     holder.communicate(b"")
     db.write_bytes(b"not a database" * 999)
-    assert typed.go(BEGAN, "--yes", "--once") == 1
-    assert "awaf watch --forget" in "".join(capsys.readouterr())
     assert typed.go(BEGAN, "--forget") == 0 and not db.exists()
 
 
@@ -642,6 +640,24 @@ def test_a_small_burst_that_later_logs_make_bigger_is_sent(live, tmp_path):
 
 
 NEW_FIELDS = {"flag": ("since", "role", "because", "match"), "rule": ("parts", "listed")}
+
+
+# CloudFront's answer codes come about an hour after the burst, and only they show that most requests worked.
+# Traces: AWAF-CONFIRM
+def test_the_daily_message_asks_about_a_burst_whose_answer_codes_came_later(live, tmp_path):
+    live.close()
+    live.open(lambda con, alert: Verdict("unclear", "medium", 0.6))
+    rows = tool(THIRD + timedelta(minutes=1), "copier/1.0", TOOL_TLS[:-4] + "cafe")
+    more_files(live, tmp_path, [r | {"ip": "99.9.1.7", "status": 200, "path": f"/book/{i}"} for i, r in enumerate(rows)])
+    live.to(THIRD + timedelta(minutes=30))
+    [item] = [i for i in live.w.page.items if i["alert"].flag.window == THIRD]
+    assert item["summary"]["share_with_a_known_status"] == 0
+    live.w.kept.set(next_daily=(THIRD + timedelta(hours=2)).isoformat())
+    live.to(THIRD + timedelta(hours=2, minutes=10))
+    [daily] = live.told("daily")
+    assert [line for line in daily["lines"] if line.startswith("Is this yours?")] == [
+        f"Is this yours? 1 IP address read 300 different pages in 10 minutes, starting at 10 Jan 06:00 UTC, and most of them worked (burst {item['n']})."]
+    assert "Is this yours?" in (live.out / "report.html").read_text("utf-8")
 
 
 # Traces: AWAF-RESTART

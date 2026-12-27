@@ -103,7 +103,7 @@ def test_one_answer_alone_decides_nothing_but_two_can():
 
 
 def reading(**other):
-    return {"requests": 900, "different_visitors": 1, "different_networks": 1, "different_pages": 900, "share_with_a_known_status": 1.0, "share_that_failed": 0.03, "visitor_text": {"methods": [{"text": "GET", "requests": 900}]}} | other
+    return {"requests": 900, "different_visitors": 1, "different_networks": 1, "different_pages": 900, "share_with_a_known_status": 1.0, "share_that_failed": 0.03, "visitors": {"refused": 0}, "visitor_text": {"methods": [{"text": "GET", "requests": 900}]}} | other
 
 
 def scraping(harm="medium", kind="scraping"):
@@ -122,7 +122,7 @@ def test_a_few_visitors_who_only_read_are_unclear_unless_the_harm_is_high():
 
 # Traces: AWAF-CONFIRM
 @pytest.mark.parametrize("other", [
-    {"different_visitors": 11}, {"different_visitors": 3, "different_networks": 3}, {"different_pages": 449}, {"share_that_failed": 0.21}, {"share_that_failed": "unknown"}, {"share_with_a_known_status": 0.89}, {"earlier_stages": {}},
+    {"different_visitors": 11}, {"different_visitors": 3, "different_networks": 3}, {"different_pages": 449}, {"share_that_failed": 0.21}, {"share_that_failed": "unknown"}, {"share_with_a_known_status": 0.89}, {"earlier_stages": {}}, {"visitors": {"refused": 1}},
     {"visitor_text": {"methods": [{"text": "GET", "requests": 890}, {"text": "POST", "requests": 10}]}}])
 def test_anything_more_than_a_few_visitors_reading_is_still_confirmed(other):
     assert model.decide(0.99, scraping(), reading(**other))[1] == "critical"

@@ -1,6 +1,6 @@
 # What you need to look at the task afterwards (2026-12-27)
 output "log_group" {
-  description = "Log group with what awaf prints. See it with: aws logs tail NAME --follow"
+  description = "Log group with what awaf prints, every message included. See it with: aws logs tail NAME --follow"
   value       = aws_cloudwatch_log_group.output.name
 }
 

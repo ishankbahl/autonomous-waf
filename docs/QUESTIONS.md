@@ -12,7 +12,13 @@ Sometimes it is. Free tools such as fail2ban can block a visitor after too many 
 
 Yes, if your logs have it. AWS only writes down the number of the network (its ASN) once a rule on your firewall uses one. If your logs don't have it, the report comes with a ready-made rule for that, `rules/awaf-log-networks.json`. It only counts, and matches almost nothing.
 
-Without it, everything else works the same. If your site is behind another proxy, the network would be the proxy's, so awaf doesn't use it.
+Without it, everything else works the same. If your site is behind Cloudflare or CloudFront, the network would be the proxy's, so awaf doesn't use it.
+
+## What if my site is behind a proxy?
+
+- **Cloudflare:** awaf counts visitors by the address that Cloudflare passes on, and a limit counts by it too. If some requests reached your site without Cloudflare, awaf gives no limits, because there a visitor can make up that address.
+- **CloudFront, with the firewall on something behind it:** awaf finds the visitors, but AWS can't count them there in a way that a visitor can't cheat. So you get rules and no limits. Put a web ACL on the CloudFront distribution itself and give awaf its logs.
+- **Another proxy:** awaf can't tell whether to believe it, so it counts the address that connected, and says so. Many visitors may share that address.
 
 ## Is my log text safe to open?
 

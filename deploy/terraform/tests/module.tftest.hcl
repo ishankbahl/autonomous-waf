@@ -72,6 +72,32 @@ run "the_usual_settings" {
     condition     = aws_cloudwatch_log_group.output.retention_in_days == 30
     error_message = "What awaf prints must not be kept for ever."
   }
+  assert {
+    condition     = aws_cloudwatch_log_group.output.kms_key_id == null
+    error_message = "Without a key of your own, the output must use the key AWS holds."
+  }
+}
+
+run "the_state_and_the_output_use_your_own_key" {
+  variables {
+    kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-3333-3333-333333333333"
+  }
+  assert {
+    condition     = aws_efs_file_system.state[0].encrypted && aws_efs_file_system.state[0].kms_key_id == var.kms_key_arn && aws_cloudwatch_log_group.output.kms_key_id == var.kms_key_arn
+    error_message = "The saved state and the output must both use the key you name."
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.log_keys) == 0 && length(aws_iam_role_policy.secret_key) == 0
+    error_message = "Your own key must give neither role more rights."
+  }
+}
+
+run "a_key_that_is_not_a_full_arn_is_refused" {
+  command = plan
+  variables {
+    kms_key_arn = "alias/my-key"
+  }
+  expect_failures = [var.kms_key_arn]
 }
 
 run "own_keys_slack_and_no_access_logs" {

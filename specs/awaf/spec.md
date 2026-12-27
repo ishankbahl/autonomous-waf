@@ -41,6 +41,7 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 **Acceptance criteria:**
 - Unless the person chose it, Claude Code is never started.
 - It runs with no tools, plugins, hooks or project files. If it reports that a tool is on, its answer is dropped.
+- It is told not to save the questions on the computer.
 - Text from visitors goes in as the message, never on the command line.
 - The addresses and passwords for messages are not passed on to it.
 - The tool never reads or passes on a password or token, and never prints the account's email. It asks Claude Code which kind of sign-in is in use, and says if the questions may be billed instead of counting towards a Claude plan.
@@ -75,7 +76,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - It says what the sign-in and the libraries add that it cannot show.
 - For a small burst (AWAF-SMALL) it says that nothing is sent about it.
 
-### AWAF-BEDROCK: AI review inside the person's own AWS account
+### AWAF-BEDROCK: AI review through the person's own AWS account
 **Verification:** test
 
 Only with `--bedrock REGION`. The questions, the fixed answer fields and the time limit are the same as for the other two ways. Built to AWS's documentation and tested against a stand-in server. No real call to Bedrock has been made.
@@ -85,6 +86,8 @@ Only with `--bedrock REGION`. The questions, the fixed answer fields and the tim
 - The person names the region. Every question goes to that region, in the AWS account of the sign-in they picked. If the sign-in changes to another account later, nothing is sent.
 - A Bedrock token left in the terminal is not used, because it could belong to another account.
 - Before the first question it says which account and region are used, where AWS can answer the questions, and that AWS can keep them.
+- Nothing awaf shows says that the questions stay inside the person's account. They go to AWS.
+- `docs/AI.md` says for each way of asking who gets the questions, how long they are kept and if they can be used for training, with links to the companies' own pages and the day those were read.
 - A version of the model that can answer anywhere in the world is used only if the person names it.
 - A model or profile that is not Claude, or an ARN from another region or account, is refused before anything is sent.
 - `awaf permissions --bedrock REGION` adds the permission to ask that one model, and nothing else.
@@ -113,7 +116,9 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - The reviewers are told what a strong, fair or weak case means, that any of these numbers can be faked, and that no single one settles it.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
 - When the attack reviewer itself finds the case for an attack weak or missing, the burst is never confirmed. At most it is "unclear".
-- A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
+- A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a visitor was refused (401 or 403), because pages that refuse people aren't public. It also never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
+- When such a burst is "unclear", only the owner can say whose tool it was. So the daily message asks "Is this yours?", with how many addresses read how many different pages, how long it took, when it began, and its number in the report. It names no address. At most 3 bursts get a line of their own, and the others are named by number. The burst in the report asks the same. A burst saved by an older version, without these numbers, gets no question.
+- Answer codes can come after the AI check, as they do on CloudFront. A burst that was not confirmed takes them over when they come, so the question can still be asked. If they are not there when the daily message goes out, only the report asks.
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
 - With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.
@@ -124,7 +129,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 
 **Acceptance criteria:**
 - When AWS logs the network number (ASN), a rule can use it. When it doesn't, nothing changes.
-- It is not used when the site is behind another proxy.
+- It is not used when the site is behind Cloudflare or CloudFront, because it would be the proxy's network.
 - The report comes with a ready-made Count rule that makes AWS log it.
 
 ### AWAF-WATCH: Live watching finds the same bursts
@@ -148,7 +153,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 
 **Acceptance criteria:**
 - After a restart, `awaf watch` goes on from where it was, and does not repeat a message it has saved as sent.
-- `awaf watch --forget` deletes the kept logs.
+- `awaf watch --forget` deletes the kept logs, also a file that was put aside as damaged and the copies left by a start that was cut off. It does so too when a file that was put aside is all that is left. It names copied logs that no watch uses, and leaves them. With several firewalls it needs `--firewall NAME`, so it never deletes more than one.
 - State saved by version 0.2.0 still loads: its bursts, rules and answers stay as they were, and a burst it already sent is not sent again.
 - Limits, pieces of page names, listed names and the parts of a longer attack are the same after a restart.
 
@@ -161,7 +166,8 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - Text from visitors shows as plain text, with no working links, mentions or formatting.
 - At most 6 attack messages go out in an hour. The rest are counted in one line.
 - A message that reached only some of the mail addresses is not sent again, and the refused ones are reported.
-- PagerDuty gets no daily message.
+- The daily message gives a burst the same start time as the report does.
+- PagerDuty gets no daily message. A problem is closed there under the name it was opened with, also when the firewall has a new name since.
 - The terminal window shows every message whole, title included.
 
 ### AWAF-SMALL: Small bursts are listed, not sent
@@ -178,13 +184,14 @@ A small burst has fewer than 50 requests, no safe rule or limit, and no earlier 
 ### AWAF-LIMIT-ADVICE: A limit when no rule is safe
 **Verification:** test
 
-Some attacks look like normal visitors in every way but their speed. For those the tool can suggest a limit on requests from one address.
+Some attacks look like normal visitors in every way but their speed. For those the tool can suggest a limit on requests from one address. AWAF-PROXY says which address that is.
 
 **Acceptance criteria:**
 - The message and the report say the limit in plain words: how many requests, in how many minutes, on which pages, and which pages are not counted.
 - They say how many normal requests would have been over it, and what share of the burst came from visitors who went over it. A limit that reaches only a part of the burst is described that way.
 - The report gives the JSON file for AWS, which only counts.
 - The reviewers get the same figures for a limit as for a rule, and no address.
+- When AWS can't count the address that the replay counted, no limit is given. The message and the report say why, and what to do next.
 
 ### AWAF-STAGES-SHOWN: A longer attack is shown as one
 **Verification:** test
@@ -210,9 +217,102 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - Missing logs, a failed AWS sign-in, a full disk, a damaged log file, a report that could not be saved and a message that could not be sent are each reported once, and once more when fixed.
-- A full disk, a closed terminal window or an open report file never stops the messages.
+- A full disk, a closed terminal window, a log that takes no more lines or an open report file never stops the messages. Once the log takes lines again, it says that some are missing.
 - `awaf watch --once` ends with exit code 1 if something was wrong.
 - One message a day says it is still watching.
+
+### AWAF-SETTINGS: One file says how to watch
+**Verification:** test
+
+`awaf watch --settings FILE`, or the variable `AWAF_SETTINGS`, names a TOML file. No file is looked for by itself, so a file somebody leaves in the folder changes nothing.
+
+**Acceptance criteria:**
+- The file can hold everything `awaf watch` can be told: the firewalls, one block each with a name, a sign-in profile and a site, the folders, the AI choice, memory and threads, the form of the log, findings and metrics.
+- It is checked whole before the first AWS call. All mistakes are shown at once, each with its place in the file and what to do.
+- An unknown word, a value of the wrong kind, a firewall listed twice, two firewalls that share a folder, and a variable that is not set are such mistakes.
+- It never holds a secret. It names the variable that holds a Slack or webhook address or a PagerDuty key. An address typed in its place is refused, and the text does not repeat it.
+- `awaf settings FILE` only checks the file, for a build pipeline. It ends with exit code 0 or 1, needs no AWS sign-in and no secrets, and lists the variables that must be set where awaf runs. For each firewall it shows every place messages go to and where that place comes from, also those from `AWAF_...` variables and from `awaf alerts`, which are used as well.
+- Nothing in the file is ignored in silence. The PagerDuty host counts wherever the key comes from, and is a mistake without a key. A profile that was taken out of the file is not used any more.
+- What is watched is never a guess, with a file or with `--yes`: when two web ACLs have the name, or several web ACLs or profiles fit, awaf stops and lists them.
+- Words on the command line win over the file. With `--firewall`, only the variables of that firewall must be set. Without a file everything works as before.
+- The example in `docs/SETTINGS.md` is a file awaf takes, and the page names every word a file can have.
+
+### AWAF-SEVERAL: Several firewalls and accounts in one run
+**Verification:** test
+
+**Acceptance criteria:**
+- Each firewall has its own normal traffic, its own answer about what is in front of it, its own saved state, its own report and its own messages. Every message names the firewall, and the account if the file gives it a name.
+- They are checked one after another, and only the one being checked is open, so the memory needed does not grow with their number.
+- What is normal is worked out as often as with one firewall: once a day, and at most once an hour when late logs change it. Between two checks it lies in the saved state, and goes when the visits it came from go. A new start works it out again.
+- A firewall that fails (sign-in ran out, no logs, damaged state) is told in a message and tried again at the next check. The others are checked as always.
+- A firewall that could not be set up at the start is set up later, when the cause is gone, and a message says so. If none could be set up, awaf stops with exit code 1 and says why for each.
+
+### AWAF-HEALTH: One command says if the watching works
+**Verification:** test
+
+**Acceptance criteria:**
+- `awaf health` prints one plain line for each firewall. Exit code 0 means that the logs of every firewall were read in the last 30 minutes, or in the time given with `--late MINUTES`. 3 means late, 4 never checked, 5 damaged, 6 not running. With several problems the highest number counts.
+- A place that refuses messages stays an open problem in the line until a message arrives there. When that lasts longer than the same 30 minutes, the exit code is 3.
+- It reads small files that `awaf watch` writes. It uses no network and no AWS sign-in, and works while `awaf watch` runs.
+- With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this. A round may take 30 minutes, counted from the end of the one before or from the start. It may take 3 hours when there are days of logs to read: a copy of the past week, and the first check after a start when the logs were never read or last read more than a day ago.
+- `awaf health` and `awaf health --running` also work for someone who may only read the folder, such as a monitor with a read-only mount.
+
+### AWAF-MEMORY: Memory and threads can be limited
+**Verification:** test
+
+**Acceptance criteria:**
+- `--memory` and `--threads`, or the settings file, set what the database may use. A value it cannot work with is refused at the start.
+- Without them, awaf takes half of the memory the container or the computer has, but never less than 500 MB, and never more than 4 GB and 4 threads. Where it cannot find out, as on Windows, it takes 4 GB.
+
+### AWAF-METRICS: Numbers for a monitoring system
+**Verification:** test
+
+**Acceptance criteria:**
+- `--metrics FILE` writes the Prometheus text format to a file after every check. The file is replaced whole, so nobody reads half of one. awaf opens no port.
+- For each firewall it has: the last check, the last time logs were read, how far the newest log line is behind, requests read, bursts, messages sent and failed, log lines and files that could not be read, errors, open problems, and the size of the saved state.
+- It has no text from visitors. Names from the settings file cannot break its form.
+- A restart, or a folder that another run uses, does not set a counted number back or take the name of the firewall away.
+
+### AWAF-JSON-LOG: One JSON object per line
+**Verification:** test
+
+**Acceptance criteria:**
+- With `--log json` every line on standard output and standard error is one JSON object with a time, a level and an event name. Nobody can be asked then, so it needs `--yes` or its word in the settings file.
+- No line has a visitor address, a query string, or a secret.
+
+### AWAF-FINDINGS: Every burst as a line of JSON
+**Verification:** test
+
+`docs/FINDINGS.md` describes the form. It has a version number.
+
+**Acceptance criteria:**
+- There is one line when a burst is found and one for each later change, with the rule as AWS wants it, the replay numbers, the reasons, the parts of a longer attack, and what the reviewers said.
+- The lines go to the file named with `--findings`, and to the log with `--log json`. The webhook message has the same object, so the full rule leaves a container that has no shell and no open port, without anything written to AWS.
+- No line has a visitor address. Text from visitors is cleaned like in a message, stays inside JSON strings, and can never start a new line.
+
+### AWAF-MEND: Damaged state is put aside and made again
+**Verification:** test
+
+**Acceptance criteria:**
+- When the saved state is cut short, has wrong bytes in it, or comes from a newer version, awaf moves it to a file with "damaged" and the time in its name, says so in a message, and reads the past week of logs again. Only `awaf watch --forget` deletes it.
+- What was already told is kept in a second small file, replaced whole. After mending, old bursts are not sent again, they are still in the report, and messages that were waiting still go out.
+- Traffic from the time of the last good check on is still checked, up to a day back.
+- It mends once a day at most. If the new state is damaged too, the disk is probably bad: it says so and waits.
+- Only words that DuckDB is known to use for a broken file count as damage. After any other error, such as a full disk, too many open files or a network disk that is away, the file stays as it is. awaf says in a message what the system answered and tries again at the next check.
+
+### AWAF-UNREAD: It says what it could not read
+**Verification:** test
+
+**Acceptance criteria:**
+- `awaf watch` counts log lines and log files it could not read, says so at that check, and puts the total in the daily message.
+- It says once that it leaves out access logs in parquet form, and repeats it in the daily message and the report.
+
+### AWAF-STOP: It stops cleanly, and never runs twice on one folder
+**Verification:** test
+
+**Acceptance criteria:**
+- Ctrl+C, and SIGTERM on Linux, stop `awaf watch` with exit code 0, also in the middle of a check. The saved state opens again afterwards.
+- A second `awaf watch` on the same folder stops at the start with a clear text, also while the first one is still copying its first week of logs.
 
 ### AWAF-NO-IP: No visitor addresses in rules, prompts or messages
 **Verification:** test
@@ -238,8 +338,10 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - User agents and paths go to reviewers JSON-quoted, cut to 160 characters, with control characters escaped.
-- Addresses, emails, phone numbers (9 or more digits) and random codes (12 or more letters and digits) are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
-- Ordinary page names, dates and browser versions reach the reviewers unchanged.
+- Addresses, emails and random codes of 12 or more letters and digits are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
+- So are numbers of 7 or more digits, with or without spaces and dashes, and numbers written like a sort code (20-00-00). A shorter number, from 3 digits up, is blanked when it follows a word for a person or an account, such as `/customer/4821`.
+- A code of 8 to 11 letters and digits that is a whole page part is blanked when it changes often between letters and digits. That finds about half of them.
+- Ordinary page names, dates, years, page numbers, status codes and browser versions reach the reviewers unchanged. So does a number of 6 digits or fewer after any other word.
 - The tool says, before it asks the reviewers, that this does not catch everything.
 
 Whether reviewers can be talked out of an alert is measured in `bench/`, not unit tested.
@@ -374,6 +476,8 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - A call to AWS that is not on the fixed list of read calls is refused before it is sent. The one exception is asking the AI through Amazon Bedrock, and only when the person chose that.
 - `awaf permissions` prints a policy with every call the tool makes and no others, and `docs/START.md` shows the same policy.
+- It also says that `cloudfront:GetDistributionConfig` can read secret headers, that it can be left out, and what awaf then does without it.
+- With `--bucket NAME` or `--log-group NAME`, the policy opens those logs and no others. A name with a `*` in it is refused.
 
 ### AWAF-LOGS: AWS log files become one table
 **Verification:** test
@@ -383,6 +487,22 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - A request in both the firewall and access logs is counted once, matched by its ID, or by time, visitor and page when the IDs differ. A request whose ID is in one log only is matched by time, visitor and page too, so a visitor who sends a made-up ID can't hide that a sign-in failed.
 - Query text, cookies and other headers are never stored.
 - Only whole days are scored.
+
+### AWAF-PROXY: Which address is the visitor's
+**Verification:** test
+
+Behind Cloudflare or CloudFront, every request reaches the firewall from the proxy's address, and the visitor's address is in a header. Anybody can send such a header, so it counts only when the proxy really sent it.
+
+**Acceptance criteria:**
+- A header is believed only when the request came from an address that Cloudflare or CloudFront publishes as its own. The package holds a copy of both lists, with their source and date.
+- From Cloudflare, the visitor is the address in `CF-Connecting-IP`. From CloudFront, it is the last address in `X-Forwarded-For`, which CloudFront adds itself. The ones before it are the visitor's own text.
+- In every other case the visitor is the address that connected. When most requests have an `X-Forwarded-For` that can't be believed, a note says that a proxy may be in front, and that the connecting address is counted.
+- What is in front of a site is what most requests came through on most days. So a flood on one day can't change it.
+- A limit counts the same address in AWS as in the replay:
+  - with no known proxy in front: the address that connected;
+  - behind Cloudflare: `CF-Connecting-IP`, but only when every allowed request came through Cloudflare. A visitor who can go around Cloudflare can write any address there. `awaf watch` keeps checking this, and stops giving limits when it is no longer true;
+  - behind CloudFront: no limit. AWS counts by the first address in `X-Forwarded-For`, which the visitor can choose. The next step is a web ACL on the CloudFront distribution itself, where the visitor's address is the one that connects.
+- A week saved by an older version doesn't say what a limit must count by. If it says that there was a proxy, or if most addresses on most days are Cloudflare's or CloudFront's own, there is no limit. The reason says to run `awaf watch --forget`.
 
 ### AWAF-JA4: Connection fingerprints
 **Verification:** test
@@ -407,7 +527,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 
 **Acceptance criteria:**
 - Each rule and each limit passes Amazon's own definition of a WAF rule, and only counts.
-- The AWS version hits the same requests as the rule that was replayed. That holds for pieces of page names, for the list of sensitive names in any mix of capitals, and for the pages a limit counts.
+- The AWS version hits the same requests as the rule that was replayed. That holds for pieces of page names, for the list of sensitive names in any mix of capitals, and for the pages a limit counts. A limit also counts by the same address (AWAF-PROXY).
 - A percent-encoded name (`%2egit`) is not the plain name (`.git`), in the replay and in AWS.
 - A rule or limit AWS cannot hold is not offered, and the next best one is tried. AWS takes at most 200 characters in a text or a pattern, 5,000 capacity units, spans of 1, 2, 5 or 10 minutes, and limits from 10 requests. The API reference allows patterns of 512 characters, but the quotas page says 200, so 200 is used.
 - A piece of a page name that the replay can't check, because it holds a number or cuts into a name that may hold one, is not offered.
@@ -423,7 +543,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 
 **Acceptance criteria:**
 - The file holds a whole rule group that works on its own. The `rule` block inside it can be pasted into a web ACL. Both only count.
-- Read back, the Terraform code hits the same requests as the JSON.
+- Read back, the Terraform code hits the same requests as the JSON, and a limit counts by the same address.
 - Text from traffic can't end the text it stands in, and can't start a piece of Terraform code.
 - When Terraform can't hold a rule, the `.tf` file says so in plain words and names the JSON file. Nothing is left out silently.
 - Terraform's AWS provider takes three levels of "and", "or" and "not" inside each other, and two inside a limit. A rule is first written with as few levels as possible, and with the same meaning.
@@ -465,6 +585,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - `awaf start` finds the firewall, site and logs, says what it will copy and how big it is, and asks before copying.
 - It also says what the copy can cost at most, at AWS's list price for US East, with the price it used. When the size isn't known, it says the cost isn't known.
 - Before it asks, it says what will be missing from the results and why, such as no access logs.
+- When the firewall hides parts of a request from its logs, awaf only asks to see the parts it reads: the page address, the method, and the headers User-Agent, X-Forwarded-For and CF-Connecting-IP. It never questions hiding anything else, such as cookies, the Authorization header or the query string.
 - A second run copies only what is missing.
 - `awaf start` deletes its working database at the end, also when the run fails. `awaf watch` keeps its own until `--forget`.
 
@@ -473,6 +594,8 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 
 **Acceptance criteria:**
 - Each missing piece (no sign-in, a sign-in program that does not work, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes, a second `awaf watch` on the same folder, a damaged log file) gives a plain sentence and a next step, with no error trace.
+- The next step can be typed as it is: it names the command that was run and the option that is missing. This also holds for an unknown word, Ctrl+C, reviewers that did not finish, and nothing to delete.
+- A call that awaf refuses to make is a bug in awaf, and the message says where to report it.
 - An unexpected error saves a note with the error type and code places only, and no log contents.
 
 ### AWAF-PROOF: Published results come from saved evidence
@@ -521,7 +644,8 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - There are at least 60 final moments, at least 6 of each kind, and each kind says why it is hard. Practice moments are separate, on other days.
 - The final moments are locked by their hash. A changed file is refused.
 - A moment that is never flagged is counted apart from one the reviewers held back.
-- Every old burst is rebuilt from its data. One that is not found again stops the comparison.
+- Every old burst is built again from what was saved: its time, its numbers and its texts. The detector is not asked to find it again, and the output says so. Saved numbers stay, and only new facts are added.
+- An old burst that can't be built again, or could be two different ones, stops the comparison.
 - Old and new answers are turned into a label the same way. The lower of the two old counts is the one to beat.
 - Nothing is asked twice for the same question, and a changed instruction is asked again. A stopped run carries on later, and a result is saved only when every answer is in.
 - `bench/busy.py` asks nothing unless told to.
@@ -535,7 +659,7 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 - Every image it is built from is named with its digest, and every package with its hash. The package itself is installed from its own built wheel.
 - It runs as user 10001. It writes only to `/data` and `/tmp`, so it works with a read-only disk. It has no open port, and starting it needs no shell.
 - Only the files the build needs are sent to it.
-- The health check fails when no check has finished for 30 minutes. A container that has just started gets 3 hours.
+- The health check is `awaf health --running`. It fails when awaf has not gone round for 30 minutes, or for 3 hours when there are days of logs to read (AWAF-HEALTH).
 - Only a pushed version tag publishes the image, after every check in the workflow. It publishes the image that was checked and builds nothing.
 
 ### AWAF-ALWAYS-ON: Always on in AWS, with the rights `awaf permissions` prints
@@ -544,7 +668,10 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 The module is in `deploy/terraform`. The workflow `container.yml` also validates it, runs its own tests against a made-up AWS, and scans it.
 
 **Acceptance criteria:**
-- The task's role holds exactly the actions `awaf permissions` prints, and none that write. `kms:Decrypt` is added only for keys the user names.
+- The task's role holds exactly the actions `awaf permissions --bucket NAME` prints, and none that write. It opens the log buckets the user names and no log group, because the module reads its logs from buckets. `kms:Decrypt` is added only for keys the user names.
 - No action has a `*`. Each `*` as a resource is explained in the module's README, and each skipped check of the scanner has its reason next to it.
 - The message address stays in a secret that the user made. Terraform gets the secret's name and never reads the address.
+- awaf writes its log as JSON lines there, so each burst and its whole rule can be read from the log group.
 - Nothing can connect to the task. It has a read-only disk and runs as the image's user. Its saved state is encrypted, and only the task can connect to it.
+- The saved state and awaf's output use a KMS key of the user's own when they name one, and keys AWS holds when they don't. Naming a key gives no role more rights. The README has the policy the key needs.
+- The module says what its log group holds: every message in full, without visitor addresses.

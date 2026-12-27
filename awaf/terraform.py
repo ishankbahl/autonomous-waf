@@ -90,9 +90,10 @@ def statement(s, left=LEVELS):
         inside = only(body, "Statement") if kind == "NotStatement" else only(body, "Statements")[0]
         return [(LOGIC[kind], [("statement", statement(x, left - 1)) for x in inside])]
     if kind == "RateBasedStatement" and left == LEVELS:
-        most, span, by = only(body, "Limit", "EvaluationWindowSec", "AggregateKeyType", maybe=("ScopeDownStatement",))
+        most, span, by = only(body, "Limit", "EvaluationWindowSec", "AggregateKeyType", maybe=("ScopeDownStatement", "ForwardedIPConfig"))
+        header = [("forwarded_ip_config", named({"HeaderName": "header_name", "FallbackBehavior": "fallback_behavior"}, body["ForwardedIPConfig"]))] if "ForwardedIPConfig" in body else []
         scope = [("scope_down_statement", statement(body["ScopeDownStatement"], left - 1))] if "ScopeDownStatement" in body else []
-        return [("rate_based_statement", [("limit", most), ("evaluation_window_sec", span), ("aggregate_key_type", by), *scope])]
+        return [("rate_based_statement", [("limit", most), ("evaluation_window_sec", span), ("aggregate_key_type", by), *header, *scope])]
     if kind == "AsnMatchStatement":
         return [("asn_match_statement", [("asn_list", tuple(only(body, "AsnList")[0]))])]
     if kind not in LEAVES:

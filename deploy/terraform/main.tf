@@ -8,10 +8,11 @@ locals {
 }
 
 resource "aws_cloudwatch_log_group" "output" {
-  # checkov:skip=CKV_AWS_158:Always encrypted with a key AWS holds. A key of your own costs more, and awaf prints counts here, not log lines.
-  # checkov:skip=CKV_AWS_338:Kept 30 days unless you ask for more. This is the tool's own output, not your WAF logs.
+  # checkov:skip=CKV_AWS_158:Always encrypted, with a key AWS holds unless you name your own in kms_key_arn. A key of your own costs more.
+  # checkov:skip=CKV_AWS_338:Kept 30 days unless you ask for more. It holds what awaf prints, with every message in full, and not your WAF logs.
   name              = local.log_group
   retention_in_days = var.log_retention_days
+  kms_key_id        = var.kms_key_arn
   tags              = var.tags
 }
 
@@ -57,7 +58,7 @@ resource "aws_ecs_task_definition" "awaf" {
     name      = "awaf"
     image     = var.image
     essential = true
-    command   = concat(["watch", "--yes", "--no-ai", "--firewall", var.web_acl_arn], var.site == null ? [] : ["--site", var.site])
+    command   = concat(["watch", "--yes", "--no-ai", "--firewall", var.web_acl_arn], var.site == null ? [] : ["--site", var.site], ["--log", var.log_form])
 
     user                   = "10001:10001"
     privileged             = false
@@ -73,7 +74,7 @@ resource "aws_ecs_task_definition" "awaf" {
     ]
 
     healthCheck = {
-      command     = ["CMD", "/opt/awaf/bin/python", "-I", "/opt/awaf/health.py"]
+      command     = ["CMD", "/opt/awaf/bin/awaf", "health", "--running"]
       interval    = 300
       timeout     = 20
       retries     = 3

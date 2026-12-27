@@ -4,6 +4,7 @@ import re
 from . import model, report, review, run
 
 PARTS = 5
+ASKED = 3
 # Endings of files that are not also the ending of a website, so no chat app makes a link of them.
 FILES = "php|html?|js|css|aspx?|jsp|json|xml|txt|png|jpe?g|gif|svg|ico|env|git|sql|bak|cgi|woff2?|pdf|csv"
 NO_AI = "No AI checked this, so it may be normal traffic."
@@ -36,21 +37,22 @@ def checked(said):
     if not said:
         return [NO_AI]
     if said["label"] == review.NOT_REVIEWED:
-        return [f"The AI could not check this one ({unlinked(said.get('why') or 'no reason given')}), so it may be normal traffic."]
+        return [f"The AI could not check this one ({unlinked(said.get('why') or 'no reason given')}), so it may be normal traffic. Look at the report before you act."]
     level = f", severity {said['severity']}" if said["severity"] in model.ALERT else ""
     return [f"The AI reviewers say: {said['label']}{level}."] + ([unlinked(said["words"])] if said["words"] else []) + [f"- {unlinked(r)}" for r in said["reasons"][:3]]
 
 
-def rule(item, folder):
+def rule(item, folder, logged=None):
     a = item["alert"]
     if not a.advice:
-        return f"The {'limit' if a.older and a.older.limit else 'rule'} from burst {item['older']} counts this too." if item["older"] else f"No safe rule or limit. {report.no_advice(a)}"
+        return f"The {'limit' if a.older and a.older.limit else 'rule'} from burst {item['older']} counts this too." if item["older"] else " ".join(filter(None, ["No safe rule or limit.", report.no_advice(a), item.get("no_limit")]))
     if a.rule:
         what = f"A rule that would count this traffic: {'; '.join(report.spoken(a.rule, seen))}."
     else:
         on = report.spoken(a.limit.on, seen)
         what = " ".join(filter(None, [f"A limit that would count this traffic: {report.most(a.limit)}{', only where ' + '; '.join(on) if on else ''}.", report.outside(a.limit, seen)]))
-    return f"{what} {report.tried(a)} To paste it into AWS WAF: {folder / 'rules' / item['name']}.json"
+    where = f"The rule to paste into AWS WAF is in the log of awaf, in the finding {logged}, and in the file" if logged else "To paste it into AWS WAF:"
+    return f"{what} {report.tried(a)} {where} {folder / 'rules' / item['name']}.json"
 
 
 # A burst that belongs to a longer attack says so first, with the newest parts.
@@ -65,7 +67,7 @@ def continues(alert):
     ]
 
 
-def burst(item, site, folder, now):
+def burst(item, site, folder, now, logged=None):
     f, said, words = item["alert"].flag, item["review"], item["summary"]["visitor_text"]
     sure = bool(said) and said["label"] == "likely attack"
     start, end, span = report.begins(f), report.ends(f), report.length(review.lasted(f))
@@ -74,7 +76,7 @@ def burst(item, site, folder, now):
         f"{start:%A %d %B, %H:%M} to {end:%H:%M}{f' on {end:%A}' if f.since and end.date() != start.date() else ''} UTC, {report.count(f.facts['clients'], 'visitor')}. What stood out: {about(f)}.",
         *continues(item["alert"]), *report.reasons(f), *checked(said),
         f"Pages asked for most: {most(words['pages'][:3])}", f"Browser name used most: {most(words['browser_names'][:1])}",
-        rule(item, folder), f"Nothing was blocked. The full report: {folder / 'report.html'} (burst {item['n']})",
+        rule(item, folder, logged), f"Nothing was blocked. The full report: {folder / 'report.html'} (burst {item['n']})",
     ]
     return message("burst", item["name"], title, lines, site, now, said["severity"] if sure else "medium", sure)
 
@@ -89,7 +91,15 @@ def more(items, since, site, folder, now):
 
 def brief(item):
     f, said = item["alert"].flag, item["review"]
-    return f"burst {item['n']} at {f.window:%d %b %H:%M} UTC, {f.n:,} requests, {about(f)}" + (f" ({said['label']})" if said else "")
+    return f"burst {item['n']} at {report.begins(f):%d %b %H:%M} UTC, {f.n:,} requests, {about(f)}" + (f" ({said['label']})" if said else "")
+
+
+def ask(items):
+    lines = [f"Is this yours? {report.copied(i, f', starting at {report.begins(i['alert'].flag):%d %b %H:%M} UTC')} (burst {i['n']})." for i in items[:ASKED]]
+    if more := [str(i["n"]) for i in items[ASKED:]]:
+        lines.append(f"{report.count(len(more), 'more burst')} {'looks' if len(more) == 1 else 'look'} like this: {', '.join(more)}.")
+    one = "this isn't" if len(items) == 1 else "one of these isn't"
+    return [*lines, f"If {one} a tool that you or a partner runs, somebody may be copying your site. In the report, open \"What was asked for\" under the burst: it shows the pages and the browser name, and says which file has the address."]
 
 
 def started(site, folder, now, at, ai):
@@ -105,8 +115,10 @@ def started(site, folder, now, at, ai):
 def daily(x, site, folder, now):
     sent, held, small = x["sent"], x["held"], x.get("small", [])
     lines = [f"Read {x['requests']:,} new requests since the last daily message. {report.count(sent, 'burst')} sent." if sent else f"Read {x['requests']:,} new requests since the last daily message. {'No attacks to report.' if held else 'Nothing was sent.' if small else 'No new unusual bursts.'}"]
+    if x.get("yours"):
+        lines += ask(x["yours"])
     if held:
-        lines.append(f"{report.count(len(held), 'unusual burst')} not confirmed by the AI, so not sent: " + "; ".join(held[:10]) + ("; and more" if len(held) > 10 else "") + ". They are at the end of the report.")
+        lines.append(f"{report.count(len(held), 'unusual burst')} not confirmed by the AI, so not sent: " + "; ".join(held[:10]) + ("; and more" if len(held) > 10 else "") + ". See the end of the report.")
     if small:
         lines.append(f"{report.count(len(small), 'small burst')} with no safe rule or limit, so not sent: " + "; ".join(small[:10]) + ("; and more" if len(small) > 10 else "") + ". See the end of the report.")
     lines += x["lines"] + [f"The report: {folder / 'report.html'}"]

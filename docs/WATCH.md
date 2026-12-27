@@ -15,7 +15,7 @@ A message for each burst says what happened, how serious it is, and which rule o
 
 With [the AI check](AI.md) on, you get a message when the reviewers confirm an attack. If the AI fails, takes too long, or has checked 50 bursts that day, the message still goes out, marked "not confirmed", so a broken AI check can't hide an attack. With the AI check off, you get a message for every burst except the small ones, also marked "not confirmed". A small burst has under 50 requests and no safe rule or limit.
 
-Once a day, a message says that awaf is still watching, how much it read, and which bursts were small or not confirmed. If this message doesn't come, `awaf watch` isn't running. PagerDuty doesn't get it, because it would page someone every day.
+Once a day, a message says that awaf is still watching, how much it read, and which bursts were small or not confirmed. When a few addresses read many of your pages, it asks "Is this yours?", because only you know if that was a tool of yours or of a partner. If this message doesn't come, `awaf watch` isn't running. PagerDuty doesn't get it, because it would page someone every day.
 
 When something is wrong, such as no new logs, an AWS sign-in that ran out or a full disk, you get a message, and one more when it is fixed. Where it can, awaf goes on watching with what still works.
 
@@ -35,6 +35,7 @@ On a server nobody is there to answer questions:
 
 - `awaf watch --yes` copies the logs without asking.
 - `awaf watch --once` checks one time and stops, for use with a scheduler. It ends with exit code 1 if something was wrong, and 0 if not.
+- For several firewalls or AWS accounts, a health check for your monitoring and logs as JSON, use [a settings file](SETTINGS.md).
 - For the AI check, add `--ai` and use the Claude API with a key. Claude plans are meant for one person's normal use.
 
 Set the places for messages in the environment, so that no password is typed or saved:
@@ -50,9 +51,9 @@ Set the places for messages in the environment, so that no password is typed or 
 
 ## What it keeps
 
-awaf keeps a week of logs in `awaf-data`, with your visitors' addresses in them. `awaf watch --forget` deletes them. Run it from the folder where you started `awaf watch`. If awaf says that the kept logs are damaged, delete them the same way and start again.
+awaf keeps a week of logs in `awaf-data`, with your visitors' addresses in them. `awaf watch --forget` deletes them. Run it from the folder where you started `awaf watch`. If that file is ever damaged, awaf puts it aside, tells you, and reads the week again.
 
-The messages hold the same kind of summary that the AI check gets. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them. Anyone who can read that Slack channel or mailbox can read the rest.
+The messages hold the same kind of summary that the AI check gets. Visitor addresses, emails, account and phone numbers and random codes are blanked out where awaf can recognize them ([what it misses](AI.md#what-it-sends)). Anyone who can read that Slack channel or mailbox can read the rest.
 
 If you type the secret addresses and passwords into `awaf alerts`, they are saved in the `.awaf` folder in your home folder, in a file that only you can read. awaf never prints them.
 

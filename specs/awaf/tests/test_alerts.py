@@ -8,12 +8,13 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from email import policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 from conftest import TOOL_TLS, fast_visitors, small_visitor, tls_scan
 from test_report import build
 
-from awaf import alerts, cli, places
+from awaf import alerts, cli, places, report
 from awaf.messages import Stop
 from awaf.review import Verdict
 
@@ -22,6 +23,7 @@ SITE = "shop.example"
 SLACK_SECRET, WEB_SECRET, KEY = "T000/B000/secretslack", "secretweb", "0123456789abcdef0123456789abcdef"
 SURE = Verdict("likely attack", "high", words="A program looks for old pages. It is at evil.example.", answers={})
 NOT_SURE = Verdict("likely normal")
+UNCLEAR = Verdict("unclear", "medium", 0.6)
 FAILED = Verdict("not reviewed", why="the daily limit of 50 AI checks is used up")
 HOSTILE = "Bad/1 <!channel> <https://evil.example|click> @here *bold* www.evil.example 203.0.113.77 eve@evil.example"
 
@@ -121,7 +123,7 @@ def test_a_confirmed_burst_says_what_why_how_serious_and_what_the_rule_would_hit
     assert "Nothing was blocked." in text and str(tmp_path / "report.html") in text
 
 
-@pytest.mark.parametrize("verdict,words", [(None, "No AI checked this"), (FAILED, "The AI could not check this one (the daily limit of 50 AI checks is used up)")])
+@pytest.mark.parametrize("verdict,words", [(None, "No AI checked this"), (FAILED, "The AI could not check this one (the daily limit of 50 AI checks is used up), so it may be normal traffic. Look at the report before you act.")])
 def test_a_burst_the_ai_did_not_check_is_marked_as_not_confirmed(tmp_path, verdict, words):
     m = one(tmp_path, verdict=verdict)
     assert "not confirmed" in m["title"] and (m["severity"], m["confirmed"]) == ("medium", False)
@@ -151,6 +153,57 @@ def test_the_daily_message_lists_what_the_ai_did_not_confirm(tmp_path):
     text = "\n".join(m["lines"])
     assert m["title"] == f"Still watching {SITE}" and "Read 34,567 new requests" in text and "No attacks to report" in text
     assert "1 unusual burst not confirmed by the AI" in text and "burst 1 at 08 Jan 05:00 UTC, 120 requests" in text and "(likely normal)" in text
+
+
+def copier(tmp_path, verdict=UNCLEAR, clients=1, status=200):
+    """The burst of a program that reads 120 different pages."""
+    r, _ = build(tmp_path, tls_scan("copier/1", TOOL_TLS, clients=clients, path=lambda i: f"/book/{i}", status=status), ai=lambda con, alert: verdict)
+    [item] = r.items
+    return item
+
+
+def asked(tmp_path, items):
+    m = alerts.daily({"requests": 900, "sent": 0, "held": [alerts.brief(i) for i in items], "yours": items, "lines": [], "open": []}, SITE, tmp_path, NOW)
+    return m["lines"]
+
+
+# Traces: AWAF-CONFIRM, AWAF-NO-IP
+def test_the_daily_message_asks_the_owner_about_an_address_that_only_reads(tmp_path):
+    item = copier(tmp_path)
+    assert report.yours(item)
+    first, question, then, held, _ = asked(tmp_path, [item])
+    assert question == "Is this yours? 1 IP address read 120 different pages in 10 minutes, starting at 08 Jan 05:00 UTC, and most of them worked (burst 1)."
+    assert "somebody may be copying your site" in then and "What was asked for" in then
+    assert "not confirmed by the AI" in held
+    assert "99.9." not in str(question + then + held)
+
+
+# Traces: AWAF-CONFIRM
+def test_the_daily_message_asks_about_three_bursts_and_names_the_rest(tmp_path):
+    item = copier(tmp_path, clients=4)
+    lines = asked(tmp_path, [item | {"n": n} for n in range(1, 6)])
+    assert [line[-10:] for line in lines if line.startswith("Is this yours? 4 IP addresses read 120 different pages")] == ["(burst 1).", "(burst 2).", "(burst 3)."]
+    assert "2 more bursts look like this: 4, 5." in lines and str(lines).count("copying your site") == 1
+    assert "1 more burst looks like this: 4." in asked(tmp_path, [item | {"n": n} for n in range(1, 5)])
+
+
+# Traces: AWAF-CONFIRM, AWAF-RESTART
+def test_the_owner_is_only_asked_about_unclear_bursts_that_only_read(tmp_path):
+    assert not report.yours(copier(tmp_path / "normal", NOT_SURE))
+    assert not report.yours(copier(tmp_path / "failed", status=404))
+    item = copier(tmp_path / "old")
+    saved = json.loads((Path(__file__).parent / "saved_by_0_2_0.json").read_text("utf-8"))
+    reads = saved["summary"] | {"different_visitors": 1, "share_that_failed": 0.0}
+    assert report.yours(item) and not report.yours(item | {"summary": reads}) and not report.yours(item | {"review": None})
+
+
+# Traces: AWAF-ALERT
+def test_the_daily_message_gives_a_slow_burst_the_start_time_of_the_report(tmp_path):
+    item = copier(tmp_path)
+    a = item["alert"]
+    slow = item | {"alert": replace(a, flag=replace(a.flag, since=a.flag.window - timedelta(hours=3)))}
+    _, question, _, held, _ = asked(tmp_path, [slow])
+    assert "in 3 hours, starting at 08 Jan 02:00 UTC" in question and "burst 1 at 08 Jan 02:00 UTC" in held
 
 
 def test_slack_and_webhook_get_the_message(web, tmp_path):
@@ -278,6 +331,14 @@ def test_a_wrong_address_is_not_saved_and_a_place_can_be_removed(monkeypatch, ca
     assert SLACK_SECRET not in shown and WEB_SECRET not in shown
 
 
+# Traces: AWAF-MESSAGES
+@pytest.mark.parametrize("args", [["alerts", "foo"], ["alerts", "--tset"], ["health", "foo"], ["watch", "foo"]], ids=" ".join)
+def test_a_mistyped_word_is_named_and_does_not_crash(args, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(args)
+    assert stop.value.code == 2 and args[1] in capsys.readouterr().err
+
+
 def test_the_test_command_tells_which_place_failed(web, monkeypatch, capsys):
     monkeypatch.setenv("AWAF_WEBHOOK_URL", web.url + WEB_SECRET)
     assert cli.main(["alerts", "--test"]) == 0
@@ -290,7 +351,8 @@ def test_the_test_command_tells_which_place_failed(web, monkeypatch, capsys):
 def test_no_place_and_no_terminal_say_what_to_do(monkeypatch, capsys):
     monkeypatch.setattr(places.sys.stdin, "isatty", lambda: False, raising=False)
     assert cli.main(["alerts", "--test"]) == 1 and cli.main(["alerts"]) == 1
-    assert "awaf alerts" in "".join(capsys.readouterr())
+    said = "".join(capsys.readouterr())
+    assert "awaf alerts" in said and "docs/WATCH.md" in said and "README" not in said
 
 
 @pytest.mark.skipif("os.name == 'nt'", reason="Windows keeps the home folder private in another way")

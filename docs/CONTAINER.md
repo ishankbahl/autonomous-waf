@@ -46,18 +46,40 @@ This needs an AWS server (EC2) with a role. `docker run --rm awaf permissions` p
 
 `--yes` answers yes to the question about copying the past week of logs, which hold your visitors' addresses. They stay in the volume `awaf-data`.
 
+For several firewalls, or to keep all of this in one file, use [a settings file](SETTINGS.md). Leave `data` and `out` out of it, because the container already has its own place for them. Then the last two lines are:
+
+```sh
+     -v "$PWD/awaf.toml:/etc/awaf.toml:ro" -e AWAF_SETTINGS=/etc/awaf.toml \
+     awaf watch --yes
+```
+
 ## Check it
 
 ```sh
 docker logs awaf
 docker inspect -f '{{.State.Health.Status}}' awaf
+docker exec awaf /opt/awaf/bin/awaf health
 docker cp awaf:/data/awaf-live ./awaf-live
 ```
 
 - The log says `read ... new requests` every five minutes.
-- The health is `healthy` while checks finish. It turns `unhealthy` about 45 minutes after they stop. Docker shows this but doesn't restart the container for it. ECS does.
+- The health is `healthy` while awaf goes round. When a round hangs, it turns `unhealthy` about 45 minutes after the last round ended, or after the start if it was the first round.
+- A round that has days of logs to read may take 3 hours, so there it turns `unhealthy` after about 3 hours and 15 minutes. This is the copy of the past week, and the first round after a start when awaf never read the logs before or last read them more than a day ago. With 45 minutes, a busy site could be restarted again and again before it has caught up.
+- Docker shows `unhealthy` but doesn't restart the container for it. ECS does. An AWS sign-in that ran out does not make it `unhealthy`, because a restart can't mend that. awaf sends a message about it.
+- Keep the volume on a disk that has file locks. On a network disk without them the health is always `unhealthy`, and ECS would start awaf again and again.
+- `awaf health` says for each firewall if its logs are still read, with [an exit code](SETTINGS.md#is-it-still-working) for your monitoring.
 - The last line copies the report and the rule files to your computer.
 - awaf sends one message a day even when nothing happens. If it doesn't come, awaf isn't running.
+
+## Get the rule out without opening the container
+
+A message has the main facts, and a webhook message has the whole rule too. The log can have it as well. Add `--log json` after `watch`, and each burst becomes one line in the log, with its rule, the reasons and how the rule would have done on the days before:
+
+```sh
+docker logs awaf 2>&1 | grep '"event": "finding"'
+```
+
+[Findings as JSON lines](FINDINGS.md) says what each field means. The lines hold no visitor addresses.
 
 ## Stop it
 
@@ -66,4 +88,4 @@ docker stop awaf
 docker rm awaf
 ```
 
-After `docker stop` alone, `docker start awaf` goes on where it stopped. To delete the kept logs too, run `docker volume rm awaf-data` at the end.
+awaf stops cleanly within a few seconds, or finishes what it is writing first. After `docker stop` alone, `docker start awaf` goes on where it stopped. To delete the kept logs too, run `docker volume rm awaf-data` at the end.

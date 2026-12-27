@@ -80,7 +80,8 @@ def test_spreadsheet_does_not_run_visitor_text(tmp_path):
 
 def test_new_fingerprint_gets_a_warning(tmp_path):
     _, page = build(tmp_path, tls_scan(CHROME.format(140), TOOL_TLS))
-    assert "never seen here in the days before" in page
+    assert "never seen here in the days before" in page and "It can be an attacker's program, but a new browser version or a new app looks the same." in page
+    assert "probably the attacker" not in page
 
 
 def test_without_status_it_does_not_claim_a_comparison(tmp_path):
@@ -155,6 +156,15 @@ def test_ai_answers_are_shown_but_change_no_rule(tmp_path):
     says = lambda con, a: Verdict("likely normal", "low", 0.1, {"attack": {"reason": "<i>calm</i>"}, "business": None})
     r, page = build(tmp_path, tls_scan("x/1", TOOL_TLS), ai=says)
     assert "likely normal" in page and "&lt;i&gt;calm" in page and r.items[0]["aws"]
+
+
+# Traces: AWAF-CONFIRM
+def test_the_report_asks_the_owner_about_a_burst_that_only_reads(tmp_path):
+    rows = tls_scan("copier/1", TOOL_TLS, clients=1, path=lambda i: f"/book/{i}", status=200)
+    page = {label: build(tmp_path / label, rows, ai=lambda con, a, label=label: Verdict(label, "medium", 0.6))[1] for label in ("unclear", "likely normal")}
+    question = "<b>Is this yours?</b> 1 IP address read 120 different pages in 10 minutes, and most of them worked."
+    assert question in page["unclear"] and "somebody may be copying your site" in page["unclear"]
+    assert "Is this yours?" not in page["likely normal"]
 
 
 # Traces: AWAF-CONFIRM

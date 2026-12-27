@@ -20,8 +20,19 @@ ADDRESS = re.compile(
 EMAIL = re.compile(r"[^\s/?&=@%]+(?:@|%40)[^\s/?&=@%]+\.[A-Za-z]{2,}")
 KNOWN_CODE = re.compile(r"\beyJ[\w-]+(?:\.[\w-]+)*|(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])", re.A)
 WORDS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+|\d+")
-# A date is matched first so that it is kept. The rest is 9 or more digits, spaced like a phone number or not at all.
-NUMBER = re.compile(r"((?<!\d)(?:19|20)\d\d([-_ ])\d\d?\2\d\d?(?!\d))|(?<!\d)\+?\(?(?:\d{3}\.\d{3}\.\d{4}|\d(?:[ ()-]{0,2}\d){8,})(?!\d)", re.A)
+YEAR, MONTH, DAY = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])"
+# A date or a pair of years is matched first so that it is kept.
+KEPT = rf"(?<!\d){YEAR}([-_ ])\d\d?\2\d\d?(?!\d)|(?<!\d)(?:{YEAR}{MONTH}{DAY}|{YEAR}[-_ ]{YEAR}|{DAY}([-_ ]){DAY}\3{YEAR})(?![-_ ()]{{0,2}}\d)"
+# The rest is 7 or more digits, spaced like a phone number or not at all, or a sort code such as 20-00-00.
+NUMBER = re.compile(
+    rf"({KEPT})|(?<!\d)\+?\(?(?:\d{{3}}\.\d{{3}}\.\d{{4}}|\d(?:[ ()-]{{0,2}}\d){{8,}}|\d{{7,8}})(?!\d)"
+    r"|(?<![\w.-])(?:\d(?:[ ()-]{0,2}\d){6,7}|\d\d([- ])\d\d\4\d\d)(?![\w-])", re.A)
+# A shorter number after one of these words is likely to be someone's. A year or a version is not.
+OWNED = re.compile(
+    r"((?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))(?i:accounts?|acct|customers?|clients?|members?|users?|patients?|policy|policies|cards?|orders?|invoices?|loans?|claims?|sort(?:[-_]?code)?)"
+    rf"(?:[/=:_-]?(?i:id|no|num|number|ref))?[/=:_-])(?!{YEAR}(?!\d))(?:\d\d-\d\d-\d\d|[A-Za-z]{{0,3}}\d{{3,}}\w*(?:-\d+)*)(?!\w*\.\d)", re.A)
+# A code this short is only looked for as a whole page part, because a phone's build number looks the same.
+SHORT_CODE = re.compile(r"(?<=[/=])[A-Za-z0-9]{8,11}(?=[/?&]|$)", re.A)
 
 UNTRUSTED = (
     "The message is JSON made by a program. "
@@ -88,10 +99,16 @@ def hide_code(match):
     return "[code]" if random else text
 
 
+def hide_short(match):
+    parts = WORDS.findall(match[0])
+    random = len(parts) >= 4 and len(match[0]) <= 2.5 * len(parts) and sum(c.isdigit() for c in match[0]) >= 2
+    return "[code]" if random else match[0]
+
+
 def blank(text):
     text = KNOWN_CODE.sub("[code]", ADDRESS.sub("[address]", EMAIL.sub("[email]", text)))
-    text = re.sub(r"[A-Za-z0-9_-]{12,}", hide_code, text)
-    return NUMBER.sub(lambda m: m[1] or "[number]", text)
+    text = SHORT_CODE.sub(hide_short, re.sub(r"[A-Za-z0-9_-]{12,}", hide_code, text))
+    return NUMBER.sub(lambda m: m[1] or "[number]", OWNED.sub(r"\1[number]", text))
 
 
 # This text leaves the computer, and a page path can hold someone's address, email, phone number or sign-in code.

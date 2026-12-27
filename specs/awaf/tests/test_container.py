@@ -2,21 +2,18 @@
 import json
 import pathlib
 import re
-import sys
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from awaf import aws_setup
+from awaf import aws_setup, cli, health, lock
 
 ROOT = pathlib.Path(__file__).parents[3]
-sys.path.insert(0, str(ROOT / "deploy"))
-import health
-
 DOCKERFILE = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 WORKFLOW = (ROOT / ".github" / "workflows" / "container.yml").read_text(encoding="utf-8")
 MODULE = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "deploy" / "terraform").glob("*.tf")}
 CODE = {name: re.sub(r"^\s*#.*$", "", text, flags=re.M) for name, text in MODULE.items()}
-MINUTE, HOUR = 60, 3600
+MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
 
 
 def steps(text):
@@ -72,7 +69,7 @@ def test_the_container_runs_as_an_ordinary_user_without_a_shell():
     assert json.loads(last("VOLUME")) == ["/data", "/tmp"]
     for word in ("ENTRYPOINT", "CMD"):
         assert json.loads(last(word))
-    assert json.loads(last("HEALTHCHECK").partition(" CMD ")[2])[0] == "/opt/awaf/bin/python"
+    assert json.loads(last("HEALTHCHECK").partition(" CMD ")[2]) == [*json.loads(last("ENTRYPOINT")), "health", "--running"]
     assert "EXPOSE" not in DOCKERFILE
 
 
@@ -92,17 +89,32 @@ def test_the_image_gets_every_file_the_package_is_built_from():
         assert (ROOT / name).exists() and name in copied, name
 
 
-# Traces: AWAF-CONTAINER
-@pytest.mark.parametrize("report, running, wrong", [
-    (4 * MINUTE, 9 * HOUR, None),
-    (29 * MINUTE, 9 * HOUR, None),
-    (31 * MINUTE, 9 * HOUR, "the last check was 31 minutes ago"),
-    (None, 2 * HOUR, None),
-    (None, 4 * HOUR, "no check has finished yet"),
-    (5 * HOUR, 1 * HOUR, None),
+# Traces: AWAF-CONTAINER, AWAF-HEALTH
+@pytest.mark.parametrize("state, last_round, held, code", [
+    ("ok", 4 * MINUTE, True, 0),
+    ("ok", 29 * MINUTE, True, 0),
+    ("ok", 31 * MINUTE, True, 6),
+    ("ok", 4 * MINUTE, False, 6),
+    ("setting up", 2 * HOUR, True, 0),
+    ("setting up", 4 * HOUR, True, 6),
+    ("mending", 2 * HOUR, True, 0),
+    ("first check since the start", 1 * HOUR, True, 0),
+    ("first check since the start", 4 * HOUR, True, 6),
+    (None, None, False, 4),
 ])
-def test_the_health_check_notices_when_the_checks_stop(report, running, wrong):
-    assert health.problem(report, running) == wrong
+def test_the_health_check_notices_when_the_checks_stop(state, last_round, held, code, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "awaf-data" / "shop"
+    if state:
+        folder.mkdir(parents=True)
+        note = {"state": "ok", "starting": True} if state.startswith("first") else {"state": state}
+        health.write(folder, note | {"alive": f"{datetime.now(UTC).replace(tzinfo=None) - last_round:%Y-%m-%dT%H:%M:%S}"})
+    running = held and lock.take(folder)
+    try:
+        assert cli.main(json.loads(last("HEALTHCHECK").partition(" CMD ")[2])[1:]) == code
+    finally:
+        if running:
+            running.close()
 
 
 # Traces: AWAF-CONTAINER
@@ -118,10 +130,10 @@ def test_only_a_version_tag_publishes_and_it_publishes_what_was_checked():
 
 
 # Traces: AWAF-ALWAYS-ON
-def test_the_role_holds_exactly_what_awaf_permissions_prints():
+def test_the_role_holds_exactly_what_awaf_permissions_prints_for_logs_in_buckets():
     policies = {n: body for text in CODE.values() for n, body in blocks(text, "aws_iam_role_policy").items() if "aws_iam_role.task.id" in body}
     assert set(policies) == {"read", "log_keys"}
-    printed = [a for s in aws_setup.policy()["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])]
+    printed = [a for s in aws_setup.policy(buckets=["aws-waf-logs-shop"])["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])]
     assert sorted(actions(policies["read"])) == sorted(printed)
     assert all(re.match("(Get|List|Describe|Filter)[A-Z]", a.partition(":")[2]) for a in actions(policies["read"]))
     assert actions(policies["log_keys"]) == ["kms:Decrypt"]
@@ -177,3 +189,14 @@ def test_nothing_can_connect_to_the_task_and_its_disk_is_locked():
     assert set(re.findall(r"\b(?:uid|gid|owner_uid|owner_gid)\s*=\s*(\d+)", everything)) == set(user.split(":"))
     check = json.loads(last("HEALTHCHECK").partition(" CMD ")[2])
     assert json.dumps(["CMD", *check]) in everything
+
+
+# Traces: AWAF-TERRAFORM, AWAF-FINDINGS
+def test_the_task_runs_a_command_awaf_knows_and_logs_every_finding():
+    words = re.search(r"\bcommand\s*=\s*concat\((.*)\)\n", CODE["main.tf"])[1]
+    default = re.search(r'variable "log_form" \{.*?default\s*=\s*"(\w+)"', CODE["variables.tf"], re.S)[1]
+    values = {"var.web_acl_arn": '"shop"', "var.site": '"shop.example.com"', "var.log_form": f'"{default}"'}
+    for name, value in values.items():
+        words = words.replace(name, value)
+    args = cli.parser().parse_args(re.findall(r'"([^"]*)"', words.replace('"shop.example.com" == null ? [] : ', "")))
+    assert (args.command, args.yes, args.no_ai, args.firewall, args.site, args.log) == ("watch", True, True, "shop", "shop.example.com", "json")

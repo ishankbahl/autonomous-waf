@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import json
+import os
 import pathlib
 import platform
 import re
@@ -13,13 +14,13 @@ import traceback
 import webbrowser
 from datetime import UTC, timedelta
 
-from awaf import __version__
-from awaf.messages import Stop
+from awaf import __version__, settings
+from awaf.messages import PROJECT, Stop
 
 AI_TELLS = "For each burst, except small ones that get no message, a summary goes to {}: the most common page paths, browser names, methods and status codes, the time, and counts. If it looks like part of a longer attack, the times and counts of the earlier bursts go too. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
 AI_SENDS = AI_TELLS.format("Anthropic")
 AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst."
-AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To keep the questions in your own AWS account instead, start again with --bedrock and an AWS region."
+AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To send it to AWS instead of Anthropic, start again with --bedrock and an AWS region."
 AI_WAYS = [("claude_code", "Yes, through the Claude Code on this computer (recommended)"), ("ai", "Yes, through the Claude API, which bills you"), ("no_ai", "No, send nothing to anyone")]
 AI_OFF = "The AI check is off, so nobody confirms the bursts. Add --claude-code, --ai or --bedrock REGION to turn it on."
 
@@ -125,7 +126,7 @@ def finish(logs, args, demo=False, ai=None):
     from awaf import aws_rules, report, run
     page = report.Report(logs, args.out, demo=demo, ai=ai)
     say(f"The logs have {logs.facts['requests']:,} requests. Checking {'the last day' if logs.days == 1 else f'the last {logs.days} days'} of them..." + (" This can take several minutes." if logs.facts["requests"] > 2_000_000 else ""))
-    run.run(logs.con, logs.first_day, logs.days, on_alert=page.add, fits=aws_rules.fits, on_day=progress("Days checked"))
+    run.run(logs.con, logs.first_day, logs.days, on_alert=page.add, fits=aws_rules.fits_for(logs.facts), on_day=progress("Days checked"))
     path = pathlib.Path(page.write()).resolve()
     ruled, limited, small = sum(bool(i["alert"].rule) for i in page.items), sum(bool(i["alert"].limit) for i in page.items), sum(report.small(i) for i in page.items)
     say()
@@ -136,6 +137,8 @@ def finish(logs, args, demo=False, ai=None):
         say("Not confirmed: no AI looked at them, so some may be normal traffic.")
     for why, n in (ai.failed if ai else {}).items():
         say(f"The AI reviewers did not finish {n} of them: {why}.")
+    if ai and ai.failed:
+        say("Next: Run the same command again, or use `--no-ai` to leave the AI out.")
     say(f"Report: {path}")
     if not args.no_open:
         webbrowser.open(path.as_uri())
@@ -171,14 +174,14 @@ def database(folder):
     return str(path)
 
 
-def confirm(plan, folder, yes):
+def confirm(plan, folder, args):
     from awaf import aws_setup
     for n in aws_setup.known_gaps(plan):
         say(f"\n{n['what']} {n['next']}")
     while True:
         say()
         say(aws_setup.describe(plan, folder))
-        if yes:
+        if args.yes:
             return
         try:
             answer = typed("Copy them? Type y, n, or a smaller number of days: ").lower()
@@ -191,14 +194,14 @@ def confirm(plan, folder, yes):
         elif answer.isdigit():
             say(f"Pick a number from 4 to {len(plan.days) - 1}.")
         elif answer in ("n", "no", ""):
-            raise Stop("copy_said_no")
+            raise Stop("copy_said_no", command=args.command)
 
 
-def log_folder(typed):
+def log_folder(args):
     # Windows passes "C:\My logs\" with the closing quote mark still on the end.
-    folder = pathlib.Path(typed.rstrip('"'))
+    folder = pathlib.Path(args.folder.rstrip('"'))
     if not folder.is_dir():
-        raise Stop("file_not_folder" if folder.is_file() else "no_folder", folder=folder)
+        raise Stop("file_not_folder" if folder.is_file() else "no_folder", folder=folder, command=args.command)
     return folder
 
 
@@ -206,7 +209,7 @@ def start(args):
     from awaf import aws_logs
     began, plan, where = time.monotonic(), None, pathlib.Path(args.data)
     if args.folder:
-        folder, notes = log_folder(args.folder), []
+        folder, notes = log_folder(args), []
         where, ai = where / "folder", choose_ai(args)
     else:
         from awaf import aws_setup
@@ -220,7 +223,7 @@ def start(args):
         plan = aws_setup.make_plan(aws, account, firewall, args.days, args.site)
         where = where / folder_name(firewall.name)
         folder, notes = where / "logs", plan.notes
-        confirm(plan, folder.resolve(), args.yes)
+        confirm(plan, folder.resolve(), args)
         aws_setup.copy(aws, plan, folder, progress("Copying"))
     say("Reading the logs. A busy site can take several minutes.")
     path, logs = database(where), None
@@ -248,7 +251,7 @@ def copied_logs(data):
 
 def follow_rules(args):
     from awaf import aws_logs, follow, run
-    folder = log_folder(args.folder) if args.folder else copied_logs(args.data)
+    folder = log_folder(args) if args.folder else copied_logs(args.data)
     say("Reading the logs. A busy site can take several minutes.")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
         logs = aws_logs.load(folder, str(pathlib.Path(place) / "awaf.duckdb"), args.site, rules=True)
@@ -264,29 +267,55 @@ def folder_name(text):
     return re.sub(r"[^\w-]", "_", text)
 
 
-def open_watched(path):
-    from awaf import kept
+def open_watched(path, args=None):
+    from awaf import kept, limits
     try:
-        return kept.reopen(path, path.parent / "new")
+        return kept.reopen(path, path.parent / "new", *limits.chosen(getattr(args, "memory", None), getattr(args, "threads", None)))
     except Stop as stop:
         if stop.name != "file_in_use":
             raise
         raise Stop("watch_running", name=path.parent.name) from None
 
 
-def watched(args):
+# After damage only the small file with what was told may be left to go on with. A file that was put aside also has visitor addresses.
+GO_ON = ("watch.duckdb", "told.json")
+ALL_KEPT = (*GO_ON, "watch.duckdb.wal", "health.json", "watch.damaged-*", "told.damaged-*")
+
+
+def kept_files(folder, names=ALL_KEPT):
+    return [p for name in names for p in folder.glob(name) if p.is_file()]
+
+
+def watched(args, names=GO_ON):
+    """The saved logs to go on with, or with other names to delete."""
+    if getattr(args, "state", None):
+        return pathlib.Path(args.state).resolve() / "watch.duckdb"
     top = pathlib.Path(args.data)
-    found = [top / folder_name(args.firewall) / "watch.duckdb"] if args.firewall else sorted(top.glob("*/watch.duckdb"))
-    found = [p.resolve() for p in found if p.is_file()]
+    folders = [top / folder_name(firewall_name(args.firewall))] if args.firewall else sorted(p for p in top.glob("*") if p.is_dir())
+    found = [(p / "watch.duckdb").resolve() for p in folders if kept_files(p, names)]
     if len(found) > 1:
         raise Stop("many_watched", names=", ".join(p.parent.name for p in found))
     return found[0] if found else None
+
+
+def firewall_name(typed):
+    return typed.split("/")[2] if typed.startswith("arn:") and typed.count("/") >= 2 else typed
 
 
 def delete_watched(path):
     path.unlink(missing_ok=True)
     path.with_name(path.name + ".wal").unlink(missing_ok=True)
     shutil.rmtree(path.parent / "new", ignore_errors=True)
+
+
+def delete_copies(folder):
+    for kind in ("waf", "access"):
+        for copy in (folder / kind).glob("*.gz*"):
+            copy.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            (folder / kind).rmdir()
+    with contextlib.suppress(OSError):
+        folder.rmdir()
 
 
 def chosen_ai(args):
@@ -298,16 +327,22 @@ def chosen_way(way, bedrock=(None, None, None), profile=None):
     return argparse.Namespace(claude_code=way == "claude_code", ai=way == "ai", no_ai=way == "no_ai", bedrock=way == "bedrock" and region, bedrock_model=model, bedrock_account=account, profile=profile)
 
 
-def set_up(args):
-    from awaf import aws_logs, aws_setup, kept
+def set_up(args, keep=None):
+    from awaf import aws_logs, aws_setup, kept, limits
     from awaf import watch as live
-    ai, ask, began = choose_ai(args), asker(args.yes), live.utc_now()
+    again = bool(keep and keep.old)
+    # What is watched for months is never a guess, so --yes only answers the question about copying.
+    ai, ask, began = None if again else choose_ai(args), live.never if args.yes or args.settings else asker(False), live.utc_now()
     say("Looking at your AWS account. This only reads.")
     aws, account = aws_setup.sign_in(args.profile, ask)
     firewall = aws_setup.pick_firewall(aws_setup.firewalls(aws, account), args.firewall, ask)
-    path = (pathlib.Path(args.data) / folder_name(firewall.name) / "watch.duckdb").resolve()
+    if getattr(args, "account", None) not in (None, account):
+        raise Stop("wrong_account", now=account, account=args.account)
+    path = watched(args) if getattr(args, "state", None) else (pathlib.Path(args.data) / folder_name(firewall.name) / "watch.duckdb").resolve()
+    if keep:
+        keep.hold(path.parent)
     if path.is_file():
-        if k := open_watched(path):
+        if k := keep.open(path) if keep else open_watched(path, args):
             have = k.get("firewall")
             k.con.close()
             if have != firewall.arn:
@@ -319,21 +354,25 @@ def set_up(args):
     plan = aws_setup.make_plan(aws, account, firewall, live.FETCH_DAYS, args.site, today=until.date())
     folder = path.parent / "logs"
     say(f"\nTo know what is normal, awaf watch needs the past week of logs. It keeps that week, with your visitors' addresses, in\n  {path}\nuntil you run `awaf watch --forget`.")
-    confirm(plan, folder, args.yes)
-    aws_setup.copy(aws, plan, folder, progress("Copying"))
+    confirm(plan, folder, args)
+    if keep:
+        keep.busy()
+    aws_setup.copy(aws, plan, folder, progress("Copying"), keep and keep.meanwhile)
     say("Reading the logs. A busy site can take several minutes.")
-    logs = None
+    logs, (memory, threads) = None, limits.chosen(args.memory, args.threads)
     try:
-        logs = aws_logs.load(folder, str(path), args.site, notes=plan.notes, until=until)
+        logs = aws_logs.load(folder, str(path), args.site, memory, threads, plan.notes, until)
         repeats = any(source.group for source in plan.sources)
         names = {f.name for f in plan.files}
         if repeats:
             names |= {name for _, name in aws_setup.ten_minutes([until.date() - timedelta(days=1)], began.replace(tzinfo=UTC))}
         profile = aws.session.profile_name
-        kept.begin(logs, until=until, start=began.replace(minute=began.minute // 10 * 10, second=0, microsecond=0),
+        made = kept.begin(logs, until=until, start=began.replace(minute=began.minute // 10 * 10, second=0, microsecond=0),
                    names=sorted(names), repeats=repeats, firewall=firewall.arn, account=account,
                    profile=None if profile == "default" else profile, asked=args.site, ai=chosen_ai(args) or "no_ai",
                    next_daily=began + timedelta(days=1), longest_gap=live.longest_gap(logs.con), tidied=until.date().isoformat())
+        if keep:
+            keep.give_back(made)
     except BaseException:
         if logs:
             logs.con.close()
@@ -345,20 +384,25 @@ def set_up(args):
     return path, ai
 
 
-def watch(args):
-    from awaf import aws_logs, places
+def prepare(args, keep):
+    """Everything one firewall needs before its first check. Gives back its watcher."""
+    from awaf import aws_logs, places, service
     from awaf import watch as live
-    if args.forget:
-        return forget(args)
-    there = places.chosen()
+    there = keep.places()
     path = watched(args)
-    k = open_watched(path) if path else None
+    if path:
+        keep.hold(path.parent)
+    k = keep.open(path) if path and path.is_file() else None
     if k:
         # The questions stay in the account this watcher was set up with.
-        args.profile, args.bedrock_account = args.profile or k.get("profile"), k.get("account")
+        args.profile, args.bedrock_account = service.profile(args, k.get("profile")), k.get("account")
         try:
+            check_same(args, k)
             ai = ai_reviewer(args)
         except Stop as stop:
+            if stop.name in ("other_site", "wrong_account"):
+                k.con.close()
+                raise
             # Attacks still have to be looked for, so this is said and tried again at the next burst.
             ai = None
             say(f"{stop}\n\nWatching goes on. Until this is fixed, bursts are sent without the AI check.\n")
@@ -368,8 +412,9 @@ def watch(args):
     else:
         if path:
             delete_watched(path)
-        path, ai = set_up(args)
-        k = open_watched(path)
+            args = keep.as_before(args)
+        path, ai = set_up(args, keep)
+        k = keep.open(path)
     try:
         site = k.get("site")
         if args.site and args.site not in (site, aws_logs.short_site(site), k.get("asked")):
@@ -377,50 +422,83 @@ def watch(args):
         way = chosen_ai(args) or k.get("ai")
         out = pathlib.Path(args.out or k.get("out") or "awaf-live").resolve()
         asked = [args.bedrock, args.bedrock_model, args.bedrock_account] if args.bedrock else k.get("bedrock", [None] * 3)
-        k.set(ai=way, bedrock=asked, out=str(out), profile=args.profile or k.get("profile"))
-        login = live.Login(k.get("profile"), k.get("account"), k.get("firewall"))
+        k.set(ai=way, bedrock=asked, out=str(out), profile=service.profile(args, k.get("profile")))
+        login, hooks = live.Login(k.get("profile"), k.get("account"), k.get("firewall")), keep.hooks(k)
     finally:
         k.con.close()
     if way != "no_ai" and not ai:
         ai = live.Later(lambda: ai_reviewer(chosen_way(way, asked, login.profile), told=True))
-    say(f"\nWatching {aws_logs.short_site(site)}. The report is {out / 'report.html'}")
+    say(f"\nWatching {keep.label or aws_logs.short_site(site)}. The report is {out / 'report.html'}")
     if there:
         say("Messages go to: " + ", ".join(places.NAMES[place] for place in there))
     else:
-        say("No place to send messages is set up yet, so bursts only show here and in the report. To set one up, run `awaf alerts` in another window.")
+        say("No place to send messages is set up yet, so bursts only show here and in the report. " + ("To set one up, add it under [messages] in the settings file." if args.settings else "To set one up, run `awaf alerts` in another window."))
     if way == "no_ai":
         say(AI_OFF)
-    watcher = live.Watcher(lambda: open_watched(path), login, path.parent, out, places.chosen, ai, say=say, on_error=save_error)
-    try:
-        if args.once:
-            return 0 if watcher.once() else 1
-        say("It checks every 5 minutes, for as long as this window is open and the computer is awake. Press Ctrl+C to stop.")
-        watcher.loop()
-    except KeyboardInterrupt:
-        say("\nStopped. To go on from here, run `awaf watch` again.")
-        return 0
-    finally:
-        watcher.kept.con.close()
+    return live.Watcher(lambda: keep.open(path), login, path.parent, out, keep.places, ai, say=say, on_error=save_error, **hooks)
+
+
+def check_same(args, kept):
+    arn, account = kept.get("firewall"), kept.get("account")
+    typed = args.firewall if args.settings or (args.firewall or "").startswith("arn:") else None
+    if typed and typed not in (arn, firewall_name(arn)) and not typed.startswith(f"{firewall_name(arn)} ("):
+        raise Stop("other_site", have=arn, site=typed)
+    if getattr(args, "account", None) not in (None, account):
+        raise Stop("wrong_account", now=args.account, account=account)
+
+
+def watch(args):
+    from awaf import health, service
+    health.named(args)
+    if args.forget:
+        return forget(args)
+    return service.watch(args, prepare, open_watched, say, save_error)
 
 
 def forget(args):
-    path = watched(args)
-    if not path:
-        say("Nothing is being watched from this folder, so there is nothing to delete.")
+    from awaf import lock
+    if args.settings:
+        jobs = settings.jobs(args, settings.load(args.settings))
+        if len(jobs) > 1:
+            raise Stop("many_watched", names=", ".join(job.name for job in jobs))
+        args = jobs[0]
+    path = watched(args, ALL_KEPT)
+    if not path or not kept_files(path.parent):
+        say("Nothing is being watched from this folder, so there is nothing to delete. If you started `awaf watch` elsewhere, run this there or add `--data FOLDER`.")
+        for logs in sorted(p for p in ([path.parent / "logs"] if path else pathlib.Path(args.data).glob("*/logs")) if p.is_dir()):
+            say(f"{logs.resolve()} holds copied logs with visitor addresses. Delete that folder when you no longer need it.")
         return
-    out = None
+    held = lock.take(path.parent)
+    if not held:
+        raise Stop("watch_running", name=path.parent.name)
+    out = args.out if args.settings else None
     try:
-        if k := open_watched(path):
+        if k := open_watched(path) if path.is_file() else None:
             out = k.get("out")
             k.con.close()
     except Stop as stop:
-        if stop.name not in ("kept_damaged", "kept_no_space"):
+        if stop.name not in ("kept_damaged", "kept_newer", "kept_no_space", "kept_not_opened"):
             raise
+    finally:
+        held.close()
     delete_watched(path)
+    delete_copies(path.parent / "logs")
+    for old in kept_files(path.parent):
+        old.unlink(missing_ok=True)
     say(f"Deleted the kept logs in {path.parent}.")
     if out and pathlib.Path(out).is_dir():
         say(f"The report in {out} also has visitor addresses in it. Delete that folder too when you no longer need it.")
     say("The places for messages are kept. To change them, run `awaf alerts`.")
+
+
+def check_settings(args):
+    for line in settings.described(settings.load(args.file), os.environ):
+        say(line)
+
+
+def show_health(args):
+    from awaf import health
+    return health.run(health.named(args), say)
 
 
 def alerts(args):
@@ -445,18 +523,20 @@ def questions(args):
     asked.as_sent(args, "attack", {})
     bursts = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
-        logs = aws_logs.load(log_folder(args.folder), str(pathlib.Path(place) / "awaf.duckdb"), args.site) if args.folder else sample.load()
+        logs = aws_logs.load(log_folder(args), str(pathlib.Path(place) / "awaf.duckdb"), args.site) if args.folder else sample.load()
         with contextlib.closing(logs.con):
-            run.run(logs.con, logs.first_day, logs.days, on_alert=lambda con, alert: bursts.append(asked.collect(con, alert)), fits=aws_rules.fits)
+            run.run(logs.con, logs.first_day, logs.days, on_alert=lambda con, alert: bursts.append(asked.collect(con, alert)), fits=aws_rules.fits_for(logs.facts))
     asked.show(args, bursts, say)
 
 
 def permissions(args):
     from awaf import aws_setup
-    print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n"
-          "Put the name of the bucket with your access logs where it says YOUR-ACCESS-LOG-BUCKET.\n"
-          "If a bucket uses its own KMS key, kms:Decrypt on that key is needed too.\n", file=sys.stderr, flush=True)
-    policy = aws_setup.policy()
+    names = "It opens only the logs you named.\n" if args.bucket or args.log_group else "Put the name of the bucket with your access logs where it says YOUR-ACCESS-LOG-BUCKET.\n"
+    print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n" + names +
+          "If a bucket uses its own KMS key, kms:Decrypt on that key is needed too.\n"
+          "cloudfront:GetDistributionConfig can read a CloudFront site's whole setup, including any secret headers it sends to your servers. awaf only uses the log settings from it. "
+          "You can leave it out. `awaf start` then skips the access logs and finds less, and `awaf watch` reports that it cannot read them.\n", file=sys.stderr, flush=True)
+    policy = aws_setup.policy(args.bucket, args.log_group)
     if args.bedrock:
         from awaf import bedrock
         print("The parts about Bedrock let it ask one Claude model. That costs money, but changes nothing.\n", file=sys.stderr, flush=True)
@@ -468,6 +548,18 @@ def days(text):
     if not text.isdigit() or not 4 <= int(text) <= 90:
         raise argparse.ArgumentTypeError("pick a number from 4 to 90")
     return int(text)
+
+
+def bucket(text):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", text):
+        raise argparse.ArgumentTypeError("give the bucket's name only, without s3:// or *")
+    return text
+
+
+def log_group(text):
+    if not re.fullmatch(r"aws-waf-logs-[\w./#-]{1,499}", text, re.A):
+        raise argparse.ArgumentTypeError("give the log group's full name, without *. It starts with aws-waf-logs-")
+    return text
 
 
 def burst(text):
@@ -495,7 +587,7 @@ def ai_options():
     ask.add_argument("--claude-code", action="store_true", help="ask three AI reviewers about each burst, through the Claude Code on this computer")
     ask.add_argument("--ai", action="store_true", help="the same, through the Claude API, which bills you")
     ask.add_argument("--no-ai", action="store_true", help="do not ask any AI")
-    bedrock_options(options, ask, "the same, through Amazon Bedrock in your own AWS account and this region, which bills you")
+    bedrock_options(options, ask, "the same, through Amazon Bedrock, which sends them to AWS and bills your AWS account")
     return options
 
 
@@ -532,16 +624,34 @@ def parser():
     live.add_argument("--profile", metavar="NAME", help="the AWS profile to sign in with")
     live.add_argument("--firewall", metavar="NAME", help="the web ACL to watch")
     live.add_argument("--site", metavar="NAME", help="the site to watch, when the web ACL protects several")
-    live.add_argument("--data", default="awaf-data", metavar="FOLDER", help="where to keep the past week of logs (default: awaf-data)")
+    live.add_argument("--settings", metavar="FILE", help="a settings file, for several firewalls or a server (or set AWAF_SETTINGS)")
+    live.add_argument("--data", default=settings.Default("awaf-data"), metavar="FOLDER", help="where to keep the past week of logs (default: awaf-data)")
     live.add_argument("--out", metavar="FOLDER", help="where to put the report (default: awaf-live)")
     live.add_argument("--yes", action="store_true", help="copy the past week of logs without asking first")
     live.add_argument("--once", action="store_true", help="check once and stop, for running it from a scheduler")
     live.add_argument("--forget", action="store_true", help="delete the kept week of logs")
-    live.set_defaults(run=watch)
+    live.add_argument("--memory", type=settings.option(settings.memory), metavar="SIZE", help="the most memory for the database, such as 2GB (default: half of what there is, at most 4GB)")
+    live.add_argument("--threads", type=settings.option(settings.threads), metavar="N", help="how many processor threads the database may use (default: at most 4)")
+    live.add_argument("--log", choices=("text", "json"), help="json writes one JSON object on each line")
+    live.add_argument("--findings", metavar="FILE", help="add each burst to this file as a JSON line (docs/FINDINGS.md)")
+    live.add_argument("--metrics", metavar="FILE", help="write numbers for Prometheus to this file after each check")
+    live.set_defaults(run=watch, own=live)
+
+    check = commands.add_parser("settings", help="check a settings file for `awaf watch`, without signing in to AWS")
+    check.add_argument("file", metavar="FILE", help="the settings file to check")
+    check.set_defaults(run=check_settings, own=check)
+
+    fit = commands.add_parser("health", help="say if `awaf watch` still reads your logs, with an exit code for a monitor")
+    fit.add_argument("--settings", metavar="FILE", help="the settings file `awaf watch` uses (or set AWAF_SETTINGS)")
+    fit.add_argument("--data", default=settings.Default("awaf-data"), metavar="FOLDER", help="the folder `awaf watch` keeps its logs in (default: awaf-data)")
+    fit.add_argument("--firewall", metavar="NAME", help="only look at this one")
+    fit.add_argument("--late", type=settings.option(settings.minutes), default=30, metavar="MINUTES", help="how old the last good check may be (default: 30)")
+    fit.add_argument("--running", action="store_true", help="only ask if `awaf watch` itself still works, for a container check")
+    fit.set_defaults(run=show_health, own=fit)
 
     tell = commands.add_parser("alerts", help="choose where `awaf watch` sends its messages")
     tell.add_argument("--test", action="store_true", help="send a test message to every place that is set up")
-    tell.set_defaults(run=alerts)
+    tell.set_defaults(run=alerts, own=tell)
 
     see = commands.add_parser("questions", help="print exactly what the AI reviewers would be sent, and send nothing")
     see.add_argument("folder", nargs="?", metavar="FOLDER", help="a folder of log files you already have (leave out for the built-in sample)")
@@ -554,6 +664,8 @@ def parser():
     see.set_defaults(run=questions, own=see)
 
     allow = commands.add_parser("permissions", help="print the read-only AWS policy that `awaf start` and `awaf watch` need")
+    allow.add_argument("--bucket", metavar="NAME", type=bucket, action="append", default=[], help="open only this bucket with firewall or access logs. Repeat it for each bucket")
+    allow.add_argument("--log-group", metavar="NAME", type=log_group, action="append", default=[], help="open only this CloudWatch log group with firewall logs. Repeat it for each group")
     bedrock_options(allow, allow, "add the permission to ask the AI through Amazon Bedrock in this region")
     allow.set_defaults(run=permissions, own=allow)
     return top
@@ -578,7 +690,7 @@ def main(argv=None):
     args, extra = top.parse_known_args(argv)
     wrong = [x for x in extra if x.startswith("-")]
     if wrong or extra and not getattr(args, "folder", None):
-        (args.own if args.command else top).error(f"unrecognized arguments: {' '.join(wrong or extra)}")
+        (args.own if args.command else top).error(f"unrecognized arguments: {' '.join(wrong or extra)}\nNext: run `awaf {f'{args.command} ' if args.command else ''}--help` to see what fits.")
     if not args.command:
         top.print_help()
         say("\nTo see what it does, run: awaf demo")
@@ -592,10 +704,10 @@ def main(argv=None):
     except Stop as stop:
         say(f"\n{stop}")
     except KeyboardInterrupt:
-        say("\nStopped.")
+        say("\nStopped. Nothing was changed in AWS. Run the same command to start again.")
     except Exception as error:  # noqa: BLE001 - a person must never see a raw error
         file = save_error(error)
-        then = f"send {file} to whoever gave you this tool. It has no log contents in it." if file else "check that the disk has free space and that you can write in this folder, then try again."
+        then = f"this is a bug in awaf. Read {file} (it has no log contents in it), then add it to a new issue: {PROJECT}/issues" if file else "check that the disk has free space and that you can write in this folder, then try again."
         say(f"\nSomething went wrong that this tool did not expect ({type(error).__name__}).\nNext: {then}")
     return 1
 

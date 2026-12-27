@@ -83,7 +83,7 @@ def test_the_program_gets_the_question_whole_and_has_no_tools(program):
     for role in review.PROMPTS:
         asked = json.loads((home / f"asked-{role}.json").read_text())
         args = asked["args"]
-        assert args[args.index("--tools") + 1] == "" and {"--safe-mode", "--strict-mcp-config"} <= set(args)
+        assert args[args.index("--tools") + 1] == "" and {"--safe-mode", "--strict-mcp-config", "--no-session-persistence"} <= set(args)
         assert args[args.index("--system-prompt") + 1] == review.PROMPTS[role]
         assert json.loads(args[args.index("--json-schema") + 1]) == review.schema(role)
         # Text typed by visitors goes in as the message, never on the command line.

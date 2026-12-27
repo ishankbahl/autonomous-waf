@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 
+from awaf import proxies
 from awaf.rules import Limit, Rule
 
 # The API takes patterns of up to 512 characters, but the AWS WAF quotas page allows only 200.
@@ -128,6 +129,8 @@ def limit_statement(limit):
     if limit.outside:
         scope.append({"NotStatement": {"Statement": any_of(["$", *(re.escape(s[1:]) for s in limit.outside)], "^/(?:", ")")}})
     what = {"Limit": limit.most, "EvaluationWindowSec": limit.minutes * 60, "AggregateKeyType": "IP"}
+    if limit.header:
+        what |= {"AggregateKeyType": "FORWARDED_IP", "ForwardedIPConfig": {"HeaderName": limit.header, "FallbackBehavior": "NO_MATCH"}}
     return {"RateBasedStatement": what | ({"ScopeDownStatement": either(scope, "AndStatement")} if scope else {})}
 
 
@@ -153,6 +156,11 @@ def fits(advice):
         return units(of(advice)) <= MAX_UNITS
     except DoesNotFit:
         return False
+
+
+# A limit fits only when AWS can count by the address that the replay counted.
+def fits_for(facts):
+    return fits if proxies.key(facts) else lambda advice: not isinstance(advice, Limit) and fits(advice)
 
 
 def count_only(name, what, priority=0):

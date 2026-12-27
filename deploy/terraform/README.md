@@ -7,9 +7,9 @@ Why Fargate: the checks need Python, a few GB of memory and saved state, and the
 ## What it makes
 
 - One ECS service with one task. It runs as an ordinary user, its own disk is read-only, it has no extra Linux rights, and it has no open port. It can connect out on port 443 only, and to its own storage.
-- Two roles. The task's own role holds the actions that `awaf permissions` prints and nothing else. The other role is only used by ECS to start the task: it pulls the image, reads the one secret, and writes awaf's output.
+- Two roles. The task's own role holds the actions that `awaf permissions --bucket NAME` prints for your log buckets, and nothing else. The other role is only used by ECS to start the task: it pulls the image, reads the one secret, and writes awaf's output.
 - An encrypted EFS file system for what awaf remembers between restarts. Only this task can connect to it.
-- A log group with awaf's output, kept for 30 days unless you change it.
+- A log group with awaf's output, kept for 30 days unless you change it. It holds every message in full: which pages and browser names a burst used, and the advice. It holds no visitor addresses and no log lines.
 
 ## Before you start
 
@@ -52,7 +52,18 @@ The first start copies about a week of logs, so give it time. Then:
 aws logs tail /awaf/awaf --follow
 ```
 
-You should see `read ... new requests` every five minutes, and one message a day even when nothing happens. If the daily message stops, awaf isn't running. ECS restarts the task by itself about 45 minutes after the checks stop. A task that has just started gets 3 hours for its first check.
+Every line is one JSON object. You should see one with `"event": "check"` every five minutes, and get one message a day even when nothing happens. If the daily message stops, awaf isn't running. ECS restarts the task by itself about 45 minutes after awaf stops going round. Copying the first week, and the first check after more than a day without reading the logs, may take up to 3 hours before it does that. For plain lines instead, set `log_form = "text"`.
+
+## Get a rule out
+
+Nothing can connect to the task, so awaf writes each burst to its output, with the whole rule. This shows the ones of the last day:
+
+```sh
+aws logs filter-log-events --log-group-name /awaf/awaf --filter-pattern '{ $.event = "finding" }' \
+  --start-time $(( ($(date +%s) - 86400) * 1000 )) --query 'events[].message' --output text
+```
+
+The field `rule` is what the AWS WAF console takes in its JSON editor. It only counts. [Findings as JSON lines](../../docs/FINDINGS.md) explains the rest. A webhook message has the same object under `finding`. For the report as a page, run `awaf start` on your own computer.
 
 ## What it costs
 
@@ -83,11 +94,52 @@ No action has a `*`. These have `*` as the resource, because AWS's [list of acti
 
 Everything else is limited to your web ACL, your log buckets, or your own account. The file system's policy names `*` as who may connect, and then only allows connections through awaf's own access point, encrypted, from inside your network. The firewall rule around it only lets the awaf task in.
 
+## Use a key of your own
+
+AWS always encrypts the saved state and awaf's output, with keys that AWS holds. To use a KMS key of your own, set `kms_key_arn` to the full ARN of a symmetric key in the same region. Do it before the first `terraform apply` if you can: naming or changing the key later deletes the saved state, and awaf then reads about a week of logs again. The log group uses the new key only for what is written from then on.
+
+The key's own policy has to allow this:
+
+- Whoever runs Terraform needs `kms:DescribeKey`, `kms:CreateGrant`, `kms:Decrypt` and `kms:GenerateDataKeyWithoutPlaintext`. The policy AWS gives a new key lets your account's administrators do this.
+- CloudWatch Logs, and the role that writes awaf's output, need the two statements below. Change the region, the account, and `awaf` if you set another `name`.
+- Everyone who reads awaf's output needs the same rights as in the second statement.
+
+```json
+[
+  {
+    "Effect": "Allow",
+    "Principal": { "Service": "logs.us-east-1.amazonaws.com" },
+    "Action": ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:Describe*"],
+    "Resource": "*",
+    "Condition": {
+      "ArnEquals": { "kms:EncryptionContext:aws:logs:arn": "arn:aws:logs:us-east-1:123456789012:log-group:/awaf/awaf" }
+    }
+  },
+  {
+    "Effect": "Allow",
+    "Principal": { "AWS": "*" },
+    "Action": ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:Describe*"],
+    "Resource": "*",
+    "Condition": {
+      "StringEquals": {
+        "kms:ViaService": "logs.us-east-1.amazonaws.com",
+        "aws:PrincipalArn": "arn:aws:iam::123456789012:role/awaf-start"
+      }
+    }
+  }
+]
+```
+
+In a key's policy, `"Resource": "*"` means this key only. The second statement names the role in its condition, because the role doesn't exist yet the first time.
+
+If the key is turned off or deleted, awaf can't read its state and nobody can read its output. With `keep_state = false`, the copied logs are on the task's own disk, which always uses a key AWS holds. The rights are from AWS's pages on [CloudWatch Logs](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html) and [EFS](https://docs.aws.amazon.com/efs/latest/ug/EFSKMS.html), read on 2026-12-27. We have not tried them on a real AWS account.
+
 ## Good to know
 
-- **The saved state is on a network disk.** The database awaf uses, DuckDB, [advises against that](https://duckdb.org/docs/2.0/guides/performance/environment) for files it writes to. One task at a time uses the file, and the old task stops before a new one starts. This has not been tried on a real AWS account. If the state is ever damaged, awaf stops and its output says so. Give it a new disk, and it reads about a week of logs again: `terraform apply -replace='module.awaf.aws_efs_file_system.state[0]'`. To do without the network disk, set `keep_state = false`. Every restart then reads the week again, and says nothing about a burst that happened while it was down.
-- **The report and the rule files stay inside.** The message has the main facts. For the full report and the rule, run `awaf start` on your own computer.
-- **Code 137 means it ran out of memory.** Raise `memory`.
+- **The saved state is on a network disk.** The database awaf uses, DuckDB, [advises against that](https://duckdb.org/docs/2.0/guides/performance/environment) for files it writes to. One task at a time uses the file, and the old task stops before a new one starts. This has not been tried on a real AWS account. If the state is ever damaged, awaf puts the file aside, says so in a message, reads the past week again and goes on. The damaged file stays on the disk, which costs a little. If it happens twice in a day, use a new disk: `terraform apply -replace='module.awaf.aws_efs_file_system.state[0]'`. To do without the network disk, set `keep_state = false`. Every restart then reads the week again, and says nothing about a burst that happened while it was down.
+- **The log group holds findings.** They have no visitor addresses, but they name pages of your site and how your rules work. Decide who may read the group.
+- **Code 137 means it ran out of memory.** Raise `memory`. awaf gives its database half of what the task has.
+- **One module watches one web ACL.** Use the module once for each. The [settings file](../../docs/SETTINGS.md) for several is for a server or Docker.
 - **Anyone who can read secrets or ECS tasks in your account** may be able to see the message address or the output. The module doesn't change who that is.
 - **Change something, such as the image:** edit, then `terraform apply` again. There is a gap of a few minutes while the task restarts. No logs are missed, because they wait in the bucket.
 
@@ -110,5 +162,7 @@ aws ecr delete-repository --repository-name awaf --force
 
 - `access_log_bucket`: lets awaf see more of each request than the WAF logs hold.
 - `log_kms_key_arns`: needed when a log bucket is encrypted with a key of your own.
+- `kms_key_arn`: encrypts the saved state and awaf's output with [a key of your own](#use-a-key-of-your-own).
 - `webhook_kind = "slack"`: when the address is a Slack one.
+- `log_form = "text"`: plain lines instead of JSON, without the rules in them.
 - `assign_public_ip = false`: for subnets with a NAT gateway.

@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import duckdb
 
-from awaf import aws_rules, good_bots, store
+from awaf import aws_rules, good_bots, proxies, store
 from awaf.messages import Stop, note
 
 MIN_HISTORY = 3
@@ -168,8 +168,8 @@ def key(field):
     return f"coalesce(nullif(regexp_extract({field}, 'Root=([^;]+)', 1), ''), {field})"
 
 
-def header(name):
-    return f"list_filter(httpRequest.headers, lambda h: lower(h.name) = '{name}')[1].value"
+def header(name, which=1):
+    return f"list_filter(httpRequest.headers, lambda h: lower(h.name) = '{name}')[{which}].value"
 
 
 def did(source, how, ended="FALSE"):
@@ -189,13 +189,12 @@ def rules_sql():
 # With `rules`, the table also says which of our rules matched each request.
 def read_waf(con, files, joined=(), table="waf", kind="TABLE", rules=False):
     more, also = (f", did {DID}, limits VARCHAR[]", f", {rules_sql()}") if rules else ("", "")
-    con.execute(f"CREATE OR REPLACE {kind} {table} (ts TIMESTAMP, action VARCHAR, source VARCHAR, site VARCHAR, ip VARCHAR, id VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, ja4 VARCHAR, forwarded VARCHAR, behind BOOLEAN, verified BOOLEAN, asn BIGINT{more})")
+    con.execute(f"CREATE OR REPLACE {kind} {table} (ts TIMESTAMP, action VARCHAR, source VARCHAR, site VARCHAR, ip VARCHAR, id VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, ja4 VARCHAR, via STRUCT(name VARCHAR, visitor VARCHAR), verified BOOLEAN, asn BIGINT{more})")
     for group, shape in ((files, "newline_delimited"), (joined, "unstructured")):
         for paths, pack in packs(group):
             con.execute(f"""INSERT INTO {table} SELECT try(epoch_ms("timestamp")), action, httpSourceName, coalesce(httpSourceId, '-'), httpRequest.clientIp, httpRequest.requestId, {header('user-agent')},
                 httpRequest.httpMethod, split_part(httpRequest.uri, '?', 1), nullif(nullif(ja4Fingerprint, ''), '-'),
-                coalesce({header('cf-connecting-ip')}, trim(string_split({header('x-forwarded-for')}, ',')[-1])),
-                {header('x-amz-cf-id')} IS NOT NULL OR {header('cf-connecting-ip')} IS NOT NULL,
+                {proxies.via('httpRequest.clientIp', header('cf-connecting-ip'), header('x-forwarded-for', -1))},
                 coalesce(list_has_any(list_transform(labels, lambda l: l.name), ['awswaf:managed:aws:bot-control:bot:verified', 'awswaf:managed:aws:bot-control:bot:web_bot_auth:verified']), FALSE),
                 nullif(try_cast(coalesce(clientAsn, httpRequest.clientAsn) AS BIGINT), 0){also}
                 FROM read_json(?, format='{shape}', compression='{pack}', columns={WAF_COLUMNS | RULE_COLUMNS if rules else WAF_COLUMNS}, ignore_errors={'true' if shape == 'newline_delimited' else 'false'})""", [paths])
@@ -299,17 +298,17 @@ def full_days(con, table):
     return start, end, far
 
 
-def visits_sql(table, proxy, more="", which="action = 'ALLOW'"):
-    client = "coalesce(nullif(forwarded, ''), ip)" if proxy else "ip"
-    own = "NULL::VARCHAR AS ja4, verified, NULL::BIGINT AS asn" if proxy else "ja4, verified, asn"
+def visits_sql(table, front, more="", which="action = 'ALLOW'"):
+    client = proxies.client(front)
+    own = "ja4, verified, asn" if client == "ip" else "NULL::VARCHAR AS ja4, verified, NULL::BIGINT AS asn"
     return f"SELECT ts, ip, {key('id')} AS id, {client} AS client, ua, method, path, {own}{more} FROM {table} WHERE site = ? AND {which} AND ip IS NOT NULL"
 
 
 # Keeps the requests that our rules matched, and the days on which our limits were in place. A request that a later call brings again is kept once.
-def keep_matched(con, table, site, proxy):
+def keep_matched(con, table, site, front):
     con.execute("CREATE TABLE IF NOT EXISTS limits_seen (rule VARCHAR, day DATE, PRIMARY KEY (rule, day))")
     con.execute(f"INSERT OR IGNORE INTO limits_seen SELECT DISTINCT unnest(limits), ts::DATE FROM {table} WHERE site = ?", [site])
-    select = visits_sql(table, proxy, ", 0 AS status, \"action\" = 'ALLOW' AS through, unnest(did) AS d", "len(did) > 0")
+    select = visits_sql(table, front, ", 0 AS status, \"action\" = 'ALLOW' AS through, unnest(did) AS d", "len(did) > 0")
     con.execute("CREATE TABLE IF NOT EXISTS matched (rule VARCHAR, how VARCHAR, ended BOOLEAN, through BOOLEAN, ts TIMESTAMP, id VARCHAR, client VARCHAR, ua VARCHAR, tmpl VARCHAR, good_bot BOOLEAN)")
     con.execute(f"""INSERT INTO matched SELECT d.rule, d.how, d.ended, through, ts, id, client, ua, tmpl, good_bot FROM ({store.finish(select, ", id, d, through", good_bot=f"(verified OR {good_bots.sql()})")}) n
         WHERE NOT EXISTS (FROM matched m WHERE m.ts = n.ts AND m.id IS NOT DISTINCT FROM n.id AND m.client = n.client AND m.rule = n.d.rule)""", [site])
@@ -372,12 +371,13 @@ def prepare(con, folder, found, site, notes, until=None, rules=False):
             raise Stop("wrong_shape", place=folder)
         chosen, names = pick_site(con, "waf", site)
         stopped = con.execute("SELECT count(*) FROM waf WHERE site = ? AND action <> 'ALLOW'", [chosen]).fetchone()[0]
-        source, behind = con.execute("SELECT mode(source), avg(behind::INT) > 0.5 FROM waf WHERE site = ?", [chosen]).fetchone()
-        proxy = bool(behind) and source != "CF"
-        con.execute(f"CREATE OR REPLACE TABLE visits AS {visits_sql('waf', proxy)}", [chosen])
+        front = proxies.in_front(con, "waf", chosen)
+        proxy = front in proxies.RANGES
+        con.execute(f"CREATE OR REPLACE TABLE visits AS {visits_sql('waf', front)}", [chosen])
         if rules:
-            keep_matched(con, "waf", chosen, proxy)
+            keep_matched(con, "waf", chosen, front)
         con.execute("DROP TABLE waf")
+        direct = con.execute("SELECT count(*) FROM visits WHERE client = ip").fetchone()[0] if proxy else 0
         if not con.execute("SELECT count(*) FROM visits").fetchone()[0]:
             raise Stop("no_visitor_requests")
         if has_access:
@@ -395,8 +395,8 @@ def prepare(con, folder, found, site, notes, until=None, rules=False):
             con.execute("CREATE OR REPLACE TABLE joined AS SELECT *, NULL::INTEGER AS status FROM visits")
             share, by_id = 0, None
             notes.append(note("no_access_logs"))
-        if proxy:
-            notes.append(note("proxy"))
+        if front:
+            notes.append(note({"other": "proxy_unknown", "CloudFront": "proxy_cloudfront"}.get(front, "proxy_open" if direct else "proxy"), n=amount(direct, "request")))
         if stopped:
             notes.append(note("blocked_already", n=f"{stopped:,}"))
     else:
@@ -404,7 +404,7 @@ def prepare(con, folder, found, site, notes, until=None, rules=False):
             raise Stop("wrong_shape", place=folder)
         chosen, names = pick_site(con, "access", site)
         con.execute("CREATE OR REPLACE TABLE joined AS SELECT ts, ip AS client, ua, method, path, NULL::VARCHAR AS ja4, FALSE AS verified, NULL::BIGINT AS asn, status FROM access WHERE site = ?", [chosen])
-        stopped, proxy, share, by_id = 0, False, 1, None
+        stopped, front, proxy, direct, share, by_id = 0, "", False, 0, 1, None
         notes.append(note("only_access_logs"))
         if "alb" in found:
             notes.append(note("alb_only"))
@@ -439,4 +439,4 @@ def prepare(con, folder, found, site, notes, until=None, rules=False):
         notes.append(note("short_history", days=history))
     first_day = start + timedelta(days=history)
     return Logs(con, chosen, first_day, (end - first_day).days, notes, {
-        "requests": total, "days_of_logs": have, "firewall_logs": firewall, "status_share": round(share, 3), "fingerprint_share": round(ja4, 3), "stopped_already": stopped, "behind_proxy": proxy, "joined_by_id": by_id}, by_site)
+        "requests": total, "days_of_logs": have, "firewall_logs": firewall, "status_share": round(share, 3), "fingerprint_share": round(ja4, 3), "stopped_already": stopped, "behind_proxy": proxy, "proxy": front, "limit_by": proxies.limit_by(front, direct), "joined_by_id": by_id}, by_site)

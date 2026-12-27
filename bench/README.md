@@ -54,7 +54,7 @@ Before it scores anything, this checks the data against the fingerprint, checks 
 ## The AI check
 
 - `uv run --group bench python -m bench.busy practice` lists harmless busy moments, such as a sale or an app update, and sends nothing. With `--ask` it puts them to the AI reviewers, and awaf should hold them back.
-- `uv run --group bench python -m bench.old_bursts` asks today's reviewers about bursts saved from the first test. The answers saved then are not in this repository, because they came from a private AI subscription. `bench/ai_review.py` makes new ones.
+- `uv run --group bench python -m bench.old_bursts` asks today's reviewers about bursts saved from the first test. It builds each one again from its saved time, numbers and texts, and doesn't ask today's detector to find it. The answers saved then are not in this repository, because they came from a private AI subscription. `bench/ai_review.py` makes new ones.
 
 Both read `data/mixed`, the mixed log of the first test. [DATA.md](DATA.md) says how to make it.
 

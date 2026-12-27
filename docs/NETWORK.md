@@ -4,6 +4,8 @@ This is the full list of places awaf can connect to, and of the programs it can 
 
 `awaf demo` and `awaf start FOLDER` work with no network. They only connect to anything if you say yes to the AI check. `awaf rules` never connects to anything.
 
+`awaf settings` and `awaf health` connect to nothing. The metrics and the findings of `awaf watch` are files on your computer, and awaf opens no port for them.
+
 awaf has no usage statistics, no crash reports and no update check. The project has no server, so there is nothing for awaf to report to.
 
 ## Where it connects
@@ -12,7 +14,7 @@ awaf has no usage statistics, no crash reports and no update check. The project 
 
 | Place | When | What for, and what is sent | How to avoid it |
 |---|---|---|---|
-| `sts.<region>.amazonaws.com` | `awaf start` without a folder, `awaf watch`, and anything with `--bedrock` | Asks which AWS account you are signed in to. If your profile uses a role, it also asks for that role's short-lived keys. | Copy the logs yourself and run `awaf start FOLDER` |
+| `sts.<region>.amazonaws.com` | `awaf start` without a folder, `awaf watch`, and anything with `--bedrock` | Asks which AWS account you are signed in to. If your profile uses a role, it also asks for that role's short-lived keys. With several firewalls in a settings file, it does this for each profile. | Copy the logs yourself and run `awaf start FOLDER` |
 | `cloudfront.amazonaws.com` | the same | Asks which sites a firewall protects, and where their access logs are saved. | the same |
 | `wafv2.<region>.amazonaws.com` | the same | Lists your firewalls and where each one saves its logs. This is asked in every region, because a firewall can be in any of them. | the same |
 | `logs.<region>.amazonaws.com` | the same | Asks where CloudFront delivers its logs, and reads firewall logs that are kept in CloudWatch. | the same |
@@ -22,7 +24,7 @@ awaf has no usage statistics, no crash reports and no update check. The project 
 | `<region>.signin.aws.amazon.com` | the same, if you signed in with `aws login` | Renews the short-lived keys. | Use another kind of profile |
 | `169.254.169.254`, `169.254.170.2`, `169.254.170.23` | the same, if no other AWS sign-in is found | Asks the AWS machine that awaf runs on for its role. These addresses never leave that machine or its own network. They use http, because AWS offers nothing else there. | Set `AWS_EC2_METADATA_DISABLED=true` for the first one. The other two are only used if AWS has set them for a container. |
 | `api.anthropic.com` | only with `--ai`, or if you pick the Claude API when asked | Sends a short summary of each burst to the AI reviewers. The page about the AI check says [what is in it](AI.md#what-it-sends). | `--no-ai` |
-| `bedrock-runtime.<region>.amazonaws.com` | only with `--bedrock REGION` | Sends the same summary to the AI reviewers through Amazon Bedrock in your own AWS account. | `--no-ai` |
+| `bedrock-runtime.<region>.amazonaws.com` | only with `--bedrock REGION` | Sends the same summary to the AI reviewers through Amazon Bedrock. It goes to AWS, [which can keep it for a while](AI.md#who-gets-it-and-how-long-they-keep-it). | `--no-ai` |
 | `hooks.slack.com`, `hooks.slack-gov.com` | `awaf watch` and `awaf alerts --test`, if you set up Slack | Sends the message about a burst. | Don't set up Slack |
 | `events.pagerduty.com`, `events.eu.pagerduty.com` | the same, if you set up PagerDuty | Opens or closes an incident. | Don't set up PagerDuty |
 | `<your https address>` | the same, if you set up an address of your own | Sends the message as JSON. Plain http is refused, except to your own computer. | Don't set it up |
