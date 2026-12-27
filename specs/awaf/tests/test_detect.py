@@ -116,6 +116,15 @@ def test_guessing_that_goes_on_slowly_for_days_is_one_alert():
     assert len(found) == 1 and 8 <= len(found[0].again) <= 24 and found[0].again[-1].window >= DAY + timedelta(hours=60)
 
 
+# Traces: AWAF-SLOW, AWAF-ONE-ALERT
+def test_slow_guessing_does_not_hide_behind_a_fast_tool_on_the_same_page():
+    tool = [(ts, "77" + client[2:], "tool/1", *rest) for ts, client, _, *rest in signing_in(300, 30, at=DAY + 2 * HOUR)[len(signing_in(0, 1)) :]]
+    alone = run.run(tls_site([*slowly(0, 1, 60), *tool], tls="NULL"), DAY, 3)
+    both = run.run(tls_site([*slowly(1500, 6, 3 * 1440, DAY), *tool], tls="NULL"), DAY, 3)
+    assert [a.flag.since is None for a in alone] == [True] and alone[0].advice
+    assert [(a.flag.since is None, a.advice == alone[0].advice) for a in both] == [(True, True), (False, False)]
+
+
 # Traces: AWAF-SLOW
 def test_a_long_job_of_one_person_on_a_page_nobody_used_is_not_guessing():
     job = lambda clients: [(ts, client, ua, method, "/archive/save", *rest) for ts, client, ua, method, _, *rest in slowly(200, clients, 1440, DAY)[len(signing_in(0, 1)):]]

@@ -284,6 +284,7 @@ def by_the(long, step, con, kind, before, least, people, start, end, base, p, ev
     for f in flags:
         f.since = f.window - long + TEN
         f.facts["busiest"] = busiest[(f.window, *f.keys.values())]
+        f.facts["line"] = max(least, p["posts_over"] * (f.facts["peak"] + 1))
     return flags
 
 

@@ -81,7 +81,7 @@ def fastest(flag):
 def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
     alerts_that_count = [a for a in alerts if not a.held or covers(a, f)]
     drafted = [a for a in alerts_that_count if a.advice and f.window - a.flag.window <= timedelta(days=detect.BASE_DAYS)]
-    went_on, told = going_on(con, f, alerts_that_count, events)
+    went_on, told = going_on(con, f, alerts_that_count, drafted, events)
     if told >= TOLD:
         return None
     earlier = covering(con, f, drafted, events) or went_on or repeated(f, alerts_that_count)
@@ -121,18 +121,27 @@ def covering(con, flag, drafted, events):
     return drafted[shares.index(max(shares))] if share >= rules.MIN_COVER else None
 
 
-# The alert that already has most of the requests of a longer burst, and the share that is in any alert.
-def going_on(con, flag, alerts, events):
+# The alert that a longer burst belongs to, and the share of it that people were told about.
+def going_on(con, flag, alerts, drafted, events):
     if not flag.since:
         return None, 0
-    near = [(a, g) for a in alerts for g in (a.flag, *a.again) if (g.since or g.window) <= flag.window and g.window >= flag.since]
+    rules.suspects(con, flag, events)
+    parts = [rules.handled(a.advice) for a in drafted]
+    hit, hit_vals = " OR ".join(s for s, _ in parts) or "false", [v for _, vs in parts for v in vs]
+    left = con.execute(f"SELECT count(*) FILTER (NOT coalesce({hit}, false)) FROM suspects", hit_vals).fetchone()[0]
+    # What the advice so far leaves can be a second attack on the same page. An earlier longer burst held that part too, but its advice says nothing about it.
+    second = left >= flag.facts["line"]
+    if second:
+        con.execute(f"DELETE FROM suspects WHERE coalesce({hit}, false)", hit_vals)
+    near = [(a, g) for a in alerts for g in (a.flag, *a.again) if (g.since or g.window) <= flag.window and g.window >= flag.since and not (second and a.advice and g is not a.flag and g.since)]
     if not near:
         return None, 0
-    n = rules.suspects(con, flag, events)
     parts = [(f"(w BETWEEN ? AND ? AND {g.sql()[0]})", [g.since or g.window, g.window, *g.sql()[1]]) for _, g in near]
-    seen = ", ".join(f"avg(coalesce({s}, false)::INT)" for s in (" OR ".join(s for s, _ in parts), *(s for s, _ in parts)))
-    share, *shares = con.execute(f"SELECT {seen} FROM suspects", [v for _, vs in parts for v in vs] * 2).fetchone()
-    return near[shares.index(max(shares))][0] if share >= 0.5 else None, share * n / flag.n
+    seen = ", ".join(f"count(*) FILTER ({s})" for s in (" OR ".join(s for s, _ in parts), *(s for s, _ in parts)))
+    told, *each = con.execute(f"SELECT {seen} FROM suspects", [v for _, vs in parts for v in vs] * 2).fetchone()
+    # Usual forms to the page are in the table too, but are no part of the burst.
+    share = told / (min(left, flag.n) if second else flag.n)
+    return near[each.index(max(each))][0] if share >= 0.5 else None, share
 
 
 # An alert without advice for the same visitor or name, from the past day, or the past week for a small one. A small one never stands in for a burst worth a message.

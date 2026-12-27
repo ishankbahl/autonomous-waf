@@ -57,6 +57,7 @@ Known limits: many visitors with a common browser name who send only a few forms
 - 100 or more forms sent to one page within a day are flagged when that is 3 times as many as on that page's busiest day of the past week, and they still come at that pace in the last hour. The page must have had forms in the past week, or they must come from 3 or more visitors: one person's long job is not guessing. This needs 3 known days, because fewer may hold no working day.
 - Guessing that goes on for hours or days is one alert, also when a fast burst came first or midnight is in between.
 - A longer burst says nothing new when earlier alerts already have 90% of its requests, so it is not added to them.
+- Slow guessing does not hide behind a fast tool on the same page. When the rules and limits so far leave enough forms to be a burst of their own, those are compared with the earlier alerts, and get their own alert when these say too little about them.
 - It stays out of the usual traffic of the next days.
 
 Known limits: slower attacks, such as a few requests an hour for days, are mostly not seen. Pages that are read slowly, without forms, are not seen either. Many visitors with a new name who slowly read pages look the same as a new search engine, so they are not flagged.
