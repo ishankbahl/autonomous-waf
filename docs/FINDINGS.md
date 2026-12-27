@@ -31,7 +31,7 @@ The lines are plain JSON, so any tool that reads JSON lines should take them. We
 | `what` | What the requests have in common, in a few words. |
 | `reasons` | Why awaf calls it unusual. A list of sentences. |
 | `confirmed` | `true` when the AI reviewers call it a likely attack. |
-| `message` | `told`: a message was sent. `held`: too many messages that hour, so it was only counted in one. `small`: too small for a message. It is in the daily message and the report. |
+| `message` | `told`: awaf sends a message about it at once. After 6 of those in an hour, the next ones are only counted in one message. `held`: the AI reviewers did not confirm it. `small`: under 50 requests, with no safe rule or limit. Held and small bursts wait for the daily message, and all of them are in the report. |
 | `review` | What the AI reviewers said, or `null` when none was asked. |
 | `review.label` | `likely attack`, `unclear`, `likely normal`, or `not reviewed` when they did not answer. |
 | `review.severity` | `critical`, `high`, `medium`, `low` or `null`. |
