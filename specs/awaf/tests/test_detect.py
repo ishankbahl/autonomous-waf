@@ -77,6 +77,17 @@ def test_a_small_new_crawler_is_not_flagged():
     assert flags(reading("Mozilla/5.0 (compatible; Newbot/1.0; +https://example.com/bot)", None, 20, 18)) == []
 
 
+# Traces: AWAF-FLAG
+@pytest.mark.parametrize("ua, tls, method, path, status", [
+    ("tool/1", None, "GET", None, 404), (CHROME.format(140), TOOL_TLS, "GET", None, 404), ("tool/1", None, "POST", "/signin", 401), (None, None, "GET", None, 404)])
+def test_requests_without_a_visitor_address_are_not_one_visitor(ua, tls, method, path, status):
+    rows = [(ts, None, ua, method, path or page, status, tls) for ts, _, _, _, page, *_ in tls_scan("", None, n=200, clients=1)]
+    alerts = run.run(tls_site(rows, tls="NULL"), DAY, 1)
+    assert alerts and all(a.flag.kind != "client" for a in alerts)
+    # A limit counts by address, so it can't stop these.
+    assert not any(a.limit for a in alerts)
+
+
 def signing_in(n, clients, method="POST", at=DAY + 5 * HOUR):
     usual = [(DAY - timedelta(days=d) + timedelta(hours=h, minutes=2 * i), f"10.1.0.{(7 * h + i) % 250}", CHROME.format(140), method, "/signin", 200, None) for d in range(1, 8) for h in range(24) for i in range(5)]
     return usual + [(at + timedelta(seconds=7 * i), f"99.9.0.{i % clients}", CHROME.format(140), method, "/signin", 200, None) for i in range(n)]
@@ -84,7 +95,7 @@ def signing_in(n, clients, method="POST", at=DAY + 5 * HOUR):
 
 # Traces: AWAF-SPREAD
 def test_a_jump_in_sent_forms_on_one_page_is_flagged():
-    assert [f.keys for f in flags(signing_in(60, 20))] == [{"method": "POST", "tmpl": "/signin"}]
+    assert [(f.keys, f.since) for f in flags(signing_in(60, 20))] == [({"method": "POST", "tmpl": "/signin"}, None)]
     assert flags(signing_in(12, 12)) == []
     assert flags(signing_in(60, 20, method="GET")) == []
 

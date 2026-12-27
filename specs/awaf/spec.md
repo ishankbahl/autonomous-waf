@@ -32,6 +32,7 @@ A window is flagged by plain arithmetic. If nothing is flagged, no reviewer is c
 - When a name and a fingerprint fit a burst equally well, the burst is told by its name.
 - One visitor who fails again and again on a few pages is flagged, even if there are too few pages for a scan.
 - One visitor who loads or sends one page 100 times or more in ten minutes is flagged when nobody came near that in the past week. Below 100 that alone means nothing: a shopper who puts 30 things in a cart is left alone.
+- Requests without a visitor address are flagged by their name, page or fingerprint, never as one visitor. No limit is suggested for them, because a limit counts by address.
 - A big file fetched in pieces counts as one request, so watching a film is not flagged. For the same reason a flood made only of pieces of one file is not seen.
 
 ### AWAF-SPREAD: One attack from many addresses

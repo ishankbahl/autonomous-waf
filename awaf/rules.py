@@ -388,7 +388,7 @@ def sections(con):
 
 def counted(limit, table, family=False):
     cond, vals = limit.sql(family)
-    return f"SELECT client, count(*) OVER (PARTITION BY client ORDER BY ts RANGE BETWEEN INTERVAL {limit.minutes} MINUTE PRECEDING AND CURRENT ROW) AS k FROM {table} WHERE {cond}", vals
+    return f"SELECT client, count(*) OVER (PARTITION BY client ORDER BY ts RANGE BETWEEN INTERVAL {limit.minutes} MINUTE PRECEDING AND CURRENT ROW) AS k FROM {table} WHERE client IS NOT NULL AND {cond}", vals
 
 
 def handled(advice):

@@ -209,7 +209,7 @@ def score_range(con, start, end, base, params=None, events="events"):
         # One visitor asking again and again for a few pages that don't exist.
         fails = "coalesce(sum(n) FILTER (missing), 0)" if kind == "client" else "0"
         refused = "sum(refused)" if kind == "tmpl" else "0"
-        only = " WHERE ja4 IS NOT NULL" if kind.startswith("ja4") else ""
+        only = f" WHERE {GROUPS[kind][0]} IS NOT NULL"
         if kind == "method_tmpl":
             inner = "SELECT w, method, tmpl, sum(n) AS n, max(n) AS one, count(*) AS clients FROM (SELECT w, method, tmpl, client, sum(n) AS n FROM cells GROUP BY ALL) GROUP BY w, method, tmpl"
             first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, 0 AS fails, 0 AS refused, clients, one FROM ({inner}) WHERE n >= {p['min_requests']}")
