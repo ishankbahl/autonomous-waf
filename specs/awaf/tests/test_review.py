@@ -176,9 +176,9 @@ def test_a_confirmed_attack_gets_a_severity_and_a_cleaned_summary():
     assert "many missing pages" in said.reasons
 
 
-# One address that asks for many different pages, all of which work.
-def one_reader(page):
-    con = site([(DAY + timedelta(hours=5, seconds=k), "99.9.0", "copier/1", "GET", page.format(k), 200) for k in range(400)])
+# One address that asks for many different pages.
+def one_reader(page, status=lambda k: 200):
+    con = site([(DAY + timedelta(hours=5, seconds=k), "99.9.0", "copier/1", "GET", page.format(k), status(k)) for k in range(400)])
     return con, max(run.run(con, DAY, 1), key=lambda a: a.flag.n)
 
 
@@ -198,6 +198,13 @@ def test_one_address_that_walks_through_private_records_is_sent_at_once():
     con, alert = one_reader("/account/invoice/{}")
     said = review.review(con, alert, says_scraping("high"))
     assert (said.label, said.severity, said.held) == ("likely attack", "critical", False)
+
+
+# Traces: AWAF-CONFIRM
+def test_pages_that_refuse_some_requests_are_not_public_so_a_walk_through_them_is_sent():
+    con, alert = one_reader("/files/{}", lambda k: 403 if k % 20 == 0 else 200)
+    said = review.review(con, alert, says_scraping("medium"))
+    assert (said.label, said.held) == ("likely attack", False)
 
 
 # Traces: AWAF-CONFIRM
