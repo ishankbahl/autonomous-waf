@@ -49,7 +49,7 @@ The lines are plain JSON, so any tool that reads JSON lines should take them. We
 | `replay.good_bot_requests_hit` | How many requests of known good bots, such as search engines, it would have hit. |
 | `replay.part_of_burst_hit` | The part of the burst that it hits, from 0 to 1. |
 | `replay.passed` | `true` when it is safe enough to suggest. |
-| `stages` | The parts of a longer attack, oldest first. Empty when the burst stands alone. |
+| `stages` | The parts of a longer attack, oldest first. Always empty for now: awaf doesn't join bursts into one attack yet. |
 | `stages[].from` | When this part began, in UTC. |
 | `stages[].to` | When it ended. |
 | `stages[].requests` | How many requests it had. |

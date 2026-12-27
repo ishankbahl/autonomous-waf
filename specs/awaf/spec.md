@@ -261,7 +261,7 @@ Some attacks look like normal visitors in every way but their speed. For those t
 ### AWAF-STAGES-SHOWN: A longer attack is shown as one
 **Verification:** test
 
-When the detector links a burst to earlier ones, each part has a time, a size, a role (looking around, guessing, using what it found) and the reasons why it belongs.
+The detector doesn't link bursts yet, so nobody sees this today. Before it does, `docs/AI.md` and the notice before the AI check must say that the times and counts of earlier bursts are sent too. Then each part has a time, a size, a role (looking around, guessing, using what it found) and the reasons why it belongs.
 
 **Acceptance criteria:**
 - The message says when the attack began and lists its last 5 parts in order of time.

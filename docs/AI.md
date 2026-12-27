@@ -19,7 +19,6 @@ The summary goes to Anthropic, or to Amazon Bedrock if you choose that. It holds
 - the most common page paths, browser names, methods and status codes in the burst
 - the time of the burst, and counts
 - how its visitors behaved, as counts, such as how many were refused and then got in
-- the times and counts of earlier bursts, if this one looks like part of a longer attack
 
 Anything after a `?` in a page address is left out. Before the rest is sent, awaf blanks out:
 
