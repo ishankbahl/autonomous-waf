@@ -1,0 +1,10 @@
+{
+  "stages": {
+    "spread-out attacks caught": {"at_least": 0.6},
+    "stages found": {"at_least": 0.7},
+    "stages joined": {"at_least": 0.7},
+    "wrongly joined": {"at_most": 0.05},
+    "multi-stage attacks with a safe rule": {"at_least": 0.6},
+    "one rule for two or more stages": {"at_least": 0.5}
+  }
+}

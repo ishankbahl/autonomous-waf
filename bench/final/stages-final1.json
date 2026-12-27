@@ -1,0 +1,38 @@
+{
+ "part": "stages-final1",
+ "seed": 20261227,
+ "sites": {
+  "shop": {
+   "first": "2020-01-13T00:00:00",
+   "begin": "2020-01-20T00:00:00",
+   "end": "2020-02-10T00:00:00",
+   "requests": {
+    "probe": 196,
+    "scanner": 44,
+    "attack": 73825,
+    "normal": 4994315
+   },
+   "sha256": "6efcccfdc7e2ab99e0230705c1328c91bdbe21c9d8329bfc0f49c2786844f237"
+  },
+  "students": {
+   "first": "2018-07-31T00:00:00",
+   "begin": "2018-08-07T00:00:00",
+   "end": "2018-08-15T00:00:00",
+   "requests": {
+    "scanner": 162,
+    "normal": 18225967,
+    "attack": 62229
+   },
+   "sha256": "2996b162a3c32de665d91c275119fdb4f7d9cabec6cfb028e7e9fc1f7cecafcd"
+  }
+ },
+ "campaigns_sha256": "160350851720d793bb459f71c059f89e96ab6fc3faecb79ce1cdd4042a1ce220",
+ "attacks": {
+  "recorded": 4,
+  "moved apart": 4,
+  "generated": 24,
+  "unrelated": 16,
+  "many addresses": 18,
+  "slow": 12
+ }
+}
