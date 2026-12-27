@@ -1,7 +1,6 @@
 # Finds the firewall and its logs with read-only AWS calls, then copies the log files to this computer (2026-12-25)
 import gzip
 import hashlib
-import json
 import os
 import pathlib
 import re
@@ -53,7 +52,7 @@ EXPIRED = {"ExpiredToken", "ExpiredTokenException", "RequestExpired", "InvalidCl
 SIGN_IN_AGAIN = (problems.SSOError, problems.TokenRetrievalError, problems.LoginError, problems.CredentialRetrievalError, problems.RefreshNonRecoverableWhenCredentialsExpiredError)
 OFFLINE = (problems.ConnectionError, problems.HTTPClientError)
 # boto3 passes these on as they are when a sign-in program or file named in the AWS settings does not work.
-BAD_SETTING = (OSError, json.JSONDecodeError)
+BAD_SETTING = (OSError, ValueError)
 
 
 def policy():
