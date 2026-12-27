@@ -235,12 +235,12 @@ def test_slow_guessing_over_midnight_does_not_make_the_next_days_normal():
     assert max(f.window for a in found for f in (a.flag, *a.again)) > DAY + 31 * HOUR
 
 
-def day_by_day(sizes, status, ua="tool/1", usual=0):
+def day_by_day(sizes, status, ua="tool/1", usual=0, method="GET"):
     """One ten-minute burst a day on the sign-in page, the last one on the day we look at."""
     rows = signing_in(0, 1, "GET")
     for back, n in enumerate(reversed(sizes)):
         at = DAY - timedelta(days=back) + 5 * HOUR
-        rows += [(at + timedelta(seconds=i * 590 / n), f"99.9.0.{i % 60}", ua, "GET", "/signin", status, None) for i in range(n)]
+        rows += [(at + timedelta(seconds=i * 590 / n), f"99.9.0.{i % 60}", ua, method, "/signin", status, None) for i in range(n)]
     return rows + [(DAY - timedelta(days=d) + timedelta(hours=9, seconds=i), f"10.2.0.{i}", CHROME.format(140), "GET", "/signin", status, None) for d in range(1, 8) for i in range(usual)]
 
 
@@ -253,6 +253,12 @@ def test_refused_requests_that_grow_day_by_day_do_not_become_normal():
 # Traces: AWAF-BASELINE
 def test_a_page_that_refuses_many_requests_every_day_is_not_flagged_for_a_few_more():
     assert flags(day_by_day([1, 40], 401, CHROME.format(140), usual=30)) == []
+
+
+# Traces: AWAF-BASELINE
+def test_forms_that_double_every_day_do_not_become_normal():
+    assert flags(day_by_day([9, 18, 36, 72, 144], 200, CHROME.format(140), method="POST"))
+    assert flags(day_by_day([12, 17, 24, 34, 48, 67], 200, CHROME.format(140), method="POST")) == []
 
 
 # Traces: AWAF-SPREAD

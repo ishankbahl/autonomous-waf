@@ -128,9 +128,9 @@ Private text can also reach the AI. Addresses, emails, long numbers and random c
 
 **Could try:** sending the attack's own traffic in small amounts first, so that awaf learns it as normal.
 
-**What stops it:** a day is never compared with itself. Scans, and every burst that awaf told you about, stay out of the normal traffic of the next days. Refused requests on a page are compared with the usual day, and not with the busiest one. A tool's name stays new until it was there on half of the days.
+**What stops it:** a day is never compared with itself. Scans, and every burst that awaf told you about, stay out of the normal traffic of the next days. Refused requests on a page are compared with the usual day, and not with the busiest one. So are forms, when 12 or more visitors send them. A tool's name stays new until it was there on half of the days.
 
-**Checked by:** AWAF-BASELINE, AWAF-SPREAD, `test_same_day_traffic_is_not_in_its_own_baseline`, `test_yesterdays_burst_does_not_make_todays_normal`, `test_refused_requests_that_grow_day_by_day_do_not_become_normal`, `test_a_new_name_that_many_visitors_use_more_each_day_is_still_new`.
+**Checked by:** AWAF-BASELINE, AWAF-SPREAD, `test_same_day_traffic_is_not_in_its_own_baseline`, `test_yesterdays_burst_does_not_make_todays_normal`, `test_refused_requests_that_grow_day_by_day_do_not_become_normal`, `test_forms_that_double_every_day_do_not_become_normal`, `test_a_new_name_that_many_visitors_use_more_each_day_is_still_new`.
 
 We measured it on a made-up site, with one burst of ten minutes each day from 60 addresses. The numbers are requests in that burst. "Flagged" is a new alert. The bursts after it are added to that alert, or get a new one when they are far bigger.
 
@@ -144,7 +144,7 @@ We measured it on a made-up site, with one burst of ten minutes each day from 60
 
 **Not covered:** patient attackers who look like your visitors. With the name and the fingerprint of a common browser, and answers that look fine, there is only the number of requests to go by:
 
-- Guessing that sends forms is still flagged at 115 and at 72 in the rows with ten and four times. **Twice as big each day is never flagged.**
+- Guessing that sends forms is still flagged at 115, 72 and 144 in the rows with ten, four and two times. The last one takes 12 or more addresses: from 11 addresses, forms that double each day were **never flagged**.
 - Requests for pages are flagged only when they jump to 20 times as many. Smaller steps are **never flagged**, not even ten times as many each day.
 - Refused requests that grow to less than about 1.8 times as many a day are not flagged either.
 

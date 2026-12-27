@@ -214,10 +214,11 @@ def score_range(con, start, end, base, params=None, events="events"):
         WHERE ja4 IS NOT NULL GROUP BY w, ja4 HAVING sum(n) FILTER (k.major > v.major) >= 0.5 * sum(n)""")
     # Many visitors at once with a new name or fingerprint are one tool on many addresses. A few smaller days do not make a name old.
     # Forms are sent far less often than pages are read, so a smaller jump already means guessing.
+    # Forms from many visitors are also compared with the usual day, or guessing that doubles every day would look normal. A form that is new this week has no usual day.
     # A browser version not seen before is compared with the rest of its family, so an update is not a spike.
     con.execute(f"""CREATE OR REPLACE TEMP TABLE strong AS
         WITH g AS (SELECT g.*, k.fam FROM groups g LEFT JOIN names k ON k.ua = g.ua),
-        j AS (SELECT g.*, coalesce(CASE WHEN g.ua IS NOT NULL AND o.a IS NULL THEN f.peak ELSE b.peak END, 0) AS before, coalesce(b.one, 0) AS one_before,
+        j AS (SELECT g.*, coalesce(CASE WHEN g.ua IS NOT NULL AND o.a IS NULL THEN f.peak ELSE b.peak END, 0) AS before, coalesce(b.one, 0) AS one_before, coalesce(b.usual, 0) AS usual,
                 CASE WHEN known.tmpl IS NOT NULL AND g.refused >= {p['fails']} AND g.refused > coalesce(r.peak, 0) AND g.refused >= {p['fails_over']} * (coalesce(r.usual, 0) + 1) THEN ln((g.refused + 1.0) / (coalesce(r.usual, 0) + 1.0)) / ln(20) END AS refusals,
                 (g.kind = 'ua' AND ff.a IS NULL AND g.clients > 3) AS newagent,
                 (g.clients >= {p['crowd_from']} AND g.n >= {p['crowd_sends']} AND ((g.kind = 'ua' AND (ff.a IS NULL OR (ff.usual = 0 AND g.n > ff.peak AND g.n >= {p['surge_from']}))) OR (g.kind = 'ja4' AND b.a IS NULL AND u.ja4 IS NULL))) AS crowd
@@ -229,7 +230,7 @@ def score_range(con, start, end, base, params=None, events="events"):
             LEFT JOIN b_peak r ON r.kind = 'refused' AND r.a = known.tmpl
             LEFT JOIN update_ja4 u ON u.w = g.w AND u.ja4 = g.ja4),
         v AS (SELECT * EXCLUDE (before), (kind = 'method_tmpl' AND method NOT IN ('GET', 'HEAD') AND n >= {p['posts_from']}
-                AND greatest(n / (before + 1), one / (one_before + 1)) >= {p['posts_over']}) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
+                AND (greatest(n / (before + 1), one / (one_before + 1)) >= {p['posts_over']} OR (clients >= {p['crowd_from']} AND usual > 0 AND n > before AND n >= {p['fails_over']} * (usual + 1)))) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
         SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), least(2, coalesce(refusals, 0)), CASE WHEN kind = 'method_tmpl' THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
         FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd OR refusals IS NOT NULL""")
     flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_longer(con, start, end, base, p, events)
