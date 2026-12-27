@@ -13,7 +13,7 @@ from test_watch import BEGAN, FIRST, live, made, typed  # noqa: F401 - fixture
 
 from awaf import cli, places
 
-COMMANDS = {"demo", "start", "watch", "alerts", "questions", "permissions"}
+COMMANDS = {"demo", "start", "watch", "alerts", "questions", "permissions", "rules"}
 # Words that only an AI's answer may put next to a burst.
 CLAIMS = re.compile(r"attack confirmed|likely attack|confirmed \d+ of|the ai reviewers say", re.I)
 
@@ -99,6 +99,15 @@ def test_a_quiet_day_does_not_claim_there_was_no_attack(live):  # noqa: F811
     live.to(BEGAN + timedelta(minutes=15))
     [daily] = live.told("daily")
     assert live.told("burst") == [] and daily["lines"][0].endswith("since the last daily message. No new unusual bursts.")
+
+
+def test_what_a_rule_did_needs_no_ai(cut_off, capsys):
+    rows = visits(days=5)
+    rows[-1]["counted"] = ["awaf-20260104-1-3f9a2c11"]
+    write(cut_off / "logs", rows, shape=None)
+    assert cli.main(["rules", "logs"]) == 0
+    printed = capsys.readouterr().out
+    assert "awaf-20260104-1-3f9a2c11 (only counts)" in printed and "Next: Keep counting until" in printed and not CLAIMS.search(printed)
 
 
 def test_alerts_permissions_and_questions_need_no_ai(cut_off, monkeypatch, capsys):

@@ -142,6 +142,7 @@ def saved_files(log, patch):
     from awaf import store
     example_files()
     run("start", "logs", "--no-open", "--no-ai")
+    run("rules", "logs")
     con = store.connect("1GB", 1, None, only=pathlib.Path("logs"))
     asked = "SELECT count(*) FROM duckdb_settings() WHERE name IN ('autoinstall_known_extensions', 'autoload_known_extensions', 'allow_community_extensions') AND value = 'false'"
     must(con.execute(asked).fetchone() == (3,))

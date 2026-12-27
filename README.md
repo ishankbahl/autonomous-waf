@@ -55,7 +55,7 @@ Already have the log files, or cannot sign in from this computer? Put them in on
 
 ## 4. Read the report
 
-The report is `awaf-report/report.html`. For each burst, say if it was a real attack. To try a rule, follow the steps under "How to try a rule" on the page. Running `awaf start` again replaces the report, so save your scores first, or add `--out OTHER_FOLDER`. The first days of your logs, up to 7, are only used to learn what is normal, so bursts on those days are not listed. The button at the end saves `scores.json`, which holds counts and your answers, and no addresses, pages, browser names or site name. If someone asked you to test awaf, send them that file.
+The report is `awaf-report/report.html`. For each burst, say if it was a real attack. To try a rule, follow the steps under "How to try a rule" on the page. A week later, `awaf rules` says what it counted and what to do next: [from a suggested rule to one that stops an attack](docs/RULES.md). Running `awaf start` again replaces the report, so save your scores first, or add `--out OTHER_FOLDER`. The first days of your logs, up to 7, are only used to learn what is normal, so bursts on those days are not listed. The button at the end saves `scores.json`, which holds counts and your answers, and no addresses, pages, browser names or site name. If someone asked you to test awaf, send them that file.
 
 The copied logs are in `awaf-data`, and `awaf-report/requests` lists the requests in each burst. Both hold visitor addresses, so do not share them, and delete both folders when you are done.
 

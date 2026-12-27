@@ -10,7 +10,7 @@ import re
 from datetime import timedelta
 from importlib import resources
 
-from . import __version__, aws_logs, aws_rules, compare, detect, model, review, rules, run
+from . import __version__, aws_logs, aws_rules, compare, detect, model, review, rules, run, terraform
 
 KINDS = {
     "client": "one visitor", "ua": "one browser name", "tmpl": "one kind of page", "ua_tmpl": "one browser name on one kind of page",
@@ -217,7 +217,8 @@ class Report:
             self.unsaved[path] = write
 
     def save_rule(self, name, text):
-        self.save(self.folder / "rules" / f"{name}.json", lambda path: path.write_text(text, encoding="utf-8", newline="\n"))
+        for end, words in (("json", text), ("tf", terraform.file_text(json.loads(text)))):
+            self.save(self.folder / "rules" / f"{name}.{end}", lambda path, words=words: path.write_text(words, encoding="utf-8", newline="\n"))
 
     def add(self, con, alert, n=None):
         f, n = alert.flag, n or len(self.items) + 1
@@ -265,7 +266,7 @@ class Report:
     def drop(self, items):
         self.items = [i for i in self.items if i not in items]
         for i in items:
-            for file in (self.folder / "rules" / f"{i['name']}.json", self.folder / "requests" / f"{i['name']}.csv"):
+            for file in (self.folder / "rules" / f"{i['name']}.json", self.folder / "rules" / f"{i['name']}.tf", self.folder / "requests" / f"{i['name']}.csv"):
                 self.unsaved.pop(file, None)
                 self.save(file, lambda path: path.unlink(missing_ok=True))
 
@@ -518,7 +519,7 @@ class Report:
         word = "Rule" if a.rule else "Limit"
         return f"""{head}
 <p>{tried(a)}</p>{warn}
-<details><summary>{word} for AWS WAF</summary><p>It only counts. <a href="#try">How to try it</a> is below. It is also saved as <code>rules/{i['name']}.json</code>.</p>
+<details><summary>{word} for AWS WAF</summary><p>It only counts. <a href="#try">How to try it</a> is below. It is also saved as <code>rules/{i['name']}.json</code>, and as Terraform code in <code>rules/{i['name']}.tf</code>.</p>
 <button type="button" class="copy">Copy</button><pre>{escape(i['aws'])}</pre></details>"""
 
     def steps(self):

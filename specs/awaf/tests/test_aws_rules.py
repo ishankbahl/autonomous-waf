@@ -44,6 +44,14 @@ def test_a_rule_only_counts(rule):
     assert aws_rules.as_aws(rule, "n")["Action"] == {"Count": {}}
 
 
+def test_a_name_belongs_to_one_rule_only():
+    # Traces: AWAF-FOLLOW
+    names = [aws_rules.as_aws(r, "awaf-20260108-1")["Name"] for r in RULES]
+    assert names == [aws_rules.as_aws(r, "awaf-20260108-1")["Name"] for r in RULES] and len(set(names)) == len(RULES)
+    assert all(aws_rules.OURS.fullmatch(n) for n in names)
+    assert [bool(aws_rules.OURS.fullmatch(n)) for n in ("awaf-20260108-1", aws_rules.LOG_NETWORKS["Name"], "my-awaf-20260108-1", "awaf-20260108-1\n")] == [True, False, False, False]
+
+
 NAMES = ["", "item", "7", "12345", "a1b2c3d", "a1-2-3-4", "a1.2.3.4", LONG, f"{LONG}.js", f"{LONG}x.js", "x.js", "abcdefabcdefabcd", "*", "*.js", "login", "files", "admin", "a+b(c)", "[d]", "ITEM", "7\u00e9"]
 FILES = ["wp-content", "WP-Content", "wp-content2", "wp%2Dcontent", "x.php", "x.PHP", "x.php7", "2024x.php", "xphp", "page12.php", "shop", "shop2024", "Shop", "%2egit", ".git", ".GIT", ".Git2", ".git1234", ".g\u0456t", "backup-2024.sql", "backup-7.sql", ".env", ".env.", ".env.2", "x.env", ".abcdefabcdefabcdef", ".."]
 

@@ -2,7 +2,7 @@
 
 This is the full list of places awaf can connect to, and of the programs it can start. A test runs every command, stops each connection before it leaves the computer, and writes down where it was going. It fails if a place is not on this page, and it also fails if this page names a place that was never tried.
 
-`awaf demo` and `awaf start FOLDER` work with no network. They only connect to anything if you say yes to the AI check.
+`awaf demo` and `awaf start FOLDER` work with no network. They only connect to anything if you say yes to the AI check. `awaf rules` never connects to anything.
 
 awaf has no usage statistics, no crash reports and no update check. The project has no server, so there is nothing for awaf to report to.
 

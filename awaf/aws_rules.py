@@ -1,4 +1,6 @@
 # Writes a drafted rule or limit as an AWS WAF rule that only counts (2026-12-27)
+import hashlib
+import json
 import re
 
 from awaf.rules import Limit, Rule
@@ -13,6 +15,8 @@ HEX = "[0-9a-fA-F]{16,}"
 DIGIT = "[^/.]*[0-9]"
 # Same meaning as * in store.template_sql: a number, a long hex text, or any text with four digits and no dot.
 ANY = rf"(?:[0-9]+|{HEX}|{DIGIT * 4}[^/.]*|\*)"
+# The names `as_aws` gives, with or without the mark at the end that older versions did not write.
+OURS = re.compile(r"awaf-\d{8}-\d+(-[0-9a-f]{8})?", re.A)
 PLAIN = [{"Priority": 0, "Type": "NONE"}]
 LOWER = [{"Priority": 0, "Type": "LOWERCASE"}]
 PATH: dict = {"UriPath": {}}
@@ -155,8 +159,10 @@ def count_only(name, what, priority=0):
     return {"Name": name, "Priority": priority, "Statement": what, "Action": {"Count": {}}, "VisibilityConfig": {"SampledRequestsEnabled": True, "CloudWatchMetricsEnabled": True, "MetricName": name}}
 
 
+# Another run may use the same date and number for another rule, so the name in AWS also says what the rule matches.
 def as_aws(advice, name, priority=0):
-    return count_only(name, of(advice), priority)
+    what = of(advice)
+    return count_only(f"{name}-{hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:8]}", what, priority)
 
 
 # AWS only logs the visitor's network once a rule looks at it. Network 0 means "unknown", so this counts almost nothing.
