@@ -60,6 +60,7 @@ STOPS = {
     "kept_breaks": ("The kept logs in {folder} are damaged for the second time in a day.", "The disk may be failing. Check it, or use a folder on another disk. awaf tries to mend it again after a day. To start afresh now, run `awaf watch --forget`, then `awaf watch`."),
     "json_needs_yes": ("With a log of JSON lines, awaf cannot ask questions.", "Add `--yes`, or `copy_without_asking = true` in the settings file. It then copies the past week of logs without asking."),
     "kept_newer": ("The kept logs in {folder} were saved by a newer version of awaf.", "Use that version again, or start afresh with `awaf watch --forget`."),
+    "kept_not_opened": ("The kept logs in {folder} could not be opened: {why}.", "The file was not changed. Check the disk it is on, and how many files this user may have open."),
     "kept_damaged": ("The kept logs in {folder} cannot be opened. The file seems to be damaged.", "Delete them with `awaf watch --forget`, then run `awaf watch` again. It copies the past week again and goes on from there."),
     "watch_running": ("Another `awaf watch` is already running for {name}.", "Leave that one running, or stop it first with Ctrl+C."),
     "no_settings_file": ("The settings file {file} cannot be read ({why}).", "Check the name after `--settings`, or the variable AWAF_SETTINGS, and that this user may read the file."),

@@ -443,7 +443,7 @@ def forget(args):
             out = k.get("out")
             k.con.close()
     except Stop as stop:
-        if stop.name not in ("kept_damaged", "kept_newer", "kept_no_space"):
+        if stop.name not in ("kept_damaged", "kept_newer", "kept_no_space", "kept_not_opened"):
             raise
     finally:
         held.close()

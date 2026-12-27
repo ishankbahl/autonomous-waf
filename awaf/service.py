@@ -92,7 +92,7 @@ class Keeper:
             return
         try:
             self.old = told.read(self.folder)
-        except (OSError, ValueError):
+        except ValueError:
             bad = self.folder / f"told.damaged-{live.utc_now():%Y%m%d-%H%M%S}.json"
             (self.folder / told.NAME).replace(bad)
             self.log("problem", f"The small file with what was already told is damaged. It is now {bad}. Old bursts may be told again.", "warning")

@@ -279,7 +279,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 - What was already told is kept in a second small file, replaced whole. After mending, old bursts are not sent again, they are still in the report, and messages that were waiting still go out.
 - Traffic from the time of the last good check on is still checked, up to a day back.
 - It mends once a day at most. If the new state is damaged too, the disk is probably bad: it says so and waits.
-- A full disk is not taken for damage.
+- Only words that DuckDB is known to use for a broken file count as damage. After any other error, such as a full disk, too many open files or a network disk that is away, the file stays as it is. awaf says in a message what the system answered and tries again at the next check.
 
 ### AWAF-UNREAD: It says what it could not read
 **Verification:** test

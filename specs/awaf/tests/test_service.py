@@ -312,6 +312,79 @@ def test_a_full_disk_is_not_damage(office):
     assert office.state("shop").read_bytes() == before and not list(office.state("shop").parent.glob("*damaged*"))
 
 
+PASSING = ['Cannot open file "{file}": Too many open files', 'Could not read from file "{file}": Input/output error', 'Cannot open file "{file}": Stale file handle', 'Something no one saw before']
+
+
+# Traces: AWAF-MEND, AWAF-SILENCE
+@pytest.mark.parametrize("said", PASSING)
+def test_an_error_that_is_not_known_as_damage_leaves_the_file_alone_and_is_told(office, said):
+    office.ready()
+    path, real, before = office.state("shop"), store.connect, []
+
+    def connect(memory="4GB", threads=4, path=":memory:", *rest):
+        if "shop" in str(path) and timedelta(minutes=10) <= office.now - BEGAN < timedelta(minutes=40):
+            before.append(office.state("shop").read_bytes())
+            raise duckdb.IOException("IO Error: " + said.format(file=path))
+        return real(memory, threads, path, *rest)
+    office.patch.setattr(store, "connect", connect)
+    assert office.go(FIRST + timedelta(minutes=30)) == 0
+    assert len(before) >= 3 and len(set(before)) == 1 and not list(path.parent.glob("*damaged*"))
+    [trouble], [fixed] = office.told("trouble"), office.told("fixed")
+    assert BLOCKS["shop"] in trouble["title"] and said.split('": ')[-1] in places.text(trouble) and "damaged" not in places.text(trouble)
+    assert "was not changed" in places.text(trouble) and "tries again at the next check" in places.text(trouble)
+    assert len(office.told("burst", "shop")) == 1 and len(office.told("start", "shop")) == 1
+
+
+# Traces: AWAF-MEND
+@pytest.mark.parametrize("said", [
+    duckdb.Error("Failure while replaying WAL file 'x.wal': Corrupt WAL file: entry at byte position 9 computed checksum 9 does not match stored checksum 9"),
+    duckdb.Error("Corrupt database file: computed checksum 9 does not match stored checksum 9 in block at location 9"),
+    duckdb.IOException('IO Error: Could not read file "C:/kept/watch.duckdb" (error in ReadFile(location: 9, nr_bytes: 9)): Reached the end of the file.\r\n'),
+    duckdb.IOException('IO Error: Could not read all bytes from file "/kept/watch.duckdb": wanted=9 read=9'),
+    duckdb.IOException('IO Error: The file "/kept/watch.duckdb" exists, but it is not a valid DuckDB database file!')])
+def test_the_words_duckdb_uses_for_a_damaged_file_are_known(said):
+    assert kept.damaged(said)
+
+
+# Traces: AWAF-MEND, AWAF-HOSTILE-FILES
+@pytest.mark.parametrize("said", [
+    duckdb.IOException('IO Error: Cannot open file "/corrupt database file/watch.duckdb": Too many open files'),
+    duckdb.IOException('IO Error: Could not read all bytes from file "/logs/a.log.gz": wanted=9 read=9'),
+    duckdb.IOException('IO Error: Corrupt temporary file "/tmp/x.tmp": block header size (9) or block size (9) exceeds file size 9'),
+    duckdb.ConversionException("Conversion Error: Could not convert string corrupt database file to TIMESTAMP"),
+    duckdb.InvalidInputException('Invalid Input Error: Malformed JSON in file a.log.gz: corrupt database file'),
+    OSError(24, "Too many open files")])
+def test_other_errors_and_words_from_visitors_are_not_taken_for_damage(said):
+    assert not kept.damaged(said)
+
+
+# Traces: AWAF-MEND
+def test_a_file_written_by_a_newer_duckdb_is_called_newer(tmp_path, monkeypatch):
+    def newer(*args):
+        raise duckdb.IOException('IO Error: Trying to read a database file with storage version number 99, but we can only read storage versions between 64 and 67.\nThe database file was created with a newer version')
+    monkeypatch.setattr(store, "connect", newer)
+    with pytest.raises(Stop) as stop:
+        kept.reopen(tmp_path / "watch.duckdb", tmp_path)
+    assert stop.value.name == "kept_newer"
+
+
+# Traces: AWAF-MEND
+def test_a_memory_that_cannot_be_read_right_now_is_not_moved_away(office):
+    office.ready()
+    office.go(FIRST + timedelta(minutes=30))
+    spoil(office.state("shop"))
+    real, wrong = told.read, []
+
+    def read(folder):
+        if len(wrong) < 2:
+            wrong.append(folder)
+            raise OSError(24, "Too many open files")
+        return real(folder)
+    office.patch.setattr(told, "read", read)
+    office.go(FIRST + timedelta(minutes=50))
+    assert len(wrong) == 2 and not list(office.state("shop").parent.glob("told.damaged*")) and len(office.told("burst", "shop")) == 1
+
+
 # Traces: AWAF-MEND
 def test_a_message_that_was_waiting_when_the_file_broke_still_goes_out(office):
     office.ready()

@@ -1,6 +1,7 @@
 """The week of visits `awaf watch` keeps on disk, and how new log files are added to it (2026-12-26)."""
 import json
 import pathlib
+import re
 from datetime import datetime, timedelta
 
 import duckdb
@@ -182,12 +183,39 @@ def begin(logs, until, start, names, repeats=False, **settings):
 IN_USE = ("used by another process", "could not set lock", "conflicting lock")
 NO_SPACE = ("space left", "enough space")
 CLOSED = ("permission denied", "access is denied", "read-only file system")
-BROKEN = ("corrupt database file", "checksum", "could not read all bytes")
+NEWER = ("storage version number",)
+BROKEN = ("corrupt", "not a valid duckdb database file", "failed to deserialize")
+SHORT = ("could not read all bytes", "reached the end of the file")
+OURS = re.compile(r"\.duckdb(\.wal)?[\"']")
+# These quote the logs, so a visitor could write such words into them.
+OF_THE_DATA = (duckdb.DataError, duckdb.ProgrammingError, duckdb.IntegrityError)
 LAYOUT = 1
 
 
+def said(error):
+    """The words of DuckDB itself, without the names of files."""
+    return re.sub(r"\"[^\"]*\"|'[^']*'", "", str(error)).lower()
+
+
 def damaged(error):
-    return isinstance(error, Stop) and error.name == "kept_damaged" or isinstance(error, duckdb.Error) and any(w in str(error).lower() for w in BROKEN)
+    """True only for words that DuckDB is known to use for a broken file. Anything else may pass, so the file is kept."""
+    if isinstance(error, Stop):
+        return error.name == "kept_damaged"
+    if not isinstance(error, duckdb.Error) or isinstance(error, OF_THE_DATA):
+        return False
+    words = said(error)
+    return any(w in words for w in BROKEN) and "temporary file" not in words or any(w in words for w in SHORT) and bool(OURS.search(str(error)))
+
+
+def refusal(error, folder):
+    words = said(error)
+    for name, known in (("file_in_use", IN_USE), ("kept_no_space", NO_SPACE), ("kept_closed", CLOSED), ("kept_newer", NEWER)):
+        if any(w in words for w in known):
+            return Stop(name, folder=folder)
+    if damaged(error):
+        return Stop("kept_damaged", folder=folder)
+    why = str(error).strip().split("\n")[0].split('": ')[-1].strip(" .\r") if isinstance(error, duckdb.IOException) else type(error).__name__
+    return Stop("kept_not_opened", folder=folder, why=why)
 
 
 def reopen(path, folder, memory="4GB", threads=4):
@@ -207,9 +235,7 @@ def reopen(path, folder, memory="4GB", threads=4):
             con.close()
         if isinstance(e, duckdb.OutOfMemoryException):
             raise
-        said = str(e).lower()
-        name = "file_in_use" if any(w in said for w in IN_USE) else "kept_no_space" if any(w in said for w in NO_SPACE) else "kept_closed" if any(w in said for w in CLOSED) else "kept_damaged"
-        raise Stop(name, folder=where) from None
+        raise refusal(e, where) from None
     if con:
         con.close()
     return None
