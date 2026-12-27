@@ -316,3 +316,18 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 - A result measured on older code is refused, and the command to run again is named.
 - Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
 - A missed detection mark can only close as a limit after five different ideas, each with its own locked part, all listed in `bench/TRIES.md`, with the simple method that does as well named at the top of the README.
+
+### AWAF-AI-BENCH: The reviewers are measured on moments and bursts anyone can check
+**Verification:** test
+
+`bench/busy.py` puts made-up harmless busy moments on top of real traffic and counts how many would be sent as an attack. `bench/old_bursts.py` asks today's reviewers about bursts whose answers were saved earlier.
+
+**Acceptance criteria:**
+- A moment goes through the same steps as real traffic: flagged, rule drafted, tried on old traffic, summarised. The reviewers see nothing extra.
+- There are at least 60 final moments, at least 6 of each kind, and each kind says why it is hard. Practice moments are separate, on other days.
+- The final moments are locked by their hash. A changed file is refused.
+- A moment that is never flagged is counted apart from one the reviewers held back.
+- Every old burst is rebuilt from its data. One that is not found again stops the comparison.
+- Old and new answers are turned into a label the same way. The lower of the two old counts is the one to beat.
+- Nothing is asked twice for the same question, and a changed instruction is asked again. A stopped run carries on later, and a result is saved only when every answer is in.
+- `bench/busy.py` asks nothing unless told to.
