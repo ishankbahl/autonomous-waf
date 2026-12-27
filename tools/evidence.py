@@ -6,20 +6,29 @@ import pathlib
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+NAME = "awaf"
+
+
+# Reads the same before and after tools/rename.py, so a new name alone doesn't make a result out of date.
+def first_name(text):
+    for name, first in ((NAME, "aw" + "af"), (f"{NAME.upper()}_", "AW" + "AF_"), ("autonomous" + "-waf", "aw" + "af"), ("autonomous" + "_waf", "aw" + "af")):
+        text = text.replace(name.encode(), first.encode())
+    return text
 
 
 def files(patterns):
-    found = {p for pattern in patterns for p in ROOT.glob(pattern) if p.is_file() and "__pycache__" not in p.parts}
+    now = [pattern.replace("aw" + "af/", f"{NAME}/") if not pattern.startswith("specs/") else pattern for pattern in patterns]
+    found = {p for pattern in now for p in ROOT.glob(pattern) if p.is_file() and "__pycache__" not in p.parts}
     if not found:
         raise ValueError(f"no files match {patterns}")
-    return sorted(found, key=lambda p: p.relative_to(ROOT).as_posix())
+    return sorted(found, key=lambda p: first_name(p.relative_to(ROOT).as_posix().encode()))
 
 
 def code_hash(patterns):
     out = hashlib.sha256()
     for path in files(patterns):
-        text = path.read_bytes().replace(b"\r\n", b"\n")
-        out.update(f"{path.relative_to(ROOT).as_posix()}\0{len(text)}\0".encode() + text)
+        text = first_name(path.read_bytes().replace(b"\r\n", b"\n"))
+        out.update(first_name(path.relative_to(ROOT).as_posix().encode()) + f"\0{len(text)}\0".encode() + text)
     return out.hexdigest()
 
 

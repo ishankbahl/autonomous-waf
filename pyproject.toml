@@ -14,6 +14,7 @@ dynamic = ["version"]
 
 [project.scripts]
 awaf = "awaf.cli:main"
+autonomous-waf = "awaf.cli:main"
 
 [dependency-groups]
 dev = ["pytest", "pytest-xdist", "ruff", "mypy", "anthropic"]

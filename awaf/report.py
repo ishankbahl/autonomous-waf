@@ -192,7 +192,7 @@ class Report:
     def scores(self):
         x = self.logs.facts
         out = {
-            "made_by": f"autonomous-waf {__version__}", "demo": self.demo, "days_checked": self.logs.days, "days_of_history": min(7, x["days_of_logs"] - 1),
+            "made_by": f"awaf {__version__}", "demo": self.demo, "days_checked": self.logs.days, "days_of_history": min(7, x["days_of_logs"] - 1),
             "requests_about": rough(x["requests"]), "firewall_logs": x["firewall_logs"], "share_with_status": round(x["status_share"], 2),
             "share_with_fingerprint": round(x["fingerprint_share"], 2), "behind_proxy": x["behind_proxy"], "joined_by_id": x["joined_by_id"],
             "notes": [n["name"] for n in self.logs.notes], "live": bool(self.live), "limit_only_visitors": self.limit_only[0] if self.can_compare and not self.live else None, "alerts": [],

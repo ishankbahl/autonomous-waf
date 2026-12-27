@@ -139,7 +139,7 @@ jobs:
         run: |
           mkdir empty
           cd empty
-          uvx --from ../files/*.whl awaf demo
+          uvx --from ../files/*.whl autonomous-waf demo
           test -s awaf-demo/report.html
       - name: Install exactly the listed packages, and compare
         run: |
