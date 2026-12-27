@@ -60,7 +60,13 @@ awaf start --profile NAME
 }
 ```
 
-Before you use it:
+Better: name your logs, and the policy opens nothing else. Repeat `--bucket` for each bucket with firewall or access logs. If your firewall logs go to CloudWatch, use `--log-group` with the group's name.
+
+```
+awaf permissions --bucket aws-waf-logs-shop --bucket shop-access-logs
+```
+
+Before you use the policy above:
 
 - Put the name of the bucket with your access logs where it says `YOUR-ACCESS-LOG-BUCKET`. If you have no access logs, take out those two lines and the comma before each.
 - If a log bucket uses its own KMS key, the role also needs `kms:Decrypt` on that key.
@@ -109,6 +115,8 @@ aws wafv2 put-logging-configuration --logging-configuration ResourceArn=WEB_ACL_
 ```
 
 For a CloudFront firewall, add `--region us-east-1`. AWS charges for storing the logs. Come back after 4 full days. More in [AWS's guide](https://docs.aws.amazon.com/waf/latest/developerguide/logging-s3.html).
+
+The logs hold every request header, sign-in cookies too. On the same page, under **Redacted fields**, hide the query string and the `Cookie` and `Authorization` headers. awaf doesn't use them. It does need the page address (`UriPath`), the method and the `User-Agent` header, and also `X-Forwarded-For` or `CF-Connecting-IP` if another proxy sits in front.
 
 ## Turn on access logs, if you can
 

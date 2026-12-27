@@ -80,6 +80,18 @@ uv pip install --python awaf-exact --no-deps autonomous_waf-0.2.0-py3-none-any.w
 
 The list names Python packages only. Two of them, `duckdb` and `awscrt`, also hold compiled code from other projects. That code is not on the list.
 
+## Questions an auditor may ask
+
+**Who approves a rule?** A person at your company. awaf can't change your firewall. It writes a rule into a file, and each rule starts by only counting. Adding it, and later letting it challenge or block, are [steps you take yourself](docs/RULES.md), so your normal way of approving changes applies. awaf doesn't record who approved what.
+
+**Who ran awaf, and when?** awaf keeps no record of that. AWS can: [CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html), its record of calls to your account, shows for 90 days many of the calls awaf makes, and which sign-in made them. It doesn't record the reading of files in S3 [unless you turn that on](https://docs.aws.amazon.com/AmazonS3/latest/userguide/cloudtrail-logging-s3-info.html), and AWS charges for it. Give awaf a sign-in or role of its own, so its calls are easy to tell apart.
+
+**How long is data kept?** What `awaf start` makes stays until you delete it or run it again, which replaces the report. `awaf watch` keeps the last 8 to 9 days: older log lines are deleted from its database, and older bursts from its report, with their files. `awaf watch --forget` deletes all the logs it keeps. If you need a report as evidence, copy it to where you keep evidence, and set the time yourself. [This list](docs/REPORT.md#the-files) says which files hold visitors' addresses. awaf doesn't encrypt them. For what goes to an AI, see [who keeps it, and how long](docs/AI.md#who-gets-it-and-how-long-they-keep-it).
+
+**Can it feed our security monitoring?** Only with [the messages from `awaf watch`](docs/WATCH.md), which can go to a web address of yours. It isn't a full record: some bursts are only in the report.
+
+**What if the maintainer stops?** One person looks after awaf, nobody else checks their changes, and there is no plan for a successor. awaf runs on your side and needs no server of ours, so your copy keeps working, but it gets no more fixes. The [license](LICENSE) lets you or others change it and carry on.
+
 ## Who has checked it
 
 No outside security firm has reviewed awaf. What we test ourselves, and what we do not, is in [the threat model](docs/THREAT-MODEL.md). How we do on a public checklist is in [the Scorecard page](docs/SCORECARD.md).

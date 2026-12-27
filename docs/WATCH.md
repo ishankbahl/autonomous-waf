@@ -53,7 +53,7 @@ Set the places for messages in the environment, so that no password is typed or 
 
 awaf keeps a week of logs in `awaf-data`, with your visitors' addresses in them. `awaf watch --forget` deletes them. Run it from the folder where you started `awaf watch`. If that file is ever damaged, awaf puts it aside, tells you, and reads the week again.
 
-The messages hold the same kind of summary that the AI check gets. Visitor addresses, emails, phone numbers and random codes are blanked out where awaf can recognize them. Anyone who can read that Slack channel or mailbox can read the rest.
+The messages hold the same kind of summary that the AI check gets. Visitor addresses, emails, account and phone numbers and random codes are blanked out where awaf can recognize them ([what it misses](AI.md#what-it-sends)). Anyone who can read that Slack channel or mailbox can read the rest.
 
 If you type the secret addresses and passwords into `awaf alerts`, they are saved in the `.awaf` folder in your home folder, in a file that only you can read. awaf never prints them.
 

@@ -20,7 +20,7 @@ from awaf.messages import Stop
 AI_TELLS = "For each burst, except small ones that get no message, a summary goes to {}: the most common page paths, browser names, methods and status codes, the time, and counts. If it looks like part of a longer attack, the times and counts of the earlier bursts go too. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
 AI_SENDS = AI_TELLS.format("Anthropic")
 AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst."
-AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To keep the questions in your own AWS account instead, start again with --bedrock and an AWS region."
+AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To send it to AWS instead of Anthropic, start again with --bedrock and an AWS region."
 AI_WAYS = [("claude_code", "Yes, through the Claude Code on this computer (recommended)"), ("ai", "Yes, through the Claude API, which bills you"), ("no_ai", "No, send nothing to anyone")]
 AI_OFF = "The AI check is off, so nobody confirms the bursts. Add --claude-code, --ai or --bedrock REGION to turn it on."
 
@@ -529,10 +529,10 @@ def questions(args):
 
 def permissions(args):
     from awaf import aws_setup
-    print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n"
-          "Put the name of the bucket with your access logs where it says YOUR-ACCESS-LOG-BUCKET.\n"
+    names = "It opens only the logs you named.\n" if args.bucket or args.log_group else "Put the name of the bucket with your access logs where it says YOUR-ACCESS-LOG-BUCKET.\n"
+    print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n" + names +
           "If a bucket uses its own KMS key, kms:Decrypt on that key is needed too.\n", file=sys.stderr, flush=True)
-    policy = aws_setup.policy()
+    policy = aws_setup.policy(args.bucket, args.log_group)
     if args.bedrock:
         from awaf import bedrock
         print("The parts about Bedrock let it ask one Claude model. That costs money, but changes nothing.\n", file=sys.stderr, flush=True)
@@ -544,6 +544,18 @@ def days(text):
     if not text.isdigit() or not 4 <= int(text) <= 90:
         raise argparse.ArgumentTypeError("pick a number from 4 to 90")
     return int(text)
+
+
+def bucket(text):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", text):
+        raise argparse.ArgumentTypeError("give the bucket's name only, without s3:// or *")
+    return text
+
+
+def log_group(text):
+    if not re.fullmatch(r"aws-waf-logs-[\w./#-]{1,499}", text, re.A):
+        raise argparse.ArgumentTypeError("give the log group's full name, without *. It starts with aws-waf-logs-")
+    return text
 
 
 def burst(text):
@@ -571,7 +583,7 @@ def ai_options():
     ask.add_argument("--claude-code", action="store_true", help="ask three AI reviewers about each burst, through the Claude Code on this computer")
     ask.add_argument("--ai", action="store_true", help="the same, through the Claude API, which bills you")
     ask.add_argument("--no-ai", action="store_true", help="do not ask any AI")
-    bedrock_options(options, ask, "the same, through Amazon Bedrock in your own AWS account and this region, which bills you")
+    bedrock_options(options, ask, "the same, through Amazon Bedrock, which sends them to AWS and bills your AWS account")
     return options
 
 
@@ -648,6 +660,8 @@ def parser():
     see.set_defaults(run=questions, own=see)
 
     allow = commands.add_parser("permissions", help="print the read-only AWS policy that `awaf start` and `awaf watch` need")
+    allow.add_argument("--bucket", metavar="NAME", type=bucket, action="append", default=[], help="open only this bucket with firewall or access logs. Repeat it for each bucket")
+    allow.add_argument("--log-group", metavar="NAME", type=log_group, action="append", default=[], help="open only this CloudWatch log group with firewall logs. Repeat it for each group")
     bedrock_options(allow, allow, "add the permission to ask the AI through Amazon Bedrock in this region")
     allow.set_defaults(run=permissions, own=allow)
     return top

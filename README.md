@@ -58,7 +58,7 @@ It finds your firewall and its logs, and says how much it would copy and the mos
 | `awaf questions` | Prints, word for word, what the AI check would send about the first burst in the sample, and sends nothing. [Other bursts and your own logs](docs/AI.md#what-it-sends) |
 | `awaf permissions` | Prints the AWS policy it needs |
 
-The AI check is optional, and awaf asks before it uses it. `--no-ai` leaves it off without asking. Three AI reviewers read a short summary of each burst and say if it looks like an attack. It sends that summary to Anthropic, or to Amazon Bedrock in your own account. [What is sent, and what it costs](docs/AI.md).
+The AI check is optional, and awaf asks before it uses it. `--no-ai` leaves it off without asking. Three AI reviewers read a short summary of each burst and say if it looks like an attack. It sends that summary to Anthropic, or to AWS if you choose Amazon Bedrock. [What is sent, who keeps it for how long, and what it costs](docs/AI.md).
 
 Using Claude Code? Open it in the project's folder and paste in [prompt.txt](prompt.txt). It takes you through a first check that copies no logs.
 

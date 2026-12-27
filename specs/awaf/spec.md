@@ -41,6 +41,7 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 **Acceptance criteria:**
 - Unless the person chose it, Claude Code is never started.
 - It runs with no tools, plugins, hooks or project files. If it reports that a tool is on, its answer is dropped.
+- It is told not to save the questions on the computer.
 - Text from visitors goes in as the message, never on the command line.
 - The addresses and passwords for messages are not passed on to it.
 - The tool never reads or passes on a password or token, and never prints the account's email. It asks Claude Code which kind of sign-in is in use, and says if the questions may be billed instead of counting towards a Claude plan.
@@ -75,7 +76,7 @@ The AI is off unless the person chooses it. Every command still does its whole j
 - It says what the sign-in and the libraries add that it cannot show.
 - For a small burst (AWAF-SMALL) it says that nothing is sent about it.
 
-### AWAF-BEDROCK: AI review inside the person's own AWS account
+### AWAF-BEDROCK: AI review through the person's own AWS account
 **Verification:** test
 
 Only with `--bedrock REGION`. The questions, the fixed answer fields and the time limit are the same as for the other two ways. Built to AWS's documentation and tested against a stand-in server. No real call to Bedrock has been made.
@@ -85,6 +86,8 @@ Only with `--bedrock REGION`. The questions, the fixed answer fields and the tim
 - The person names the region. Every question goes to that region, in the AWS account of the sign-in they picked. If the sign-in changes to another account later, nothing is sent.
 - A Bedrock token left in the terminal is not used, because it could belong to another account.
 - Before the first question it says which account and region are used, where AWS can answer the questions, and that AWS can keep them.
+- Nothing awaf shows says that the questions stay inside the person's account. They go to AWS.
+- `docs/AI.md` says for each way of asking who gets the questions, how long they are kept and if they can be used for training, with links to the companies' own pages and the day those were read.
 - A version of the model that can answer anywhere in the world is used only if the person names it.
 - A model or profile that is not Claude, or an ARN from another region or account, is refused before anything is sent.
 - `awaf permissions --bedrock REGION` adds the permission to ask that one model, and nothing else.
@@ -330,8 +333,10 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 
 **Acceptance criteria:**
 - User agents and paths go to reviewers JSON-quoted, cut to 160 characters, with control characters escaped.
-- Addresses, emails, phone numbers (9 or more digits) and random codes (12 or more letters and digits) are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
-- Ordinary page names, dates and browser versions reach the reviewers unchanged.
+- Addresses, emails and random codes of 12 or more letters and digits are blanked out of the text that goes to reviewers, also when they are hidden behind %-codes.
+- So are numbers of 7 or more digits, with or without spaces and dashes, and numbers written like a sort code (20-00-00). A shorter number, from 3 digits up, is blanked when it follows a word for a person or an account, such as `/customer/4821`.
+- A code of 8 to 11 letters and digits that is a whole page part is blanked when it changes often between letters and digits. That finds about half of them.
+- Ordinary page names, dates, years, page numbers, status codes and browser versions reach the reviewers unchanged. So does a number of 6 digits or fewer after any other word.
 - The tool says, before it asks the reviewers, that this does not catch everything.
 
 Whether reviewers can be talked out of an alert is measured in `bench/`, not unit tested.
@@ -466,6 +471,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - A call to AWS that is not on the fixed list of read calls is refused before it is sent. The one exception is asking the AI through Amazon Bedrock, and only when the person chose that.
 - `awaf permissions` prints a policy with every call the tool makes and no others, and `docs/START.md` shows the same policy.
+- With `--bucket NAME` or `--log-group NAME`, the policy opens those logs and no others. A name with a `*` in it is refused.
 
 ### AWAF-LOGS: AWS log files become one table
 **Verification:** test
@@ -557,6 +563,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - `awaf start` finds the firewall, site and logs, says what it will copy and how big it is, and asks before copying.
 - It also says what the copy can cost at most, at AWS's list price for US East, with the price it used. When the size isn't known, it says the cost isn't known.
 - Before it asks, it says what will be missing from the results and why, such as no access logs.
+- When the firewall hides parts of a request from its logs, awaf only asks to see the parts it reads: the page address, the method, and the headers User-Agent, X-Forwarded-For, CF-Connecting-IP and X-Amz-Cf-Id. It never questions hiding anything else, such as cookies, the Authorization header or the query string.
 - A second run copies only what is missing.
 - `awaf start` deletes its working database at the end, also when the run fails. `awaf watch` keeps its own until `--forget`.
 
@@ -618,8 +625,10 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 The module is in `deploy/terraform`. The workflow `container.yml` also validates it, runs its own tests against a made-up AWS, and scans it.
 
 **Acceptance criteria:**
-- The task's role holds exactly the actions `awaf permissions` prints, and none that write. `kms:Decrypt` is added only for keys the user names.
+- The task's role holds exactly the actions `awaf permissions --bucket NAME` prints, and none that write. It opens the log buckets the user names and no log group, because the module reads its logs from buckets. `kms:Decrypt` is added only for keys the user names.
 - No action has a `*`. Each `*` as a resource is explained in the module's README, and each skipped check of the scanner has its reason next to it.
 - The message address stays in a secret that the user made. Terraform gets the secret's name and never reads the address.
 - awaf writes its log as JSON lines there, so each burst and its whole rule can be read from the log group.
 - Nothing can connect to the task. It has a read-only disk and runs as the image's user. Its saved state is encrypted, and only the task can connect to it.
+- The saved state and awaf's output use a KMS key of the user's own when they name one, and keys AWS holds when they don't. Naming a key gives no role more rights. The README has the policy the key needs.
+- The module says what its log group holds: every message in full, without visitor addresses.
