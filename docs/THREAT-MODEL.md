@@ -164,6 +164,16 @@ So bursts that awaf told you about still count as normal later. Act on the first
 
 **Not covered:** the lists are copies from the day we read them, and they get old. A block registered to a company can hold more than its crawler. An attacker who gets a machine inside one and uses the right name is **not looked at**, and no rule may hit them. The other way round, Baidu's and Moz's real crawlers are treated like any visitor, so a rule may count them.
 
+### Faked proxy headers
+
+**Could try:** sending `CF-Connecting-IP` or `X-Forwarded-For` with a made-up address. Proxies use these headers to pass on a visitor's address, and any visitor can send them too. A tool that believes them blames the wrong address, or takes a site without a proxy for one behind a proxy.
+
+**What stops it:** awaf believes such a header only when the request came from an address that Cloudflare or CloudFront publishes as its own. From CloudFront it takes the last address in `X-Forwarded-For`, the one that CloudFront adds. Every other request counts for the address that connected. Each day has one vote on what is in front, so a flood on one day doesn't change it. awaf gives a limit only where AWS counts the same address as awaf did: with no known proxy in front, or when every request that got through came from Cloudflare. In the other cases the report says why there is no limit and what to do.
+
+**Checked by:** AWAF-PROXY, AWAF-LIMIT-ADVICE, `test_a_flood_with_a_made_up_header_hides_nothing`, `test_behind_cloudfront_only_the_address_it_added_is_believed`, `test_one_day_does_not_decide_what_is_in_front`, `test_no_limit_is_given_where_a_visitor_can_choose_what_aws_counts`, `test_a_limit_counts_in_aws_what_the_replay_counted`.
+
+**Not covered:** the address lists are copies from the day we read them, and they get old. Anybody can rent a Cloudflare Worker, and a site that is open to everybody can be reached from one with a made-up `CF-Connecting-IP`. awaf can't see that, so let only your own Cloudflare account reach the site. Somebody's own CloudFront distribution could do the same. A proxy that awaf doesn't know, or CloudFront through a private address, looks like one busy visitor, and awaf says so. Somebody who sends more requests than all visitors together on most days can still change what awaf takes to be in front.
+
 ### Hiding one attack behind many
 
 **Could try:** a flood of loud bursts, so that the one that matters is lost, or the AI checks run out.

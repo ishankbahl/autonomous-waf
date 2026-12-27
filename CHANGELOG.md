@@ -10,11 +10,13 @@ Finding bursts
 - When no rule is safe, awaf can suggest a limit on requests from one visitor.
 - Small bursts without safe advice are listed once a day. They don't send a message of their own.
 - A crawler's name is trusted only from its owner's own addresses.
+- A visitor's address is taken from a proxy header only when the request came from Cloudflare's or CloudFront's own addresses. Before, a visitor could send that header and choose the address that awaf believed.
 
 Rules
 
 - Each suggested rule is also written as Terraform code. Like the AWS JSON, it only counts.
 - `awaf rules` says what a rule you added has counted, and what to do next.
+- Behind Cloudflare, a limit counts by the visitor's address and no longer by Cloudflare's. Behind CloudFront, awaf gives no limit and says why. If `awaf watch` already runs behind Cloudflare, run `awaf watch --forget` once to get limits again.
 
 AI check
 
