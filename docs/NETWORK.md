@@ -21,7 +21,7 @@ awaf has no usage statistics, no crash reports and no update check. The project 
 | `portal.sso.<region>.amazonaws.com`, `oidc.<region>.amazonaws.com` | the same, if your profile signs in with `aws sso login` | Swaps your saved sign-in for short-lived keys. | Use another kind of profile |
 | `<region>.signin.aws.amazon.com` | the same, if you signed in with `aws login` | Renews the short-lived keys. | Use another kind of profile |
 | `169.254.169.254`, `169.254.170.2`, `169.254.170.23` | the same, if no other AWS sign-in is found | Asks the AWS machine that awaf runs on for its role. These addresses never leave that machine or its own network. They use http, because AWS offers nothing else there. | Set `AWS_EC2_METADATA_DISABLED=true` for the first one. The other two are only used if AWS has set them for a container. |
-| `api.anthropic.com` | only with `--ai`, or if you pick the Claude API when asked | Sends a short summary of each burst to the AI reviewers. The README says [what is in it](../README.md#the-ai-check). | `--no-ai` |
+| `api.anthropic.com` | only with `--ai`, or if you pick the Claude API when asked | Sends a short summary of each burst to the AI reviewers. The page about the AI check says [what is in it](AI.md#what-it-sends). | `--no-ai` |
 | `bedrock-runtime.<region>.amazonaws.com` | only with `--bedrock REGION` | Sends the same summary to the AI reviewers through Amazon Bedrock in your own AWS account. | `--no-ai` |
 | `hooks.slack.com`, `hooks.slack-gov.com` | `awaf watch` and `awaf alerts --test`, if you set up Slack | Sends the message about a burst. | Don't set up Slack |
 | `events.pagerduty.com`, `events.eu.pagerduty.com` | the same, if you set up PagerDuty | Opens or closes an incident. | Don't set up PagerDuty |

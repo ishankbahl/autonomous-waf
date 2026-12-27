@@ -9,7 +9,7 @@ If your site is already behind Cloudflare and you can join their beta, use their
 | Traffic | Looks about every 10 minutes and compares with the site's own past | The same, read from AWS WAF log files | AWS saves logs as files, some minutes later. There is no live feed that a read-only tool can use |
 | First checks | A large share from one client or fingerprint, odd error rates, bursts on one page, page lists that scanning tools ask for | The same four kinds, plus limits like "too many failed requests from one visitor" | On our tests a plain failed-request limit was hard to beat, so awaf can suggest one |
 | First small model | Ranks the bursts and drops unusual but harmless ones | Ranks them. Drops none | When ours dropped bursts, days it was not trained on got more false alarms, not fewer |
-| AI reviewers | Several, each with its own point of view | Three: the attack, the business, the damage | |
+| AI reviewers | Several, each with its own point of view | Three: the attack, the business, the damage. Off until you say yes | The check sends a summary to Anthropic or Amazon Bedrock, and can cost you money |
 | Second small model | Joins the votes with the first model's score and decides | The same | |
 | Alert | Only when the whole chain says attack | The same with AI on. If the AI fails, or the day's questions are used up, the message still goes out and says "not confirmed" | A broken reviewer must not hide an attack |
 | Summary | A separate AI writes it in plain words | The same, or fixed text with AI off | |

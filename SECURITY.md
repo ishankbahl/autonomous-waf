@@ -44,7 +44,7 @@ Only the newest code on the `main` branch. There are no older versions with fixe
 
 ## Get the right program
 
-There is no package to download from PyPI, the public store for Python packages. Install awaf from a copy of this project, as the [README](README.md#1-install) says.
+There is no package to download from PyPI, the public store for Python packages. Install awaf from a copy of this project, as the [README](README.md#install-it-and-try-it) says.
 
 **`pip install awaf` and `uvx awaf` give you a different program by somebody else.** It has the same short name and is not connected to this project. The full name of this one, `autonomous-waf`, is not on PyPI either. If you see it there and this page still says so, it is not from us.
 
