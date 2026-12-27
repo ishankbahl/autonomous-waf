@@ -415,7 +415,7 @@ Some ordinary things look like an attack. Each alert says so when one of them fi
 **Acceptance criteria:**
 - With fewer than 3 full days of traffic before the burst, the note says how many there were.
 - Many visitors with a few requests each and nearly only normal answers: the note says that it can be a new page, form or app of the site itself.
-- A name that is new to the site and gets nearly only normal answers: the note says that it can be a search engine, a partner or a tool of the site's owner, and to find out who it is first.
+- A name that is new to the site and gets nearly only normal answers: the note says that it can be a search engine, a partner or a tool of the site's owner, and to find out who it is first. This holds for whatever the burst was found by, such as its fingerprint, when at least 90% of it came from a program's name that is new to the site.
 - When the log has no answers, awaf can't tell such visitors from an attack. The rule or limit stays, and the note says that the log does not say how the site answered.
 - When the same burst, or an earlier one that this advice would have counted too, was seen on other days, the note says how many bursts and on how many days, and that it can be a daily job of the site or a partner. It also says that the check against normal traffic can leave these bursts out.
 - A note never holds a visitor's address.

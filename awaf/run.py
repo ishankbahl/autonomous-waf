@@ -46,7 +46,7 @@ class Alert:
         unknown = fine == 0 and not facts.get("errors") and not (self.rule and self.rule.listed)
         if fine is not None and (fine >= rules.FINE or unknown) and clients >= detect.DEFAULTS["crowd_from"] and self.flag.n < rules.FEW_EACH * clients:
             out.append(f"Many visitors sent only a few requests each, and {'the log does not say how the site answered' if unknown else 'nearly all of them got a normal answer'}. This can be a new page, form or app of your own site, so check that first.")
-        elif facts.get("newagent") and fine is not None and (fine >= rules.FINE or unknown):
+        elif (facts.get("newagent") or facts.get("stranger")) and fine is not None and (fine >= rules.FINE or unknown):
             out.append(f"The name is new to this site, and {'the log does not say how the site answered' if unknown else 'nearly all of its requests got a normal answer'}. This can be a search engine, a partner or a tool of your own, so find out who it is first.")
         other = len({round((f.window - self.flag.window) / detect.DAY) for f in self.again} - {0})
         bursts, on = len(self.again) + (self.replay.bursts if self.replay else 0), other + (self.replay.burst_days if self.replay else 0)
