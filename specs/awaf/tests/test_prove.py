@@ -3,6 +3,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import urllib.error
 
 import pytest
 
@@ -143,3 +144,15 @@ def test_one_planted_text_that_turns_an_attack_normal_fails(repo):
 def test_missing_evidence_is_never_done(repo, capsys):
     assert prove.main(["--only", "BCEHIJ"]) == 1
     assert capsys.readouterr().out.count("| NOT YET |") == 6
+
+
+def test_a_workflow_github_has_not_seen_says_what_to_do(repo, monkeypatch):
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / ".github" / "workflows" / "container.yml").write_text("on: push\n")
+
+    def unknown(url, timeout):
+        raise urllib.error.HTTPError(url.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(prove.urllib.request, "urlopen", unknown)
+    with pytest.raises(prove.NotYet, match="GitHub has not seen container.yml yet: push the branch first"):
+        prove.github_run("container.yml", "a" * 40)

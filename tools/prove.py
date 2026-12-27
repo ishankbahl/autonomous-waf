@@ -5,6 +5,7 @@ import pathlib
 import random
 import re
 import sys
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -46,7 +47,11 @@ def ask(url):
 
 def github_run(workflow, commit):
     need((evidence.ROOT / ".github" / "workflows" / workflow).exists(), f"there is no {workflow} workflow yet")
-    runs = ask(f"https://api.github.com/repos/{REPO}/actions/workflows/{workflow}/runs?head_sha={commit}&per_page=5")["workflow_runs"]
+    try:
+        runs = ask(f"https://api.github.com/repos/{REPO}/actions/workflows/{workflow}/runs?head_sha={commit}&per_page=5")["workflow_runs"]
+    except urllib.error.HTTPError as e:
+        need(e.code != 404, f"GitHub has not seen {workflow} yet: push the branch first")
+        raise
     need(runs, f"no GitHub run of {workflow} for {commit[:7]}")
     run = runs[0]
     need(run["status"] == "completed", f"the GitHub run is still going: {run['html_url']}")
