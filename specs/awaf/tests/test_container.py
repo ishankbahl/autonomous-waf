@@ -91,6 +91,8 @@ def test_only_named_files_reach_the_build():
     ("setting up", 2 * HOUR, True, 0),
     ("setting up", 4 * HOUR, True, 6),
     ("mending", 2 * HOUR, True, 0),
+    ("first check since the start", 1 * HOUR, True, 0),
+    ("first check since the start", 4 * HOUR, True, 6),
     (None, None, False, 4),
 ])
 def test_the_health_check_notices_when_the_checks_stop(state, last_round, held, code, tmp_path, monkeypatch):
@@ -98,7 +100,8 @@ def test_the_health_check_notices_when_the_checks_stop(state, last_round, held, 
     folder = tmp_path / "awaf-data" / "shop"
     if state:
         folder.mkdir(parents=True)
-        health.write(folder, {"state": state, "alive": f"{datetime.now(UTC).replace(tzinfo=None) - last_round:%Y-%m-%dT%H:%M:%S}"})
+        note = {"state": "ok", "starting": True} if state.startswith("first") else {"state": state}
+        health.write(folder, note | {"alive": f"{datetime.now(UTC).replace(tzinfo=None) - last_round:%Y-%m-%dT%H:%M:%S}"})
     running = held and lock.take(folder)
     try:
         assert cli.main(json.loads(last("HEALTHCHECK").partition(" CMD ")[2])[1:]) == code

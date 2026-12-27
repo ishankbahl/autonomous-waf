@@ -67,7 +67,7 @@ def works(folder, now):
     """Whether the program itself still goes round. A sign-in that ended does not count, because a restart cannot mend that."""
     note = read(folder)
     alive = when(note.get("alive"))
-    limit = FIRST_COPY if note.get("state") in BUSY else timedelta(minutes=MINUTES)
+    limit = FIRST_COPY if note.get("starting") or note.get("state") in BUSY else timedelta(minutes=MINUTES)
     return bool(alive) and lock.taken(folder) and now - alive <= limit
 
 

@@ -55,6 +55,8 @@ class Keeper:
             raise Stop("watch_running", name=folder.name)
         self.lock, self.folder = taken, folder.resolve()
         self.note = health.read(folder) | {"label": self.label or folder.name, "name": self.about.get("firewall", folder.name), "account": self.about.get("account"), "once": bool(self.args.once)}
+        # Without this, a slow first check after a restart looks like a program that hangs.
+        self.mark(starting=True)
 
     def mark(self, **facts):
         self.note |= {"alive": f"{live.utc_now():%Y-%m-%dT%H:%M:%S}"} | facts
@@ -268,7 +270,7 @@ class Keeper:
                 self.close()
         if self.folder:
             facts["size"] = sum(p.stat().st_size for p in self.folder.glob("watch.duckdb*") if p.is_file())
-        self.mark(**facts)
+        self.mark(**facts, starting=False)
         self.service.write_metrics()
 
     def close(self):

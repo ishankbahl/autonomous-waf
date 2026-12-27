@@ -470,6 +470,29 @@ def test_health_says_how_each_firewall_is(office, capsys):
     assert "not running" in capsys.readouterr().out
 
 
+# Traces: AWAF-HEALTH, AWAF-CONTAINER
+@pytest.mark.parametrize("words", [(), ("--firewall", "shop")])
+def test_a_long_first_check_after_a_restart_counts_as_running(office, words):
+    office.ready()
+    office.go(BEGAN + timedelta(minutes=10), *words)
+    office.at(BEGAN + timedelta(hours=5))
+    real, seen = kept.reopen, []
+
+    def reopen(*args):
+        if not seen:
+            for later in (0, 1, 2.9, 3.1):
+                office.patch.setattr(health, "utc_now", lambda later=later: office.now + timedelta(hours=later))
+                seen.append(office.health("--running"))
+        return real(*args)
+    office.patch.setattr(kept, "reopen", reopen)
+    office.go(BEGAN + timedelta(hours=5, minutes=10), *words)
+    assert seen == [health.FINE, health.FINE, health.FINE, health.STOPPED]
+    held = lock.take(office.state("shop").parent)
+    office.patch.setattr(health, "utc_now", lambda: office.now + timedelta(minutes=31))
+    assert office.health("--running") == health.STOPPED
+    held.close()
+
+
 # Traces: AWAF-HEALTH
 def test_health_after_checks_from_a_scheduler_goes_by_the_time_only(office, capsys):
     office.ready("shop")

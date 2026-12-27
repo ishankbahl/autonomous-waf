@@ -237,7 +237,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 **Acceptance criteria:**
 - `awaf health` prints one plain line for each firewall. Exit code 0 means that the logs of every firewall were read in the last 30 minutes, or in the time given with `--late MINUTES`. 3 means late, 4 never checked, 5 damaged, 6 not running. With several problems the highest number counts.
 - It reads small files that `awaf watch` writes. It uses no network and no AWS sign-in, and works while `awaf watch` runs.
-- With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this.
+- With `--running` it only asks if `awaf watch` itself still works, because a restart does not fix an AWS sign-in. The container's health check uses this. The first check after a start, and a copy of the past week, may take 3 hours; every later round 30 minutes.
 
 ### AWAF-MEMORY: Memory and threads can be limited
 **Verification:** test
