@@ -9,6 +9,7 @@ from datetime import datetime
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from awaf import detect, review, store
 from awaf import run as runner
+from bench import data
 from bench.simple import NAMES
 
 LIMITS = [5, 10, 20, 50, 100, 200, 300, 500, 1000, 2000, 5000]
@@ -16,6 +17,7 @@ BUDGET = 0.0001
 
 
 def load(folder, part, memory="6GB", threads=8):
+    data.first_mix(pathlib.Path(folder))
     meta = json.load(open(f"{folder}/campaigns.json"))
     ids = [c["id"] for c in meta["campaigns"] if c["part"] == part]
     a, b = (meta["start"], meta["cut"]) if part == "tune" else (meta["cut"], meta["last"])

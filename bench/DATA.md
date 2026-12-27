@@ -30,9 +30,12 @@ None of this is in the repository: some licences don't allow it, and it is large
 | `data/attacks/vps/campaigns.parquet` | <https://github.com/masafykun/vps-attack-dataset>: data/web_attacks_2026-06-26_2026-10-19.csv.gz | 3,355,703 | CC BY 4.0 | `uv run --group bench python -I -X utf8 bench/sources/attack_vps.py data/attacks/vps/raw data/attacks/vps` |
 | `data/attacks/webbot/campaigns.parquet` | <https://m4d.iti.gr/web-bot-detection-dataset/>: web_bot_detection_dataset.zip | 32,219,868 | CC BY-NC-SA, not for commercial use | `uv run --group bench python -I -X utf8 bench/sources/attack_webbot.py data/attacks/webbot/raw data/attacks/webbot` |
 | `data/ja4/ua_ja4.parquet` | the honeypot file above, and the three pages named in sources/ATTACKS.md: agents.json, fingerprints.json and ja4plus-mapping.csv, into data/ja4/agentfp/raw, northweb/raw and foxio/raw | 330,569 | MIT, MIT and BSD 3-Clause | `uv run --group bench python bench/sources/ja4_table.py data/ja4 data/finch/events.jsonl.zst data/ja4/ua_ja4.parquet` |
+| `data/artex/artex.zip` | <https://zenodo.org/records/25038534>: artex-agentic-web-attack-dataset-v1.zip, saved as artex.zip | 169,636,562 | CC BY 4.0 | put it there as it is |
+| `data/mixed/mixed.parquet` | the library log, the honeypot file and artex.zip |  | those of the three files | `uv run --group bench python bench/attacks.py data/library/full.parquet data/finch/events.jsonl.zst data/artex/artex.zip data/mixed` |
 
 | Download | Checksum |
 |---|---|
+| artex-agentic-web-attack-dataset-v1.zip | md5 8d8b2ac26fed059e3a34d7ba6deb9fdf, as listed by Zenodo |
 | public_v2.json | md5 2f126f1f33a8cb7851c2863094998788, as listed by Zenodo |
 | events.jsonl.zst | sha256 438202e520b432e7c6a9e0415c02d69242e08c64b7eab52883ebbcb8b54eee91 |
 | scanners-user-agents.data | sha256 d92d09898d00f77c62c72b09973d99199de29cd0c4a9b2607f5ac1cd2745950e |

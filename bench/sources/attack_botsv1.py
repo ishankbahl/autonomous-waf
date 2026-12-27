@@ -41,4 +41,4 @@ def found(raw):
     return [c.staged(outside), c.staged(inside)]
 
 
-c.write("botsv1", found(sys.argv[1]), sys.argv[2])
+c.write("botsv1", found(c.raw()), sys.argv[2])

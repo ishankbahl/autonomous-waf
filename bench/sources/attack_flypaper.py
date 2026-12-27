@@ -19,4 +19,4 @@ def rows(raw):
 
 
 why = "our rule: honeypot, same User-Agent, gaps under 1 hour; password guessing when over half of the requests carry a login"
-c.write("flypaper", c.honeypot(rows(sys.argv[1]), why), sys.argv[2])
+c.write("flypaper", c.honeypot(rows(c.raw()), why), sys.argv[2])
