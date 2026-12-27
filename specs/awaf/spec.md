@@ -50,6 +50,46 @@ Only with `--claude-code`, or when the person picks it at the question. It start
 - It stops asking when a plan limit is 90% used. The report shows the other bursts as not reviewed, and the last lines printed say how many and why. In live watching it asks again after an hour.
 - An answer that takes longer than 90 seconds is given up, and the program is ended with everything it started.
 
+### AWAF-NO-AI-NEEDED: Complete with the AI off
+**Verification:** test
+
+The AI is off unless the person chooses it. Every command still does its whole job without it, and says plainly what was not checked.
+
+**Acceptance criteria:**
+- With no AI program and no connection, `demo` and `start` give every burst its own part in the report, its requests as a file, and a rule file when a safe rule was found.
+- The rules and the request files are the same, byte for byte, as with the AI on.
+- The report, the last lines printed and every message say that no AI looked at the bursts, so some may be normal traffic. None of them calls a burst an attack.
+- `watch` sends every burst, marked as not confirmed, and says so when it starts. A day with nothing new is reported as "No new unusual bursts".
+- `alerts`, `permissions` and `questions` never need an AI.
+
+### AWAF-QUESTIONS: Read what would be sent, before anything is
+**Verification:** test
+
+`awaf questions` prints every question the AI reviewers would get about a burst, and sends nothing. It uses the built-in sample, or a folder of logs.
+
+**Acceptance criteria:**
+- It never starts Claude Code, opens a connection or asks an AI, whatever way of asking is chosen.
+- For each way of asking, what it prints is the same, character for character, as what that way really receives.
+- It prints the fixed instructions too.
+- The fourth question depends on the first three answers. It shows which words can change, and every word that can be there.
+- It says what the sign-in and the libraries add that it cannot show.
+
+### AWAF-BEDROCK: AI review inside the person's own AWS account
+**Verification:** test
+
+Only with `--bedrock REGION`. The questions, the fixed answer fields and the time limit are the same as for the other two ways. Built to AWS's documentation and tested against a stand-in server. No real call to Bedrock has been made.
+
+**Acceptance criteria:**
+- Unless the person chose it, nothing is sent to Bedrock and `awaf permissions` does not mention it.
+- The person names the region. Every question goes to that region, in the AWS account of the sign-in they picked. If the sign-in changes to another account later, nothing is sent.
+- A Bedrock token left in the terminal is not used, because it could belong to another account.
+- Before the first question it says which account and region are used, where AWS can answer the questions, and that AWS can keep them.
+- A version of the model that can answer anywhere in the world is used only if the person names it.
+- A model or profile that is not Claude, or an ARN from another region or account, is refused before anything is sent.
+- `awaf permissions --bedrock REGION` adds the permission to ask that one model, and nothing else.
+- No access, a wrong model, a limit, a timeout, an ended sign-in or an unusable answer leaves the burst marked as not reviewed, with the reason in plain words.
+- `awaf watch` remembers the region, model and account.
+
 ### AWAF-RANK: A small model ranks the bursts
 **Verification:** test
 
@@ -186,7 +226,7 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 **Verification:** test
 
 **Acceptance criteria:**
-- A call to AWS that is not on the fixed list of read calls is refused before it is sent.
+- A call to AWS that is not on the fixed list of read calls is refused before it is sent. The one exception is asking the AI through Amazon Bedrock, and only when the person chose that.
 - `awaf permissions` prints a policy with every call the tool makes and no others, and the README shows the same policy.
 
 ### AWAF-LOGS: AWS log files become one table
@@ -276,3 +316,18 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 - A result measured on older code is refused, and the command to run again is named.
 - Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
 - A missed detection mark can only close as a limit after five different ideas, each with its own locked part, all listed in `bench/TRIES.md`, with the simple method that does as well named at the top of the README.
+
+### AWAF-AI-BENCH: The reviewers are measured on moments and bursts anyone can check
+**Verification:** test
+
+`bench/busy.py` puts made-up harmless busy moments on top of real traffic and counts how many would be sent as an attack. `bench/old_bursts.py` asks today's reviewers about bursts whose answers were saved earlier.
+
+**Acceptance criteria:**
+- A moment goes through the same steps as real traffic: flagged, rule drafted, tried on old traffic, summarised. The reviewers see nothing extra.
+- There are at least 60 final moments, at least 6 of each kind, and each kind says why it is hard. Practice moments are separate, on other days.
+- The final moments are locked by their hash. A changed file is refused.
+- A moment that is never flagged is counted apart from one the reviewers held back.
+- Every old burst is rebuilt from its data. One that is not found again stops the comparison.
+- Old and new answers are turned into a label the same way. The lower of the two old counts is the one to beat.
+- Nothing is asked twice for the same question, and a changed instruction is asked again. A stopped run carries on later, and a result is saved only when every answer is in.
+- `bench/busy.py` asks nothing unless told to.

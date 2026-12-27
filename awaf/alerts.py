@@ -83,7 +83,7 @@ def brief(item):
 
 def started(site, folder, now, at, ai):
     lines = [
-        "It checks for new logs every 5 minutes and sends a message here when it finds an attack. It never blocks anything.",
+        f"It checks for new logs every 5 minutes and sends a message here when it finds {'an attack' if ai else 'an unusual burst'}. It never blocks anything.",
         "The AI checks each burst, and only confirmed attacks are sent. The others are in the daily message and the report." if ai else "No AI is on, so every unusual burst is sent, marked as not confirmed.",
         f"A daily message comes at about {at:%H:%M} UTC. If it does not come, the watcher is not running.", f"The report: {folder / 'report.html'}",
     ]
@@ -92,7 +92,7 @@ def started(site, folder, now, at, ai):
 
 def daily(x, site, folder, now):
     sent, held = x["sent"], x["held"]
-    lines = [f"Read {x['requests']:,} new requests since the last daily message. {report.count(sent, 'burst')} sent." if sent else f"Read {x['requests']:,} new requests since the last daily message. No attacks to report."]
+    lines = [f"Read {x['requests']:,} new requests since the last daily message. {report.count(sent, 'burst')} sent." if sent else f"Read {x['requests']:,} new requests since the last daily message. {'No attacks to report.' if held else 'No new unusual bursts.'}"]
     if held:
         lines.append(f"{report.count(len(held), 'unusual burst')} not confirmed by the AI, so not sent: " + "; ".join(held[:10]) + ("; and more" if len(held) > 10 else "") + ". They are at the end of the report.")
     lines += x["lines"] + [f"The report: {folder / 'report.html'}"]

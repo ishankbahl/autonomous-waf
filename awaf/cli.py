@@ -1,4 +1,4 @@
-# The `awaf` command: demo, start, watch, alerts and permissions (2026-12-25)
+# The `awaf` command: demo, start, watch, alerts, questions and permissions (2026-12-25)
 import argparse
 import contextlib
 import json
@@ -6,6 +6,7 @@ import pathlib
 import re
 import shutil
 import sys
+import tempfile
 import traceback
 import webbrowser
 from datetime import UTC, timedelta
@@ -13,11 +14,12 @@ from datetime import UTC, timedelta
 from awaf import __version__
 from awaf.messages import Stop
 
-AI_SENDS = "For each burst, a summary goes to Anthropic: the most common page paths, browser names, methods and status codes, the time, and counts. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
-AI_NOTICE = f"The AI reviewers are on, which adds some seconds for each burst. {AI_SENDS}"
-AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS}"
+AI_TELLS = "For each burst, a summary goes to {}: the most common page paths, browser names, methods and status codes, the time, and counts. Addresses, emails, phone numbers and random codes in it are blanked out where awaf can recognize them. It cannot recognize a person's name in a page path."
+AI_SENDS = AI_TELLS.format("Anthropic")
+AI_NOTICE = "The AI reviewers are on, which adds some seconds for each burst."
+AI_QUESTION = f"Should Claude check each burst and say if it is a real attack? We recommend it: without it, some of the bursts you see will be normal traffic. {AI_SENDS} To read exactly what would be sent, run awaf questions first. To keep the questions in your own AWS account instead, start again with --bedrock and an AWS region."
 AI_WAYS = [("claude_code", "Yes, through the Claude Code on this computer (recommended)"), ("ai", "Yes, through the Claude API, which bills you"), ("no_ai", "No, send nothing to anyone")]
-AI_OFF = "The AI check is off, so nobody confirms the bursts. Add --claude-code or --ai to turn it on."
+AI_OFF = "The AI check is off, so nobody confirms the bursts. Add --claude-code, --ai or --bedrock REGION to turn it on."
 
 
 # Names from AWS or a log file could hold codes that change what the terminal shows.
@@ -68,7 +70,13 @@ def progress(what):
 
 def ai_reviewer(args, told=False):
     from awaf import review
-    notice = "The AI reviewers are on, which adds some seconds for each burst." if told else AI_NOTICE
+    notice = AI_NOTICE if told else f"{AI_NOTICE} {AI_SENDS}"
+    if args.bedrock:
+        from awaf import bedrock
+        ask = bedrock.Asker(args.bedrock, args.bedrock_model, args.profile, args.bedrock_account)
+        say(f"{AI_NOTICE} {AI_TELLS.format('Amazon Bedrock')} {ask.told()}")
+        args.bedrock_model, args.bedrock_account = ask.model, ask.account
+        return review.Reviewers(ask)
     if args.claude_code:
         from awaf import claude_code
         say(f"{notice} They are asked through the Claude Code on this computer. {claude_code.signed_in()}")
@@ -89,7 +97,7 @@ def ai_reviewer(args, told=False):
 
 # Asks once whether the AI should check the bursts, unless the command already says so.
 def choose_ai(args):
-    if args.claude_code or args.ai:
+    if args.claude_code or args.ai or args.bedrock:
         return ai_reviewer(args)
     if args.no_ai or args.yes:
         say(AI_OFF)
@@ -103,7 +111,7 @@ def choose_ai(args):
             say(AI_OFF)
             return None
         try:
-            ai = ai_reviewer(argparse.Namespace(claude_code=way == "claude_code", ai=way == "ai"), told=True)
+            ai = ai_reviewer(chosen_way(way), told=True)
         except Stop as stop:
             say(f"\n{stop}\n")
             continue
@@ -122,6 +130,8 @@ def finish(logs, args, demo=False, ai=None):
     say(f"Done. {len(page.items)} unusual {'burst' if len(page.items) == 1 else 'bursts'} of traffic, {ruled} with a rule to try.")
     if ai and page.items:
         say(f"The AI reviewers confirmed {sum(i['review']['label'] == 'likely attack' for i in page.items)} of them as attacks.")
+    if not ai and page.items:
+        say("Not confirmed: no AI looked at them, so some may be normal traffic.")
     for why, n in (ai.failed if ai else {}).items():
         say(f"The AI reviewers did not finish {n} of them: {why}.")
     say(f"Report: {path}")
@@ -172,14 +182,19 @@ def confirm(plan, folder, yes):
             raise Stop("copy_said_no")
 
 
+def log_folder(typed):
+    # Windows passes "C:\My logs\" with the closing quote mark still on the end.
+    folder = pathlib.Path(typed.rstrip('"'))
+    if not folder.is_dir():
+        raise Stop("file_not_folder" if folder.is_file() else "no_folder", folder=folder)
+    return folder
+
+
 def start(args):
     from awaf import aws_logs
     where = pathlib.Path(args.data)
     if args.folder:
-        # Windows passes "C:\My logs\" with the closing quote mark still on the end.
-        folder, notes = pathlib.Path(args.folder.rstrip('"')), []
-        if not folder.is_dir():
-            raise Stop("file_not_folder" if folder.is_file() else "no_folder", folder=folder)
+        folder, notes = log_folder(args.folder), []
         where, ai = where / "folder", choose_ai(args)
     else:
         from awaf import aws_setup
@@ -240,7 +255,12 @@ def delete_watched(path):
 
 
 def chosen_ai(args):
-    return next((way for way, _ in AI_WAYS if getattr(args, way)), None)
+    return next((way for way in ("bedrock", *(way for way, _ in AI_WAYS)) if getattr(args, way)), None)
+
+
+def chosen_way(way, bedrock=(None, None, None), profile=None):
+    region, model, account = bedrock
+    return argparse.Namespace(claude_code=way == "claude_code", ai=way == "ai", no_ai=way == "no_ai", bedrock=way == "bedrock" and region, bedrock_model=model, bedrock_account=account, profile=profile)
 
 
 def set_up(args):
@@ -299,6 +319,8 @@ def watch(args):
     path = watched(args)
     k = open_watched(path) if path else None
     if k:
+        # The questions stay in the account this watcher was set up with.
+        args.profile, args.bedrock_account = args.profile or k.get("profile"), k.get("account")
         try:
             ai = ai_reviewer(args)
         except Stop as stop:
@@ -319,12 +341,13 @@ def watch(args):
             raise Stop("other_site", have=site, site=args.site)
         way = chosen_ai(args) or k.get("ai")
         out = pathlib.Path(args.out or k.get("out") or "awaf-live").resolve()
-        k.set(ai=way, out=str(out), profile=args.profile or k.get("profile"))
+        asked = [args.bedrock, args.bedrock_model, args.bedrock_account] if args.bedrock else k.get("bedrock", [None] * 3)
+        k.set(ai=way, bedrock=asked, out=str(out), profile=args.profile or k.get("profile"))
         login = live.Login(k.get("profile"), k.get("account"), k.get("firewall"))
     finally:
         k.con.close()
     if way != "no_ai" and not ai:
-        ai = live.Later(lambda: ai_reviewer(argparse.Namespace(claude_code=way == "claude_code", ai=way == "ai", no_ai=False), told=True))
+        ai = live.Later(lambda: ai_reviewer(chosen_way(way, asked, login.profile), told=True))
     say(f"\nWatching {aws_logs.short_site(site)}. The report is {out / 'report.html'}")
     if there:
         say("Messages go to: " + ", ".join(places.NAMES[place] for place in there))
@@ -379,18 +402,55 @@ def alerts(args):
         places.menu(asker(False), say, message)
 
 
+def questions(args):
+    from awaf import aws_logs, aws_rules, run
+    from awaf import demo as sample
+    from awaf import questions as asked
+    # A wrong region or model is told before a long read of the logs.
+    asked.as_sent(args, "attack", {})
+    bursts = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
+        logs = aws_logs.load(log_folder(args.folder), str(pathlib.Path(place) / "awaf.duckdb"), args.site) if args.folder else sample.load()
+        with contextlib.closing(logs.con):
+            run.run(logs.con, logs.first_day, logs.days, on_alert=lambda con, alert: bursts.append(asked.collect(con, alert)), fits=aws_rules.fits)
+    asked.show(args, bursts, say)
+
+
 def permissions(args):
     from awaf import aws_setup
     print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n"
           "Put the name of the bucket with your access logs where it says YOUR-ACCESS-LOG-BUCKET.\n"
           "If a bucket uses its own KMS key, kms:Decrypt on that key is needed too.\n", file=sys.stderr, flush=True)
-    say(json.dumps(aws_setup.policy(), indent=2))
+    policy = aws_setup.policy()
+    if args.bedrock:
+        from awaf import bedrock
+        print("The parts about Bedrock let it ask one Claude model. That costs money, but changes nothing.\n", file=sys.stderr, flush=True)
+        policy["Statement"] += bedrock.permission(args.bedrock, bedrock.pick(args.bedrock, args.bedrock_model))
+    say(json.dumps(policy, indent=2))
 
 
 def days(text):
     if not text.isdigit() or not 4 <= int(text) <= 90:
         raise argparse.ArgumentTypeError("pick a number from 4 to 90")
     return int(text)
+
+
+def burst(text):
+    if text != "all" and not re.fullmatch("[1-9][0-9]{0,5}", text):
+        raise argparse.ArgumentTypeError("pick a number from 1 up, or all")
+    return text if text == "all" else int(text)
+
+
+def region(text):
+    if not re.fullmatch(r"[a-z]{2}(-[a-z]+)+-\d", text):
+        raise argparse.ArgumentTypeError("give an AWS region, such as us-east-1")
+    return text
+
+
+def bedrock_options(options, group, text):
+    group.add_argument("--bedrock", metavar="REGION", type=region, help=text)
+    options.add_argument("--bedrock-model", metavar="ID", help="another Claude model ID or inference profile on Amazon Bedrock")
+    options.set_defaults(bedrock_account=None)
 
 
 # The demo has its own folder, so it never replaces a real report.
@@ -400,6 +460,7 @@ def ai_options():
     ask.add_argument("--claude-code", action="store_true", help="ask three AI reviewers about each burst, through the Claude Code on this computer")
     ask.add_argument("--ai", action="store_true", help="the same, through the Claude API, which bills you")
     ask.add_argument("--no-ai", action="store_true", help="do not ask any AI")
+    bedrock_options(options, ask, "the same, through Amazon Bedrock in your own AWS account and this region, which bills you")
     return options
 
 
@@ -415,6 +476,7 @@ def parser():
     top.add_argument("--version", action="version", version=__version__)
     commands = top.add_subparsers(dest="command", metavar="COMMAND")
     show = commands.add_parser("demo", parents=[output("awaf-demo")], help="show a report made from built-in sample data, no AWS needed")
+    show.add_argument("--profile", help="the AWS profile to use, only for --bedrock")
     show.set_defaults(run=demo, own=show)
     go = commands.add_parser("start", parents=[output("awaf-report")], help="make a report from your own logs")
     go.add_argument("folder", nargs="?", metavar="FOLDER", help="a folder of log files you already have (leave out to find them in AWS)")
@@ -425,7 +487,7 @@ def parser():
     go.add_argument("--data", default="awaf-data", metavar="FOLDER", help="where to keep the copied logs (default: awaf-data)")
     go.add_argument("--yes", action="store_true", help="copy without asking, and take the first choice everywhere")
     go.set_defaults(run=start, own=go)
-    live = commands.add_parser("watch", parents=[ai_options()], help="keep checking the newest logs and tell you when an attack starts")
+    live = commands.add_parser("watch", parents=[ai_options()], help="keep checking the newest logs and tell you when something unusual starts")
     live.add_argument("--profile", metavar="NAME", help="the AWS profile to sign in with")
     live.add_argument("--firewall", metavar="NAME", help="the web ACL to watch")
     live.add_argument("--site", metavar="NAME", help="the site to watch, when the web ACL protects several")
@@ -440,7 +502,18 @@ def parser():
     tell.add_argument("--test", action="store_true", help="send a test message to every place that is set up")
     tell.set_defaults(run=alerts)
 
+    see = commands.add_parser("questions", help="print exactly what the AI reviewers would be sent, and send nothing")
+    see.add_argument("folder", nargs="?", metavar="FOLDER", help="a folder of log files you already have (leave out for the built-in sample)")
+    see.add_argument("--site", metavar="NAME", help="the distribution or load balancer to look at (default: the busiest)")
+    see.add_argument("--burst", type=burst, default=1, metavar="N", help="which burst to show, or all (default: 1)")
+    ways = see.add_mutually_exclusive_group()
+    ways.add_argument("--claude-code", action="store_true", help="show it as Claude Code would get it (this is the default)")
+    ways.add_argument("--ai", action="store_true", help="show it as the Claude API would get it")
+    bedrock_options(see, ways, "show it as Amazon Bedrock would get it")
+    see.set_defaults(run=questions, own=see)
+
     allow = commands.add_parser("permissions", help="print the read-only AWS policy that `awaf start` and `awaf watch` need")
+    bedrock_options(allow, allow, "add the permission to ask the AI through Amazon Bedrock in this region")
     allow.set_defaults(run=permissions, own=allow)
     return top
 
@@ -469,6 +542,8 @@ def main(argv=None):
         top.print_help()
         say("\nTo see what it does, run: awaf demo")
         return 0
+    if getattr(args, "bedrock_model", None) and not args.bedrock:
+        top.error("--bedrock-model only works together with --bedrock REGION")
     try:
         if extra:
             raise Stop("extra_words", extra=" ".join(extra), whole=" ".join([args.folder, *extra]))

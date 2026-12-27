@@ -77,6 +77,11 @@ def signed_in():
     return f"Claude Code is not using a Claude plan (its sign-in is: {status.get('authMethod')}), so the questions may be billed."
 
 
+# Text from visitors goes in as the message, never on the command line.
+def question(role, data):
+    return [*LOCKED, "--model", review.MODEL, "--effort", "low", "--system-prompt", review.PROMPTS[role], "--json-schema", json.dumps(review.schema(role))], json.dumps(data, ensure_ascii=True)
+
+
 class Asker:
     def __init__(self):
         self.stopped, self.used, self.models, self.cost = None, 0, set(), 0
@@ -91,10 +96,10 @@ class Asker:
     def __call__(self, role, data):
         if self.stop:
             raise review.NoAnswer("your Claude plan is close to its limit, so awaf stopped asking")
+        options, typed = question(role, data)
         try:
             with self.one_at_a_time:
-                done = run(*LOCKED, "--model", review.MODEL, "--effort", "low", "--system-prompt", review.PROMPTS[role],
-                           "--json-schema", json.dumps(review.schema(role)), data=json.dumps(data, ensure_ascii=True))
+                done = run(*options, data=typed)
         except subprocess.TimeoutExpired:
             raise review.NoAnswer("Claude Code took too long to answer") from None
         said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
