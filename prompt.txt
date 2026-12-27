@@ -1,6 +1,6 @@
-I'm testing a small tool called awaf for a friend. It reads saved AWS WAF logs on this computer and reports unusual bursts of traffic. This folder is a copy of the project, from https://github.com/ishankbahl/autonomous-waf.
+I want to try a small tool called awaf. It reads saved AWS WAF logs on this computer and reports unusual bursts of traffic. This folder is a copy of the project, from https://github.com/ishankbahl/autonomous-waf.
 
-Help me run a safe first check on my company's AWS account, then help me show my friend how it went. Go one step at a time and explain each step in plain words.
+Help me run a safe first check on my company's AWS account, then help me write down how it went. Go one step at a time and explain each step in plain words.
 
 Rules for the whole job:
 - Never create, change or delete anything in AWS. The only commands you may run that contact AWS are the two in step 4. Add nothing to them except --firewall with a name I chose.
@@ -31,19 +31,19 @@ Then run "awaf start --profile NAME --no-ai" with no keyboard input: add "< /dev
 If it says there are several firewalls, show me the names and run it again with the one I choose.
 If it shows no Access logs row, tell me the reason it printed above the list. The tool still works, but finds less.
 
-Step 5. Write a short note for my friend.
-Say which rows it showed (Firewall logs, Access logs or both), why the access logs are missing if they are, and how many days it listed. If it said "size not known", say so, because then the number of days isn't confirmed. If it stopped early, for example because our firewall doesn't save its logs, include what it said. Say whether the sample's AI check worked, if we tried it. Leave out our account number and the names of our firewall, buckets and sites. Show me the note and I'll send it.
+Step 5. Write a short note about this first check.
+Say which rows it showed (Firewall logs, Access logs or both), why the access logs are missing if they are, and how many days it listed. If it said "size not known", say so, because then the number of days isn't confirmed. If it stopped early, for example because our firewall doesn't save its logs, include what it said. Say whether the sample's AI check worked, if we tried it. Leave out our account number and the names of our firewall, buckets and sites. Show me the note. I decide who gets it.
 
 Step 6. The full run, only if I ask for it.
 It needs at least 4 full days of logs. Don't run it for me. Give me the same awaf start command, with the same profile and firewall but without --no-ai and the no-input part, so I can run it in my own terminal in this folder, see how much it will copy, and type y myself. AWS may charge a little for the download.
 Before you give me the command, ask if I want the AI check in it. Tell me that it sends a summary of each burst to Anthropic through my own Claude Code: the most common page paths, browser names, methods and status codes, the time, and counts. It blanks out the addresses, emails, phone numbers and random codes it recognizes, but it can miss some, and it can't recognize a person's name in a page path. My company should be fine with that first. If I say yes, add --claude-code. If I say no, add --no-ai.
-When it's done, tell me to open awaf-report/report.html in my browser, answer whether each burst was a real attack, and press "Save scores". Adding the suggested rules to AWS is not part of this test.
+When it's done, tell me to open awaf-report/report.html in my browser, answer whether each burst was a real attack, and press "Save scores". Don't add a suggested rule to AWS for me. If I want to do that later, docs/RULES.md says how.
 
-Step 7. Show my friend how it ran.
+Step 7. Write down how it ran.
 Ask me where scores.json was saved, usually my downloads folder. Open only that file. It holds counts and my answers, and no addresses, pages, browser names or site name. If you see any of those in it, stop and tell me.
 Then ask me, one at a time: did anything confuse or slow me down, did it show me something I didn't know, and would I use it again?
-Write a short note for my friend from the file and my answers: how many days and about how many requests it read (this includes the days it learned from), how many bursts it found, how many I said were real attacks, how many got a rule, what the AI check said next to my own answer if we used it, and what was confusing or broken. Use the same rules as in step 5 for what to leave out. Show me the note. I'll send it with scores.json.
-If the tool crashed and made awaf-error.txt, open that file too. It should hold only versions, the kind of error, and places in the code. If that is all it holds, tell me I can send it as well. Nothing else gets sent.
+Write a short note from the file and my answers: how many days and about how many requests it read (this includes the days it learned from), how many bursts it found, how many I said were real attacks, how many got a rule, what the AI check said next to my own answer if we used it, and what was confusing or broken. Use the same rules as in step 5 for what to leave out. Show me the note. I decide who gets it and scores.json. If I want to tell the project how it went, I post it myself on the project page.
+If the tool crashed and made awaf-error.txt, open that file too. It should hold only versions, the kind of error, and places in the code. If that is all it holds, tell me I can post it on the project page as well, so the crash can be fixed. Nothing else gets sent.
 Then remind me to delete awaf-data and awaf-report.
 
 Step 8. Keep it watching, only if I ask for it.
