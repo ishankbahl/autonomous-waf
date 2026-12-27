@@ -10,7 +10,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "demo.svg"
-COMMAND = "uvx autonomous-waf demo"
+COMMAND = "awaf demo"
 WIDE, HIGH, LEFT, HOLD = 92, 22, 18, 6
 
 

@@ -21,7 +21,7 @@ The demo makes a report from a public web log with some attacks added. It needs 
 
 ![What the demo prints](docs/demo.svg)
 
-The one command in the picture, `uvx autonomous-waf demo`, will work once awaf is on PyPI, the public store for Python packages. It isn't there yet. The package called `awaf` on PyPI is somebody else's.
+The picture shows what `awaf demo` prints. `uvx autonomous-waf demo`, which needs no install first, will work once awaf is on PyPI, the public store for Python packages. It isn't there yet. The package called `awaf` on PyPI is somebody else's.
 
 ## How well it works
 

@@ -726,8 +726,8 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - One burst is planted on the last day: 300 requests for pages the site doesn't have, from 60 visitors, all by a tool called `sample-scanner/1.0`.
 - `awaf start awaf-sample-logs --no-ai` finishes with no network, lists that burst and no other, and names its tool and its pages. Its rule counts the whole burst and none of the normal requests before it.
 - The command says which burst is planted, and what to type next.
-
 - When a file is called `awaf-sample-logs`, the command changes nothing. It names the file and says to rename or move it.
+
 ### AWAF-MESSAGES: Every stop says what to do next
 **Verification:** test
 
@@ -751,7 +751,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - False alarms are shown two ways: the ones that send a message, and those plus the small bursts that are only listed. The mark is held against the higher number.
 - `python tools/rename.py <name>` gives the project a new name. The command still runs, and results measured before the rename stay valid. A result still goes out of date when anything but the name changes.
 - `python tools/release.py v<version>` prints the release notes, and stops when the tag, `awaf/__init__.py` and `CHANGELOG.md` don't fit together. Only a pushed version tag publishes, only the files that were signed and tried in the same run, and only when all tests passed on that commit.
-- `python tools/record.py` draws `docs/demo.svg` from a real run of the demo. A test fails when the picture shows other lines than the demo prints today.
+- `python tools/record.py` draws `docs/demo.svg` from a real run of the demo. A test fails when the picture shows other lines than the demo prints today, or a command other than the last install step in the README.
 - Every number in a launch text equals the saved evidence it names, or stands beside the address it was read at. Any other number is listed as wrong.
 - `python tools/readme_table.py` writes the benchmark table in the README from the saved result, and `--check` says if the two match. The table has our share of attacks caught, the best simple method and the difference with its range, the simple methods together, the share of attack requests stopped from the moment each reacts, the normal requests hit, the false alarms and the alerts about real scanners at each site, the lines about attacks in several stages without and with fingerprints, and every mark that was missed. Beside them, held against no mark, stand awaf without its rule from the OWASP name list and the highest result of any simple method on the stage lines it can be measured on. With no saved result the README gives the numbers of the first test, those of awaf beside those of a limit on failed requests, and says what the advice was after it. Both ways it says that nothing was compared with the rules AWS manages, and why.
 - Every link from one page of this project to another leads to a file that is there, and to a heading that is there. Every command on those pages is one that awaf has.
