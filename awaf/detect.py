@@ -38,6 +38,7 @@ GROUPS = {
     "ja4_tmpl": ("ja4", "tmpl"),
 }
 KEYS = ("client", "ua", "method", "tmpl", "ja4")
+COLUMNS = ("client", "net", "ua", "ja4", "method", "tmpl", "path")
 
 
 @dataclass
@@ -48,8 +49,25 @@ class Flag:
     score: float
     n: int
     facts: dict = field(default_factory=dict)
-    # Set when the requests are spread over up to a day instead of one window.
+    # Set when the requests are spread over more than one window. The span ends ten minutes after `window` starts.
     since: object = None
+    # Which part of an attack this is, and the plain reasons why it belongs to the others.
+    role: str = ""
+    because: tuple = ()
+    # Exactly which requests, when the keys only describe them. Each is (column, values). May hold addresses, so it is never shown.
+    match: tuple | None = None
+
+    @property
+    def start(self):
+        return self.window if self.since is None else self.since
+
+    def sql(self):
+        """The condition and values that pick out these requests."""
+        if self.match is None:
+            return where(self.keys)
+        if any(col not in COLUMNS for col, _ in self.match):
+            raise ValueError("unknown column")
+        return " AND ".join(f"{col} IN ({', '.join('?' * len(vs))})" for col, vs in self.match), [v for _, vs in self.match for v in vs]
 
 
 def at(t):
@@ -79,8 +97,8 @@ def set_apart(con, day, events, bursts):
     con.execute("CREATE OR REPLACE TEMP TABLE burst (w TIMESTAMP, client VARCHAR, n BIGINT)")
     for flag in bursts:
         if day <= flag.window < day + DAY:
-            cond, vals = where(flag.keys)
-            con.execute(f"INSERT INTO burst SELECT time_bucket({WINDOW}, ts), client, count(*) FROM {events} WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY ALL", [flag.since or flag.window, flag.window + TEN, *vals])
+            cond, vals = flag.sql()
+            con.execute(f"INSERT INTO burst SELECT time_bucket({WINDOW}, ts), client, count(*) FROM {events} WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY ALL", [flag.start, flag.window + TEN, *vals])
     # A visitor who sent only a few of the burst's requests may be a real one, so a rule must still answer for hitting them.
     con.execute(f"""INSERT INTO d_apart SELECT {d}, w, client, bool_or(heavy) FROM (
         SELECT w, client, n >= {DEFAULTS['min_requests']} AS heavy FROM burst UNION ALL
@@ -224,12 +242,12 @@ def where(keys):
     return " AND ".join(f"{k} = ?" for k in keys), list(keys.values())
 
 
-def inside(flag):
+def inside(flag, events=None):
     """The table that holds the requests of a flag, and the condition and values that pick them out."""
-    cond, vals = where(flag.keys)
-    if flag.since is None:
+    cond, vals = flag.sql()
+    if events is None and flag.since is None:
         return "cur", f"w = ? AND {cond}", [flag.window, *vals]
-    return "slow", f"ts >= ? AND ts < ? AND {cond}", [flag.since, flag.window + TEN, *vals]
+    return f"({rows_sql(events or 'events', f'e.ts >= {at(flag.start)} AND e.ts < {at(flag.window + TEN)}')})", cond, vals
 
 
 def merge(con, flags):

@@ -25,6 +25,8 @@ class Alert:
     older: object = None
     # The AI did not confirm it, so nobody was told.
     held: bool = False
+    # Other parts of the same attack. Nothing fills this yet.
+    stages: list = field(default_factory=list)
 
     @property
     def advice(self):

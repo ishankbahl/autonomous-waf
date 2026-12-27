@@ -135,9 +135,10 @@ class Replay:
         return self.normal_requests > 0 and self.good_bot_hits == 0 and self.share <= MAX_HIT_SHARE
 
 
-def suspects(con, flag):
-    table, cond, vals = inside(flag)
-    con.execute(f"CREATE OR REPLACE TEMP TABLE suspects AS SELECT * FROM {table} WHERE {cond}", vals)
+def suspects(con, flag, events="events", others=()):
+    """The requests of a burst, and of the other stages of the same attack as further parts."""
+    parts = [inside(flag, events if flag.since else None), *(inside(f, events) for f in others)]
+    con.execute("CREATE OR REPLACE TEMP TABLE suspects AS " + " UNION ALL ".join(f"SELECT *, {i} AS part FROM {table} WHERE {cond}" for i, (table, cond, _) in enumerate(parts)), [v for *_, vals in parts for v in vals])
     con.execute("CREATE OR REPLACE TEMP TABLE pages AS SELECT tmpl, count(*) AS n FROM suspects GROUP BY tmpl")
     return con.execute("SELECT count(*) FROM suspects").fetchone()[0]
 
@@ -308,8 +309,8 @@ def page_harm(con, rule):
     return float(con.execute(f"SELECT coalesce(max(share), 0) FROM (SELECT coalesce(sum(n) FILTER ({s}), 0) / sum(n) AS share FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING sum(n) >= 50)", v).fetchone()[0])
 
 
-def draft(con, flag, days, handled=(), fits=None):
-    total = suspects(con, flag)
+def draft(con, flag, days, handled=(), fits=None, events="events"):
+    total = suspects(con, flag, events)
     rules = [r for r in candidates(con, total) if fits is None or fits(r)]
     if weekly(con) < QUIET:
         # A quiet week shows too little of what visitors ask for to trust page names alone.
@@ -366,7 +367,7 @@ def scopes(con, total, quiet):
 
 def slow_down(con, flag, base, events="events", fits=None):
     """The next best step when no rule is safe: a limit per visitor that this burst goes over and last week's visitors did not."""
-    total = suspects(con, flag)
+    total = suspects(con, flag, events)
     day = base["day"]
     normal = weekly(con)
     quiet = normal < QUIET
@@ -412,7 +413,7 @@ def slow_down(con, flag, base, events="events", fits=None):
 
 def suggest(con, flag, base, handled=(), fits=None, events="events"):
     """The smallest safe rule, or a limit per visitor when that is safer or the only safe step."""
-    rule, rep = draft(con, flag, base["days"], handled, fits)
+    rule, rep = draft(con, flag, base["days"], handled, fits, events)
     names, known = names_rule(con, base, events, fits)
     if names and known.covers >= MIN_COVER:
         return names, known
