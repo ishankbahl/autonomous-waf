@@ -338,7 +338,7 @@ class Service:
                 return 1
             if self.args.once:
                 return 0 if fine else 1
-            if new and (missing := [k.label for k in self.keepers if not k.watcher]):
+            if new and (missing := [k.site() for k in self.keepers if not k.watcher]):
                 self.log("start", f"Not set up yet: {', '.join(missing)}. awaf goes on trying by itself.")
             took = 0 if new else clock() - self.began
             if took > live.EVERY.total_seconds():
