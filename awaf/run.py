@@ -79,8 +79,8 @@ def covering(con, flag, drafted):
     parts = [a.rule.sql() for a in drafted]
     vals_of_rules = [v for _, vs in parts for v in vs]
     hit = " OR ".join(s for s, _ in parts)
-    each = ", ".join(f"avg(({s})::INT)" for s, _ in parts)
-    share, *shares = con.execute(f"SELECT avg(({hit})::INT), {each} FROM cur WHERE w = ? AND {cond}", vals_of_rules * 2 + [flag.window] + vals).fetchone()
+    each = ", ".join(f"avg(coalesce({s}, false)::INT)" for s, _ in parts)
+    share, *shares = con.execute(f"SELECT avg(coalesce({hit}, false)::INT), {each} FROM cur WHERE w = ? AND {cond}", vals_of_rules * 2 + [flag.window] + vals).fetchone()
     return drafted[shares.index(max(shares))] if share >= rules.MIN_COVER else None
 
 

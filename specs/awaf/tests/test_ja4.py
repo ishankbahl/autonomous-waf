@@ -77,3 +77,13 @@ def test_folding_never_trades_rules_for_one_visitor_without_a_rule():
     con = tls_site(rows, tls="NULL")
     alerts = run.run(con, DAY, 1)
     assert alerts and any(a.rule for a in alerts) and all(a.rule for a in alerts if a.flag.kind != "client")
+
+
+# Traces: AWAF-JA4
+def test_attacks_with_and_without_a_fingerprint_at_the_same_time():
+    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=600) + tls_scan("Odd/1.0", None))
+    base = detect.build_baseline(con, DAY)
+    flags = [f for f in detect.score_range(con, DAY, DAY + timedelta(days=1), base) if f.keys in ({"ja4": TOOL_TLS}, {"ua": "Odd/1.0"})]
+    first, second = sorted(flags, key=lambda f: "ua" in f.keys)
+    first.score, second.score = 9, 2
+    assert detect.merge(con, [first, second]) == [first, second]
