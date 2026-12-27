@@ -6,7 +6,7 @@ import time
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 
-from . import alerts, aws_logs, aws_rules, aws_setup, detect, places, report, review, rules, run
+from . import alerts, aws_logs, aws_rules, aws_setup, detect, places, proxies, report, review, rules, run
 from .kept import ITEM_DAYS, TEN, midnight
 from .messages import Stop
 
@@ -150,6 +150,7 @@ class Watcher:
         by_number = {i["n"]: i["alert"] for i in self.page.items}
         for item in self.page.items:
             item["alert"].older = by_number.get(item["older"])
+            item["no_limit"] = proxies.no_limit(logs.facts)
             if item["aws"] and not (self.out / "rules" / f"{item['name']}.json").exists():
                 self.page.save_rule(item["name"], item["aws"])
         self.number, self.base_day, self.base_made = k.get("number", 0), None, start
@@ -276,6 +277,7 @@ class Watcher:
 
     def block(self, w, now):
         con, base = self.kept.con, self.baseline(midnight(w), now)
+        self.page.logs.facts = self.kept.get("facts")
         found = detect.merge(con, detect.score_range(con, w, w + TEN, base))
         for a in self.alerts:
             a.again = [f for f in a.again if f.window != w]
@@ -293,7 +295,7 @@ class Watcher:
                 item = self.again(item, flag, base)
                 if before not in ("told", way(item)):
                     new[way(item)].append(item)
-        for a in run.judge_all(con, fresh, self.alerts, base, aws_rules.fits, run.BIGGER):
+        for a in run.judge_all(con, fresh, self.alerts, base, aws_rules.fits_for(self.page.logs.facts), run.BIGGER):
             self.number += 1
             item = self.page.add(con, a, n=self.number)
             new[way(item)].append(item)
@@ -335,7 +337,7 @@ class Watcher:
         return item
 
     def advise(self, a, flag, base, others):
-        advice, a.replay = rules.suggest(self.kept.con, flag, base, others, aws_rules.fits)
+        advice, a.replay = rules.suggest(self.kept.con, flag, base, others, aws_rules.fits_for(self.page.logs.facts))
         a.limit = advice if isinstance(advice, rules.Limit) else None
         a.rule = None if a.limit else advice
 

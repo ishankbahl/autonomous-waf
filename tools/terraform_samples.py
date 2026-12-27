@@ -21,6 +21,7 @@ DRAFTS = [
     Limit(100),
     Limit(10, 1, Rule(ua="-")),
     Limit(1000, 10, Rule(parts=(("ends", ".php"),)), ("/shop/", "/about")),
+    Limit(100, on=Rule(ua="-"), header="CF-Connecting-IP"),
     Rule(ua='"} ${file("/etc/passwd")} %{ if true } $${x} \\" \\', paths=("/${path.module}", "/a\\${b}")),
     # This one has too many levels for the provider, so its file holds only a comment.
     Limit(10, 1, Rule(ua="-", paths=("/login",))),

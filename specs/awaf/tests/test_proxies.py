@@ -1,13 +1,14 @@
-# Traces: AWAF-PROXY
+# Traces: AWAF-PROXY, AWAF-LIMIT-ADVICE, AWAF-AWS-JSON, AWAF-TERRAFORM
 import ipaddress
-from collections import defaultdict
+import json
+from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import BROWSER_TLS, CHROME, TOOL_TLS
 
-from awaf import aws_logs, cli
-from bench import aws_files
+from awaf import alerts, aws_logs, cli, terraform
+from bench import aws_files, aws_match
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 DAYS = 8
@@ -84,6 +85,70 @@ def clients(logs, where="true"):
     return {c for c, in logs.con.execute(f"SELECT DISTINCT client FROM events WHERE {where}").fetchall()}
 
 
+# The address AWS counts by. For a header that is its first address, and a request without the header is not counted at all.
+def counted_by(limit, r):
+    if limit["AggregateKeyType"] == "IP":
+        return r["ip"]
+    assert limit["AggregateKeyType"] == "FORWARDED_IP"
+    name = limit["ForwardedIPConfig"]["HeaderName"].lower()
+    return next((v.split(",")[0].strip() for k, v in r["headers"] if k.lower() == name), None)
+
+
+def over_in_aws(rows, statement):
+    limit, seen, over = statement["RateBasedStatement"], defaultdict(deque), 0
+    for r in rows:
+        who = counted_by(limit, r)
+        if who is None or not aws_match.matches(statement, r):
+            continue
+        times = seen[who]
+        times.append(r["ts"])
+        while times[0] <= r["ts"] - timedelta(seconds=limit["EvaluationWindowSec"]):
+            times.popleft()
+        over += len(times) > limit["Limit"]
+    return over
+
+
+@pytest.mark.parametrize("way,key", [("none", "IP"), ("other", "IP"), ("Cloudflare", "CF-Connecting-IP")])
+def test_a_limit_counts_in_aws_what_the_replay_counted(tmp_path, monkeypatch, way, key):
+    rows = sent([*reading(), *noon(), *keen(), *rush()], way)
+    page = start(tmp_path, monkeypatch, rows)
+    limits = [i for i in page.items if i["alert"].limit]
+    if way == "other":
+        # Everybody shares two addresses, so no limit on an address is safe.
+        assert not limits
+        return
+    item, = limits
+    statement = json.loads(item["aws"])["Statement"]
+    before = [r for r in rows if r["ts"] < START + timedelta(days=DAYS - 1)]
+    assert (item["alert"].limit.most, item["alert"].replay.normal_hits, over_in_aws(before, statement)) == (50, 3, 3)
+    limit = statement["RateBasedStatement"]
+    name = f" in the {key} header" if key != "IP" else ""
+    assert limit.get("ForwardedIPConfig") == ({"HeaderName": key, "FallbackBehavior": "NO_MATCH"} if name else None)
+    code = (tmp_path / "out/rules" / f"{item['name']}.tf").read_text(encoding="utf-8")
+    assert f'aggregate_key_type = "{"FORWARDED_IP" if name else "IP"}"' in " ".join(code.split())
+    assert ('header_name = "CF-Connecting-IP"' in " ".join(code.split())) == bool(name)
+    words = f"more than 50 requests in 5 minutes from one address{name}"
+    assert f"<b>{words}</b>" in (tmp_path / "out/report.html").read_text(encoding="utf-8")
+    assert f"{words}, only where the method is GET" in alerts.rule(item, tmp_path)
+
+
+# Behind CloudFront AWS would count by the address a visitor wrote. Somebody who can go around Cloudflare can write one too.
+@pytest.mark.parametrize("way,around,why,step,look", [
+    ("CloudFront", 0, "the first address in the X-Forwarded-For header", "Put a web ACL on the CloudFront distribution itself", "let the IP set look at the last address in the X-Forwarded-For header"),
+    ("Cloudflare", 5, "without going through Cloudflare", "Let only Cloudflare reach your site", "let the IP set look at the CF-Connecting-IP header"),
+])
+def test_no_limit_is_given_where_a_visitor_can_choose_what_aws_counts(tmp_path, monkeypatch, way, around, why, step, look):
+    past = [ask(START + timedelta(days=2, hours=i), f"10.4.0.{i}", way="none") for i in range(around)]
+    page = start(tmp_path, monkeypatch, sent([*reading(), *noon(), *keen(), *rush(), *past], way))
+    # Without a limit for all three visitors each one is a burst of its own.
+    assert [i["alert"].advice for i in page.items] == [None] * 3 and not list((tmp_path / "out/rules").glob("awaf-2*"))
+    cards = (tmp_path / "out/report.html").read_text(encoding="utf-8").split("No safe rule or limit")[1:]
+    assert len(cards) == 3
+    for text in [alerts.rule(i, tmp_path) for i in page.items] + cards:
+        assert why in text and step in text
+    assert all(look in card for card in cards)
+
+
 def test_behind_cloudfront_only_the_address_it_added_is_believed(tmp_path):
     login = [ask(START + timedelta(days=4, hours=5, seconds=i), f"99.9.0.{i % 3}", "/login", also=[("CF-Connecting-IP", f"7.7.{i % 200}.1")]) for i in range(600)]
     logs = aws_logs.load(write(tmp_path, sent([*reading(300, 5), *login], "CloudFront")))
@@ -145,3 +210,36 @@ def test_the_published_ranges_are_read_to_the_last_address(tmp_path):
     aws_logs.read_waf(con, [str(p) for p in tmp_path.rglob("*.gz")])
     got = dict(con.execute("SELECT path, via.visitor FROM waf").fetchall())
     assert len(want) > 300 and got == want
+
+
+# awaf 0.2.0 kept only whether there was a proxy, so its saved data can't say what AWS would have to count.
+def test_saved_data_from_an_older_version_gets_no_limit(tmp_path):
+    from awaf import aws_rules, proxies
+    from awaf.rules import Limit, Rule
+    con = aws_logs.store.connect()
+    write(tmp_path, sent(reading(3600, 1), "Cloudflare"))
+    aws_logs.read_waf(con, [str(p) for p in tmp_path.rglob("*.gz")])
+    seen = con.execute(f"SELECT DISTINCT client FROM ({aws_logs.visits_sql('waf', True)})", [ALB["site"]]).fetchall()
+    assert {c for c, in seen} == {r["who"] for r in reading(3600, 1)}
+    for behind in (True, False):
+        fits = aws_rules.fits_for({"behind_proxy": behind})
+        assert fits(Limit(50)) is not behind and fits(Rule(method="GET", paths=("/search",)))
+        assert ("awaf watch --forget" in proxies.no_limit({"behind_proxy": behind})) is behind
+
+
+# `awaf watch` reads new logs for weeks, so what was true in its first week can change.
+def test_watching_stops_giving_limits_once_somebody_goes_around_cloudflare(tmp_path):
+    from awaf import aws_rules, kept
+    from awaf.rules import Limit
+    today = datetime(2026, 1, 1 + DAYS)
+    write(tmp_path / "logs", sent(reading(600), "Cloudflare"))
+    k = kept.begin(aws_logs.load(tmp_path / "logs", db=tmp_path / "watch.duckdb", until=today), today, today, [])
+    for n, (way, can) in enumerate([("Cloudflare", True), ("none", False), ("Cloudflare", False)]):
+        k.add(write(tmp_path / "logs" / str(n), sent([ask(today.replace(tzinfo=UTC) + timedelta(hours=n), "10.9.9.9")], way)), today.date())
+        assert aws_rules.fits_for(k.get("facts"))(Limit(50)) is can
+    k.con.close()
+
+
+def test_terraform_refuses_a_limit_key_it_does_not_know():
+    with pytest.raises(terraform.DoesNotFit):
+        terraform.statement({"RateBasedStatement": {"Limit": 50, "EvaluationWindowSec": 300, "AggregateKeyType": "FORWARDED_IP", "ForwardedIPConfig": {"HeaderName": "X", "FallbackBehavior": "NO_MATCH", "More": 1}}}, terraform.LEVELS)

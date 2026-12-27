@@ -81,7 +81,7 @@ def parse(text):
     return read(tokens(text))
 
 
-SPELLED = {"ja4_fingerprint": "JA4Fingerprint", "cloudwatch_metrics_enabled": "CloudWatchMetricsEnabled", "text_transformation": "TextTransformations"}
+SPELLED = {"ja4_fingerprint": "JA4Fingerprint", "forwarded_ip_config": "ForwardedIPConfig", "cloudwatch_metrics_enabled": "CloudWatchMetricsEnabled", "text_transformation": "TextTransformations"}
 
 
 # Back to AWS's own names, by the naming rule alone, so a wrong name in the Terraform code shows.
@@ -204,7 +204,7 @@ def test_the_samples_cover_every_statement(tmp_path):
     groups = [text for name, text in files.items() if name.startswith("awaf-")]
     assert len(groups) == len(terraform_samples.DRAFTS) + 1 and sum(not parse(t) for t in groups) == 1
     said = "".join(groups)
-    words = {*terraform.LOGIC.values(), *(w for w, _ in terraform.LEAVES.values()), *(w for w, _ in terraform.FIELDS.values()), "rate_based_statement", "scope_down_statement", "asn_match_statement"}
+    words = {*terraform.LOGIC.values(), *(w for w, _ in terraform.LEAVES.values()), *(w for w, _ in terraform.FIELDS.values()), "rate_based_statement", "scope_down_statement", "forwarded_ip_config", "asn_match_statement"}
     words |= {"EXACTLY", "STARTS_WITH", "ENDS_WITH", "CONTAINS", "LOWERCASE", "NONE"}
     assert not {w for w in words if not re.search(rf"\b{w}\b", said)}
     assert "\nrule {" not in files["web_acl.tf"]

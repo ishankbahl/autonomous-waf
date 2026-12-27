@@ -44,7 +44,7 @@ def checked(said):
 def rule(item, folder):
     a = item["alert"]
     if not a.advice:
-        return f"The {'limit' if a.older and a.older.limit else 'rule'} from burst {item['older']} counts this too." if item["older"] else f"No safe rule or limit. {report.no_advice(a)}"
+        return f"The {'limit' if a.older and a.older.limit else 'rule'} from burst {item['older']} counts this too." if item["older"] else " ".join(filter(None, ["No safe rule or limit.", report.no_advice(a), item.get("no_limit")]))
     if a.rule:
         what = f"A rule that would count this traffic: {'; '.join(report.spoken(a.rule, seen))}."
     else:
