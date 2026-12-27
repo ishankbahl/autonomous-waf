@@ -180,9 +180,12 @@ jobs:
           [ "$(is awaf Running)" = true ] || fail "awaf stopped by itself with code $(is awaf ExitCode)."
           [ "$(is fake ExitCode)" = 0 ] || fail "The check of the message or of the fake AWS failed. The log above says why."
           [ "$(is awaf Health.Status)" = healthy ] || fail "The health check says $(is awaf Health.Status)."
+          docker cp -q awaf:/data/awaf-live "$RUNNER_TEMP/copied"
+          [ -s "$RUNNER_TEMP/copied/report.html" ] || fail "There is no report to copy out."
+          grep -q '"Count"' "$RUNNER_TEMP"/copied/rules/awaf-2*.json || fail "There is no rule file for the burst that only counts."
           docker stop -t 60 awaf
           [ "$(is awaf ExitCode)" = 0 ] || fail "awaf did not stop cleanly: code $(is awaf ExitCode)."
-          echo "::notice title=Fake AWS run::$(sed -n 's/^Passed: //p' "$RUNNER_TEMP/fake.txt") The container was healthy and stopped cleanly."
+          echo "::notice title=Fake AWS run::$(sed -n 's/^Passed: //p' "$RUNNER_TEMP/fake.txt") The container was healthy, its report and rule file could be copied out, and it stopped cleanly."
 
   # Only a pushed version tag starts this. It pushes the image that was tried above, and builds nothing.
   publish:
