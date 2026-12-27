@@ -6,7 +6,7 @@ import pathlib
 import re
 import shutil
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
@@ -447,7 +447,7 @@ def clear_old(folder, plan):
                 path.unlink()
 
 
-def copy(aws, plan, folder, say=lambda *_: None):
+def copy(aws, plan, folder, say=lambda *_: None, meanwhile=None):
     folder = pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     clear_old(folder, plan)
@@ -476,6 +476,8 @@ def copy(aws, plan, folder, say=lambda *_: None):
         jobs = [pool.submit(*job) for job in [*rest, *((work.period, *h) for h in hours)]]
         try:
             for job in jobs:
+                while meanwhile and not wait([job], 1).done:
+                    meanwhile()
                 job.result()
         except (Stop, OSError, *OFFLINE, KeyboardInterrupt) as e:
             work.stopped.set()
@@ -529,8 +531,12 @@ def fetch_new(aws, account, fw, site, days, now, folder, loaded):
         for s, job in jobs:
             try:
                 job.result()
+            except KeyboardInterrupt:
+                work.stopped.set()
+                pool.shutdown(cancel_futures=True)
+                raise
             except Stop as e:
                 if not refused(e):
                     raise
                 no_firewall, no_access = (e, no_access) if s is sources[0] else (no_firewall, e.what)
-    return no_firewall, no_access
+    return no_firewall, no_access, [n for n in notes if n["name"] == "access_parquet"]

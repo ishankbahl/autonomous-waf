@@ -560,7 +560,7 @@ def test_closed_firewall_logs_are_told(live):
 
 
 # Traces: AWAF-MESSAGES
-def test_a_damaged_file_can_be_deleted_but_one_in_use_cannot(typed, capsys):
+def test_a_file_in_use_cannot_be_deleted_and_a_damaged_one_can(typed, capsys):
     import subprocess
     import sys
     assert typed.go(BEGAN, "--yes", "--no-ai", "--once") == 0
@@ -573,8 +573,6 @@ def test_a_damaged_file_can_be_deleted_but_one_in_use_cannot(typed, capsys):
     assert "already running" in "".join(capsys.readouterr())
     holder.communicate(b"")
     db.write_bytes(b"not a database" * 999)
-    assert typed.go(BEGAN, "--yes", "--once") == 1
-    assert "awaf watch --forget" in "".join(capsys.readouterr())
     assert typed.go(BEGAN, "--forget") == 0 and not db.exists()
 
 

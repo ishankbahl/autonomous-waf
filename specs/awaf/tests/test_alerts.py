@@ -278,6 +278,14 @@ def test_a_wrong_address_is_not_saved_and_a_place_can_be_removed(monkeypatch, ca
     assert SLACK_SECRET not in shown and WEB_SECRET not in shown
 
 
+# Traces: AWAF-MESSAGES
+@pytest.mark.parametrize("args", [["alerts", "foo"], ["alerts", "--tset"], ["health", "foo"], ["watch", "foo"]], ids=" ".join)
+def test_a_mistyped_word_is_named_and_does_not_crash(args, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(args)
+    assert stop.value.code == 2 and args[1] in capsys.readouterr().err
+
+
 def test_the_test_command_tells_which_place_failed(web, monkeypatch, capsys):
     monkeypatch.setenv("AWAF_WEBHOOK_URL", web.url + WEB_SECRET)
     assert cli.main(["alerts", "--test"]) == 0

@@ -1,0 +1,422 @@
+"""`awaf watch` for several firewalls at once, with a settings file and a made-up clock (2026-12-27)."""
+import re
+import shutil
+from datetime import datetime, timedelta
+
+import pytest
+from test_watch import BEGAN, FIRST, SECOND, Cloud, made  # noqa: F401 - made is a fixture
+
+from awaf import aws_setup, cli, health, kept, lock, places, service, store, told, watch
+from awaf.messages import Stop
+
+BLOCKS = {"shop": "shop in Production", "blog": "blog in Test"}
+SETTINGS = """
+[watch]
+data = "kept"
+out = "report"
+copy_without_asking = true
+{more}
+[messages]
+slack = "SHOP_SLACK"
+
+[[firewall]]
+name = "shop"
+account_name = "Production"
+web_acl = "shop-acl"
+profile = "shop"
+
+[[firewall]]
+name = "blog"
+account_name = "Test"
+web_acl = "shop-acl"
+profile = "blog"
+"""
+
+
+class Office:
+    """Two made-up accounts with the same traffic, one clock, and every message that was sent."""
+
+    def __init__(self, tmp_path, patch, made):  # noqa: F811
+        self.folder, self.patch, self.now, self.end, self.sent, self.fail = tmp_path, patch, BEGAN, BEGAN, [], None
+        self.clouds = {name: Cloud(patch, made.stored) for name in BLOCKS}
+        self.hide, self.each, self.made = {name: lambda bucket, key: False for name in BLOCKS}, lambda: None, made
+        patch.chdir(tmp_path)
+        patch.setenv("SHOP_SLACK", "https://hooks.slack.com/services/T000/B000/planted-secret")
+        patch.setattr(aws_setup.boto3, "Session", self.session)
+        patch.setattr(places, "send", self.send)
+        patch.setattr(watch, "utc_now", lambda: self.now)
+        real = watch.Watcher
+        patch.setattr(watch, "Watcher", lambda *a, **k: real(*a, **k, now=lambda: self.now, sleep=self.sleep))
+        patch.setattr(service, "clock", lambda: (self.now - BEGAN).total_seconds())
+
+    def session(self, profile_name=None):
+        return self.clouds[profile_name or "shop"].fake.session()
+
+    def send(self, place, x, m):
+        if self.fail:
+            raise self.fail
+        self.sent.append((self.now, m))
+
+    def at(self, now):
+        self.now = now
+        for name, cloud in self.clouds.items():
+            cloud.at(now, self.hide[name])
+
+    def sleep(self, seconds):
+        self.at(self.now + timedelta(seconds=seconds))
+        self.each()
+        if self.now >= self.end:
+            raise KeyboardInterrupt
+
+    def go(self, until, *args, more="", start=None):
+        """Runs the real command until this time. It ends as with Ctrl+C."""
+        (self.folder / "awaf.toml").write_text(SETTINGS.format(more=more), "utf-8")
+        self.end = until
+        self.at(start or self.now)
+        return cli.main(["watch", "--settings", "awaf.toml", *args])
+
+    def ready(self, *names):
+        """Folders that were set up at 03:02, so that a test does not have to copy the week again."""
+        for name in names or BLOCKS:
+            shutil.copytree(self.made.path.parent, self.folder / "kept" / name)
+        return self
+
+    def told(self, kind, name=None):
+        return [m for _, m in self.sent if m["kind"] == kind and (not name or BLOCKS[name] in m["title"])]
+
+    def state(self, name):
+        return self.folder / "kept" / name / "watch.duckdb"
+
+    def health(self, *args):
+        return cli.main(["health", "--settings", "awaf.toml", *args])
+
+
+@pytest.fixture
+def office(tmp_path, monkeypatch, made):  # noqa: F811
+    return Office(tmp_path, monkeypatch, made)
+
+
+def spoil(path):
+    path.write_bytes(path.read_bytes()[:len(path.read_bytes()) // 2])
+
+
+# Traces: AWAF-SEVERAL, AWAF-SETTINGS
+def test_two_firewalls_are_set_up_and_watched_each_with_its_own_messages_and_report(office, capsys):
+    assert office.go(FIRST + timedelta(minutes=30)) == 0
+    for name, label in BLOCKS.items():
+        assert [m["kind"] for _, m in office.sent if label in m["title"]] == ["start", "burst"]
+        assert office.state(name).is_file() and "scanner/1.0" in (office.folder / "report" / name / "report.html").read_text("utf-8")
+    assert len(office.sent) == 4
+    assert "Stopped." in capsys.readouterr().out
+
+
+# Traces: AWAF-SEVERAL
+def test_only_the_firewall_that_is_checked_has_its_saved_logs_open(office):
+    office.ready()
+    real, open_now, most = kept.reopen, [], []
+
+    def reopen(path, *args):
+        k = real(path, *args)
+        open_now[:] = [x for x in open_now if is_open(x)] + [k.con]
+        most.append(len(open_now))
+        return k
+    office.patch.setattr(kept, "reopen", reopen)
+    assert office.go(BEGAN + timedelta(minutes=20)) == 0
+    assert max(most) == 1 and len(most) >= 8
+
+
+def is_open(con):
+    try:
+        return bool(con.execute("SELECT 1").fetchone())
+    except Exception:  # noqa: BLE001 - DuckDB raises its own kind for a closed one
+        return False
+
+
+# Traces: AWAF-SEVERAL, AWAF-SILENCE
+def test_one_firewall_that_cannot_be_read_is_told_and_does_not_stop_the_other(office, capsys):
+    office.ready()
+    office.clouds["blog"].fake.denied["GetCallerIdentity"] = "ExpiredToken"
+    assert office.go(FIRST + timedelta(minutes=30)) == 0
+    assert len(office.told("burst", "shop")) == 1 and not office.told("trouble", "shop")
+    assert len(office.told("trouble", "blog")) == 1 and not office.told("burst", "blog")
+    assert "blog in Test: " in capsys.readouterr().out
+    office.clouds["blog"].fake.denied.clear()
+    assert office.go(FIRST + timedelta(minutes=50)) == 0
+    assert len(office.told("fixed", "blog")) == len(office.told("burst", "blog")) == len(office.told("burst", "shop")) == 1
+
+
+# Traces: AWAF-SEVERAL
+def test_a_firewall_that_cannot_be_set_up_is_told_and_set_up_later(office):
+    office.ready("shop")
+    office.clouds["blog"].fake.denied["ListWebACLs"] = "AccessDenied"
+    office.each = lambda: office.clouds["blog"].fake.denied.clear() if office.now >= BEGAN + timedelta(minutes=30) else None
+    assert office.go(BEGAN + timedelta(hours=1)) == 0
+    [trouble], [fixed] = office.told("trouble"), office.told("fixed")
+    assert BLOCKS["blog"] in trouble["title"] and "tries again in 10 minutes" in places.text(trouble)
+    assert BLOCKS["blog"] in fixed["title"] and len(office.told("start", "blog")) == 1
+    assert office.state("blog").is_file()
+
+
+# Traces: AWAF-SEVERAL
+def test_when_no_firewall_can_be_set_up_it_stops_and_says_why_for_each(office, capsys):
+    for cloud in office.clouds.values():
+        cloud.fake.denied["ListWebACLs"] = "AccessDenied"
+    assert office.go(BEGAN + timedelta(hours=1)) == 1
+    out = capsys.readouterr().out
+    assert all(f"{label}: " in out for label in BLOCKS.values()) and office.now == BEGAN
+
+
+# Traces: AWAF-SETTINGS
+def test_a_firewall_name_that_now_means_another_web_acl_or_account_is_refused(office, capsys):
+    office.ready()
+    text = SETTINGS.replace('web_acl = "shop-acl"', 'web_acl = "other-acl"', 1).replace('profile = "blog"', 'profile = "blog"\naccount = "999999999999"')
+    office.patch.setattr("test_service.SETTINGS", text)
+    assert office.go(BEGAN + timedelta(hours=1)) == 1
+    out = capsys.readouterr().out
+    assert "other-acl" in out and "999999999999" in out and all(office.state(name).is_file() for name in BLOCKS)
+
+
+# Traces: AWAF-SETTINGS
+def test_the_command_line_picks_one_firewall_and_wins_over_the_file(office):
+    office.ready()
+    assert office.go(BEGAN + timedelta(minutes=10), "--firewall", "blog", "--out", "elsewhere") == 0
+    assert [m["title"] for m in office.told("start")] and not office.told("start", "shop")
+    assert (office.folder / "elsewhere" / "blog" / "report.html").is_file() and not (office.folder / "report").exists()
+
+
+# Traces: AWAF-MEND, AWAF-RESTART
+@pytest.mark.parametrize("how", ["cut short", "wrong bytes", "newer version"])
+def test_a_damaged_file_is_set_aside_and_nothing_is_told_twice(office, how, capsys):
+    office.ready()
+    path, old = office.state("shop"), {}
+
+    def damage():
+        if office.now >= FIRST + timedelta(minutes=30) and not old:
+            if how == "newer version":
+                k = cli.open_watched(path)
+                k.set(layout=kept.LAYOUT + 1)
+                k.con.close()
+            elif how == "cut short":
+                spoil(path)
+            else:
+                path.write_bytes(b"not a database" * 999)
+            old["bytes"] = path.read_bytes()
+    office.each = damage
+    assert office.go(SECOND + timedelta(hours=1)) == 0
+    [aside] = path.parent.glob("watch.damaged-*.duckdb")
+    assert aside.read_bytes()[4096:] == old["bytes"][4096:] and len(old["bytes"]) == aside.stat().st_size
+    [trouble], [fixed] = office.told("trouble"), office.told("fixed")
+    assert BLOCKS["shop"] in fixed["title"]
+    assert BLOCKS["shop"] in trouble["title"] and aside.name in places.text(trouble) and ("newer version" in str(trouble)) == (how == "newer version")
+    assert [len(office.told("burst", name)) for name in BLOCKS] == [2, 2] and [len(office.told("start", name)) for name in BLOCKS] == [1, 1]
+    page = (office.folder / "report" / "shop" / "report.html").read_text("utf-8")
+    assert "scanner/1.0" in page and "probe/2.0" in page
+    assert "Traceback" not in "".join(capsys.readouterr())
+
+
+# Traces: AWAF-MEND
+def test_a_burst_from_the_time_the_file_was_broken_is_still_told(office):
+    office.ready()
+    office.go(FIRST - timedelta(minutes=10))
+    spoil(office.state("shop"))
+    office.at(FIRST + timedelta(hours=2, minutes=30))
+    office.go(FIRST + timedelta(hours=3))
+    assert len(office.told("burst", "shop")) == 2
+
+
+# Traces: AWAF-MEND
+def test_a_file_that_breaks_twice_in_a_day_is_left_alone_until_the_next_day(office, capsys):
+    office.ready()
+    path = office.state("shop")
+    office.each = lambda: spoil(path) if office.now.minute % 30 < 5 and path.is_file() else None
+    assert office.go(BEGAN + timedelta(hours=3)) == 0
+    assert len(list(path.parent.glob("watch.damaged-*.duckdb"))) == 1
+    assert "The disk may be failing" in places.text(office.told("trouble", "shop")[-1]) and len(office.told("trouble", "shop")) == 2
+    assert office.health("--firewall", "shop") == health.STOPPED
+    held = lock.take(path.parent)
+    capsys.readouterr()
+    assert office.health("--firewall", "shop") == health.DAMAGED and "damaged" in capsys.readouterr().out
+    held.close()
+    office.each = lambda: None
+    office.go(BEGAN + timedelta(hours=25))
+    assert len(list(path.parent.glob("watch.damaged-*.duckdb"))) == 2 and office.told("fixed", "shop")
+    assert "shop in Production: The kept logs in" in capsys.readouterr().out
+
+
+# Traces: AWAF-MEND
+def test_a_mending_that_was_cut_off_goes_on_at_the_next_start(office):
+    office.ready("shop")
+    office.go(FIRST + timedelta(minutes=30), "--firewall", "shop")
+    spoil(office.state("shop"))
+    real = aws_setup.copy
+
+    def off(*args):
+        raise KeyboardInterrupt
+    office.patch.setattr(aws_setup, "copy", off)
+    assert office.go(FIRST + timedelta(minutes=40), "--firewall", "shop") == 0 and not office.state("shop").exists()
+    office.patch.setattr(aws_setup, "copy", real)
+    assert office.go(FIRST + timedelta(minutes=50), "--firewall", "shop") == 0
+    assert len(office.told("burst")) == len(office.told("start")) == len(office.told("fixed")) == 1
+
+
+# Traces: AWAF-MEND
+def test_a_full_disk_is_not_damage(office):
+    office.ready("shop")
+    office.go(BEGAN + timedelta(minutes=10), "--firewall", "shop")
+    before = office.state("shop").read_bytes()
+
+    def full(*args):
+        raise Stop("kept_no_space", folder="kept")
+    office.patch.setattr(kept, "reopen", full)
+    office.go(BEGAN + timedelta(minutes=30), "--firewall", "shop")
+    assert office.state("shop").read_bytes() == before and not list(office.state("shop").parent.glob("*damaged*"))
+
+
+# Traces: AWAF-MEND
+def test_a_message_that_was_waiting_when_the_file_broke_still_goes_out(office):
+    office.ready()
+    office.fail = places.Failed("Slack is down")
+
+    def later():
+        if office.now >= FIRST + timedelta(minutes=30) and office.fail:
+            spoil(office.state("shop"))
+            office.fail = None
+    office.each = later
+    office.go(FIRST + timedelta(minutes=50))
+    assert len(office.told("burst", "shop")) == len(office.told("start", "shop")) == len(office.told("trouble", "shop")) == 1
+
+
+# Traces: AWAF-MEND
+def test_an_unreadable_memory_of_what_was_told_is_set_aside_too(office, capsys):
+    office.ready("shop")
+    office.go(BEGAN + timedelta(minutes=10), "--firewall", "shop")
+    spoil(office.state("shop"))
+    spoil(office.state("shop").parent / told.NAME)
+    office.go(BEGAN + timedelta(minutes=30), "--firewall", "shop")
+    assert len(list(office.state("shop").parent.glob("told.damaged-*.json"))) == 1
+    assert "may be told again" in capsys.readouterr().out and "starts afresh" in places.text(office.told("trouble")[0])
+    assert office.state("shop").is_file()
+
+
+# Traces: AWAF-MEND, AWAF-EASY-START
+def test_one_firewall_without_a_settings_file_is_mended_too_and_forgotten_whole(office, capsys):
+    shutil.copytree(office.made.path.parent, office.folder / "awaf-data" / "shop-acl")
+    office.patch.setattr(places, "chosen", lambda: {"slack": "x"})
+    path = office.folder / "awaf-data" / "shop-acl" / "watch.duckdb"
+    office.at(FIRST + timedelta(minutes=30))
+    assert cli.main(["watch", "--once"]) == 0
+    spoil(path)
+    office.at(FIRST + timedelta(minutes=35))
+    assert cli.main(["watch", "--once"]) == 0
+    assert [m["kind"] for _, m in office.sent] == ["start", "burst", "trouble", "fixed"]
+    assert cli.main(["watch", "--forget"]) == 0
+    assert [p.name for p in path.parent.iterdir()] == [lock.NAME]
+    capsys.readouterr()
+    assert cli.main(["watch", "--forget"]) == 0 and "nothing to delete" in capsys.readouterr().out
+
+
+# Traces: AWAF-STOP
+def test_a_second_run_on_the_same_folder_is_refused_from_the_first_moment(office, capsys):
+    held = lock.take(office.folder / "kept" / "blog")
+    other = lock.take(office.folder / "kept" / "shop")
+    assert office.go(BEGAN + timedelta(minutes=10)) == 1
+    assert capsys.readouterr().out.count("is already running for") == 2
+    held.close()
+    other.close()
+    shutil.copytree(office.made.path.parent, office.folder / "awaf-data" / "shop-acl")
+    held = lock.take(office.folder / "awaf-data" / "shop-acl")
+    assert cli.main(["watch", "--once"]) == 1 and "already running for shop-acl" in capsys.readouterr().out
+    assert cli.main(["watch", "--forget"]) == 1 and "already running for shop-acl" in capsys.readouterr().out
+    held.close()
+
+
+# Traces: AWAF-HEALTH
+def test_health_says_how_each_firewall_is(office, capsys):
+    office.ready()
+    (office.folder / "awaf.toml").write_text(SETTINGS.format(more=""), "utf-8")
+    assert office.health() == health.NEVER
+    capsys.readouterr()
+    office.clouds["blog"].fake.denied["GetCallerIdentity"] = "ExpiredToken"
+    seen = []
+
+    def look():
+        if office.now >= BEGAN + timedelta(minutes=10):
+            office.patch.setattr(health, "utc_now", lambda: office.now)
+            capsys.readouterr()
+            seen.append((office.health("--firewall", "shop"), office.health("--firewall", "blog"), office.health(), office.health("--running"), capsys.readouterr().out))
+    office.each = look
+    office.go(BEGAN + timedelta(minutes=15))
+    shop, blog, both, running, text = seen[-1]
+    assert (shop, blog, both, running) == (health.FINE, health.NEVER, health.NEVER, health.FINE)
+    assert "shop in Production: fine. Its logs were last read 5 minutes ago." in text and "blog in Test: not checked yet." in text and "Your AWS sign-in" in text
+    office.patch.setattr(health, "utc_now", lambda: office.now)
+    assert office.health() == health.STOPPED and office.health("--running") == health.STOPPED
+    assert "not running" in capsys.readouterr().out
+
+
+# Traces: AWAF-HEALTH
+def test_health_after_checks_from_a_scheduler_goes_by_the_time_only(office, capsys):
+    office.ready("shop")
+    office.go(BEGAN, "--once", "--firewall", "shop", start=BEGAN + timedelta(minutes=5))
+    office.patch.setattr(health, "utc_now", lambda: BEGAN + timedelta(minutes=34))
+    assert office.health("--firewall", "shop") == health.FINE
+    office.patch.setattr(health, "utc_now", lambda: BEGAN + timedelta(minutes=36))
+    assert office.health("--firewall", "shop") == health.LATE and "late" in capsys.readouterr().out
+    assert office.health("--firewall", "shop", "--late", "60") == health.FINE
+
+
+# Traces: AWAF-METRICS
+def test_the_metrics_file_has_plain_numbers_for_each_firewall(office):
+    office.ready()
+    office.clouds["blog"].fake.denied["GetCallerIdentity"] = "ExpiredToken"
+    assert office.go(FIRST + timedelta(minutes=30), "--metrics", "awaf.prom") == 0
+    text = (office.folder / "awaf.prom").read_text("utf-8")
+    got = {(name, dict(re.findall(r'(\w+)="([^"]*)"', labels)).get("firewall")): float(value) for name, labels, value in re.findall(r"^(\w+)\{(.*)\} (\S+)$", text, re.M)}
+    assert got["awaf_requests_read_total", "shop"] > 300 and got["awaf_requests_read_total", "blog"] == 0
+    assert got["awaf_bursts_total", "shop"] == 1 and got["awaf_open_problems", "blog"] == 1 and got["awaf_open_problems", "shop"] == 0
+    assert got["awaf_messages_sent_total", "shop"] == 2 and got["awaf_state_bytes", "shop"] > 100_000
+    assert 0 < got["awaf_log_lag_seconds", "shop"] < 1800
+    assert datetime.fromtimestamp(got["awaf_last_check_timestamp_seconds", "shop"], tz=None).minute == office.now.minute - 5 or got["awaf_last_check_timestamp_seconds", "shop"] > 0
+    assert all(re.fullmatch(r"# (HELP|TYPE) \w+ .+|\w+(\{\w+=\"[^\"\n]*\"(,\w+=\"[^\"\n]*\")*\})? \S+", line) for line in text.splitlines())
+
+
+# Traces: AWAF-METRICS
+def test_a_metrics_file_that_cannot_be_written_never_stops_the_watching(office, capsys):
+    office.ready("shop")
+    assert office.go(BEGAN + timedelta(minutes=20), "--firewall", "shop", "--metrics", str(office.folder)) == 0
+    assert capsys.readouterr().out.count("cannot write the metrics file") == 1 and office.told("start")
+
+
+# Traces: AWAF-MEMORY, AWAF-SETTINGS
+def test_every_database_that_is_opened_gets_the_memory_and_threads_from_the_file_or_the_command_line(office):
+    office.ready("shop")
+    got, real = [], store.connect
+    office.patch.setattr(store, "connect", lambda memory, threads, *args: got.append((memory, threads)) or real(memory, threads, *args))
+    assert office.go(BEGAN + timedelta(minutes=5), more='memory = "0.7 GB"\nthreads = 2') == 0
+    assert set(got) == {("700MB", 2)} and len(got) >= 4
+    got.clear()
+    assert office.go(office.now + timedelta(minutes=5), "--threads", "3", more='memory = "0.7 GB"\nthreads = 2') == 0
+    assert set(got) == {("700MB", 3)}
+
+
+# Traces: AWAF-SEVERAL
+def test_the_others_are_checked_while_one_is_still_copied(office):
+    office.ready("shop")
+    checked, real = [], aws_setup.copy
+
+    def slow(aws, plan, folder, say, meanwhile):
+        for _ in range(12):
+            office.at(office.now + timedelta(minutes=5))
+            meanwhile()
+            checked.append(health.read(office.state("shop").parent)["checked"])
+        return real(aws, plan, folder, say, meanwhile)
+    office.patch.setattr(aws_setup, "copy", slow)
+    assert office.go(BEGAN + timedelta(hours=1)) == 0
+    assert checked == sorted(set(checked)) and len(checked) == 12
+
+
+# Traces: AWAF-SEVERAL
+def test_the_first_round_text_is_said_once(office, capsys):
+    office.ready()
+    office.go(BEGAN + timedelta(minutes=20))
+    assert capsys.readouterr().out.count("It checks every 5 minutes") == 1

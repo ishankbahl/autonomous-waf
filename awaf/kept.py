@@ -26,7 +26,7 @@ def midnight(t):
 
 class Kept:
     def __init__(self, con):
-        self.con = con
+        self.con, self.unread = con, 0
 
     def get(self, name, default=None):
         row = self.con.execute("SELECT value FROM settings WHERE key = ?", [name]).fetchone()
@@ -80,8 +80,8 @@ class Kept:
         return bad
 
     def read(self, found):
-        aws_logs.read_waf(self.con, found.get("waf", []), found.get("waf_joined", []), "new_waf", "TEMP TABLE")
-        aws_logs.read_access(self.con, {k: v for k, v in found.items() if not k.startswith("waf")}, "new_access", "TEMP TABLE")
+        self.unread = aws_logs.read_waf(self.con, found.get("waf", []), found.get("waf_joined", []), "new_waf", "TEMP TABLE")
+        self.unread += aws_logs.read_access(self.con, {k: v for k, v in found.items() if not k.startswith("waf")}, "new_access", "TEMP TABLE")
 
     def put(self, names, day):
         con, site, raw_from = self.con, self.get("site"), self.time("raw_from")
@@ -92,7 +92,8 @@ class Kept:
             con.execute("""CREATE OR REPLACE TEMP TABLE new_visits AS SELECT * FROM new_visits EXCEPT ALL
                 SELECT * FROM visits WHERE ts BETWEEN (SELECT min(ts) FROM new_visits) AND (SELECT max(ts) FROM new_visits)""")
         con.execute("INSERT INTO visits SELECT * FROM new_visits")
-        self.set(read=self.get("read", 0) + con.execute("SELECT count(*) FROM new_visits").fetchone()[0])
+        since = self.time("check_from") or raw_from
+        self.set(read=self.get("read", 0) + con.execute("SELECT count(*) FROM new_visits WHERE ts >= ?", [since]).fetchone()[0])
         by_id, at = self.get("by_id"), "SELECT ts FROM new_visits"
         if self.get("has_access"):
             con.execute("DELETE FROM new_access WHERE ts < ? OR (? AND NOT ends_with(?, site))", [raw_from - timedelta(minutes=1), self.get("access_by_site"), site])
@@ -103,6 +104,7 @@ class Kept:
             else:
                 at += " UNION ALL SELECT ts + INTERVAL 1 SECOND FROM new_access UNION ALL SELECT ts - INTERVAL 60 SECOND FROM new_access"
         self.rebuild(f"SELECT DISTINCT {BLOCK} AS w FROM ({at}) WHERE ts >= TIMESTAMP '{raw_from}'")
+        self.set(check_from=None)
         con.executemany("INSERT OR IGNORE INTO loaded VALUES (?, ?)", [(n, day) for n in names]) if names else None
 
     def rebuild(self, blocks):
@@ -126,7 +128,7 @@ class Kept:
             aws_logs.add_status(con, "some_visits", "some_access", by_id)
         con.execute(f"DELETE FROM events WHERE {inside}")
         con.execute(f"INSERT INTO events {aws_logs.events_sql(inside)} ORDER BY ts")
-        con.execute("INSERT OR IGNORE INTO dirty SELECT w FROM changed WHERE w >= ?", [self.time("start")])
+        con.execute("INSERT OR IGNORE INTO dirty SELECT w FROM changed WHERE w >= ?", [self.time("check_from") or self.time("start")])
         self.set(changed_since=min(first, self.time("changed_since") or first))
         con.execute("DROP TABLE joined; DROP TABLE changed; DROP TABLE some_visits; DROP TABLE IF EXISTS some_access")
 
@@ -171,7 +173,7 @@ def begin(logs, until, start, names, repeats=False, **settings):
         if names:
             kept.con.executemany("INSERT OR IGNORE INTO loaded VALUES (?, ?)", [(n, until.date()) for n in names])
         kept.rebuild(f"SELECT DISTINCT {BLOCK} AS w FROM visits WHERE ts >= TIMESTAMP '{until}'")
-        kept.set(ready=True)
+        kept.set(ready=True, layout=LAYOUT)
     kept.together(work)
     return kept
 
@@ -179,6 +181,13 @@ def begin(logs, until, start, names, repeats=False, **settings):
 # DuckDB uses the same kind of error for a file that is in use and for a damaged one. Only the words differ.
 IN_USE = ("used by another process", "could not set lock", "conflicting lock")
 NO_SPACE = ("space left", "enough space")
+CLOSED = ("permission denied", "access is denied", "read-only file system")
+BROKEN = ("corrupt database file", "checksum", "could not read all bytes")
+LAYOUT = 1
+
+
+def damaged(error):
+    return isinstance(error, Stop) and error.name == "kept_damaged" or isinstance(error, duckdb.Error) and any(w in str(error).lower() for w in BROKEN)
 
 
 def reopen(path, folder, memory="4GB", threads=4):
@@ -187,6 +196,9 @@ def reopen(path, folder, memory="4GB", threads=4):
         con = aws_logs.held_to(folder, store.connect(memory, threads, path))
         kept = Kept(con)
         if kept.get("ready"):
+            if kept.get("layout", LAYOUT) > LAYOUT:
+                con.close()
+                raise Stop("kept_newer", folder=where)
             return kept
     except duckdb.CatalogException:
         pass
@@ -196,7 +208,7 @@ def reopen(path, folder, memory="4GB", threads=4):
         if isinstance(e, duckdb.OutOfMemoryException):
             raise
         said = str(e).lower()
-        name = "file_in_use" if any(w in said for w in IN_USE) else "kept_no_space" if any(w in said for w in NO_SPACE) else "kept_damaged"
+        name = "file_in_use" if any(w in said for w in IN_USE) else "kept_no_space" if any(w in said for w in NO_SPACE) else "kept_closed" if any(w in said for w in CLOSED) else "kept_damaged"
         raise Stop(name, folder=where) from None
     if con:
         con.close()
