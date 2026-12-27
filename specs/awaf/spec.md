@@ -355,6 +355,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 
 **Acceptance criteria:**
 - `scores.json` has counts and the user's answers. It has no address, page, browser name or site name.
+- `awaf start --summary FILE` writes the same counts without a browser, plus how much was copied, how long it took and how the AI review went. It has no account number, web ACL name, folder or file name either.
 
 ### AWAF-LIMIT: Compared with a plain rate limit
 **Verification:** test

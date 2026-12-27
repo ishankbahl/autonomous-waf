@@ -3,10 +3,12 @@ import argparse
 import contextlib
 import json
 import pathlib
+import platform
 import re
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 import webbrowser
 from datetime import UTC, timedelta
@@ -137,7 +139,17 @@ def finish(logs, args, demo=False, ai=None):
     say(f"Report: {path}")
     if not args.no_open:
         webbrowser.open(path.as_uri())
-    return path
+    return page
+
+
+# Counts only, so a volunteer can send it on: no names, pages, addresses, account or folders.
+def write_summary(args, page, plan, ai, seconds):
+    copied = {"files": len(plan.files), "megabytes": round(plan.size / 1024**2, 1), "from": [s.label for s in plan.sources]} if plan else {}
+    way = "Amazon Bedrock" if args.bedrock else "Claude Code" if args.claude_code else "Claude API"
+    reviewed = {"asked": way, "confirmed": sum(bool(i["review"]) and i["review"]["label"] == "likely attack" for i in page.items), "not_finished": sum(ai.failed.values())} if ai else {"asked": "nobody"}
+    told = page.scores() | {"run": copied | {"seconds": round(seconds), "system": platform.system(), "ai": reviewed}}
+    args.summary.write_text(json.dumps(told, indent=1), encoding="utf-8")
+    say(f"Counts only, safe to send on: {args.summary.resolve()}")
 
 
 def demo(args):
@@ -192,7 +204,7 @@ def log_folder(typed):
 
 def start(args):
     from awaf import aws_logs
-    where = pathlib.Path(args.data)
+    began, plan, where = time.monotonic(), None, pathlib.Path(args.data)
     if args.folder:
         folder, notes = log_folder(args.folder), []
         where, ai = where / "folder", choose_ai(args)
@@ -214,7 +226,9 @@ def start(args):
     path, logs = database(where), None
     try:
         logs = aws_logs.load(folder, path, args.site, notes=notes)
-        finish(logs, args, ai=ai)
+        page = finish(logs, args, ai=ai)
+        if args.summary:
+            write_summary(args, page, plan, ai, time.monotonic() - began)
     finally:
         if logs:
             logs.con.close()
@@ -485,6 +499,7 @@ def parser():
     go.add_argument("--site", metavar="NAME", help="the distribution or load balancer to report on (default: the busiest)")
     go.add_argument("--days", type=days, help="how many days of logs to copy (default: 14, or 8 if they are big)")
     go.add_argument("--data", default="awaf-data", metavar="FOLDER", help="where to keep the copied logs (default: awaf-data)")
+    go.add_argument("--summary", metavar="FILE", type=pathlib.Path, help="also write a small file with counts only, which is safe to send to somebody")
     go.add_argument("--yes", action="store_true", help="copy without asking, and take the first choice everywhere")
     go.set_defaults(run=start, own=go)
     live = commands.add_parser("watch", parents=[ai_options()], help="keep checking the newest logs and tell you when something unusual starts")

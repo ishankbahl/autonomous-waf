@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from botocore import exceptions as problems
 from conftest import BROWSER_TLS, CHROME, TOOL_TLS
-from fake_aws import ACCESS_BUCKET, BALANCER, DIST, FIREWALL_BUCKET, FakeAws, acl_arn
+from fake_aws import ACCESS_BUCKET, ACCOUNT, ACL, BALANCER, DIST, FIREWALL_BUCKET, FakeAws, acl_arn
 
 from awaf import aws_setup, claude_code, cli, messages, review
 from bench import aws_files
@@ -95,6 +95,17 @@ def test_cloudfront_site_goes_from_nothing_to_a_report(cloud, monkeypatch, tmp_p
     assert f"s3://{ACCESS_BUCKET} ({DIST})" in said
     assert alerts(tmp_path) == 1
     only_read(cloud)
+
+
+# Traces: AWAF-SCORES
+def test_the_summary_has_counts_and_nothing_private(cloud, tmp_path, capsys):
+    assert start("--yes", "--no-ai", "--summary", "counts.json") == 0
+    text = (tmp_path / "counts.json").read_text(encoding="utf-8")
+    told = json.loads(text)
+    assert len(told["alerts"]) == 1 and told["run"]["files"] > 0 and told["run"]["megabytes"] > 0 and told["run"]["ai"] == {"asked": "nobody"}
+    private = [DIST, FIREWALL_BUCKET, ACCESS_BUCKET, "99.9.0.", "10.1.0.", "scanner", ".php", "/item", tmp_path.name, ACL, ACCOUNT]
+    assert [p for p in private if p in text] == []
+    assert "counts.json" in capsys.readouterr().out
 
 
 def test_load_balancer_site_goes_from_nothing_to_a_report(files, monkeypatch, tmp_path, capsys):
