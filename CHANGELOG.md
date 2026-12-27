@@ -28,6 +28,7 @@ AI check
 Running it
 
 - A container that runs as an ordinary user on a read-only disk, and a Terraform module for AWS Fargate. We ran it against a fake AWS, not yet on a real account.
+- `awaf permissions --bucket NAME` and `--log-group NAME` print a policy that opens only the logs you name. The Terraform module's role can no longer read CloudWatch log groups, which it never needed.
 - The Terraform module can encrypt the saved state and awaf's output with a KMS key of your own (`kms_key_arn`).
 - `awaf start` says what the copy from AWS can cost before it asks to go on.
 - When your firewall hides cookies, the `Authorization` header or the query string from its logs, awaf no longer asks you to stop. It doesn't use them.

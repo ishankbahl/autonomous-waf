@@ -453,10 +453,10 @@ def questions(args):
 
 def permissions(args):
     from awaf import aws_setup
-    print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n"
-          "Put the name of the bucket with your access logs where it says YOUR-ACCESS-LOG-BUCKET.\n"
+    names = "It opens only the logs you named.\n" if args.bucket or args.log_group else "Put the name of the bucket with your access logs where it says YOUR-ACCESS-LOG-BUCKET.\n"
+    print("Give this AWS policy to the person or role that runs `awaf start` or `awaf watch`. It can only read.\n" + names +
           "If a bucket uses its own KMS key, kms:Decrypt on that key is needed too.\n", file=sys.stderr, flush=True)
-    policy = aws_setup.policy()
+    policy = aws_setup.policy(args.bucket, args.log_group)
     if args.bedrock:
         from awaf import bedrock
         print("The parts about Bedrock let it ask one Claude model. That costs money, but changes nothing.\n", file=sys.stderr, flush=True)
@@ -468,6 +468,18 @@ def days(text):
     if not text.isdigit() or not 4 <= int(text) <= 90:
         raise argparse.ArgumentTypeError("pick a number from 4 to 90")
     return int(text)
+
+
+def bucket(text):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", text):
+        raise argparse.ArgumentTypeError("give the bucket's name only, without s3:// or *")
+    return text
+
+
+def log_group(text):
+    if not re.fullmatch(r"aws-waf-logs-[\w./#-]{1,499}", text, re.A):
+        raise argparse.ArgumentTypeError("give the log group's full name, without *. It starts with aws-waf-logs-")
+    return text
 
 
 def burst(text):
@@ -554,6 +566,8 @@ def parser():
     see.set_defaults(run=questions, own=see)
 
     allow = commands.add_parser("permissions", help="print the read-only AWS policy that `awaf start` and `awaf watch` need")
+    allow.add_argument("--bucket", metavar="NAME", type=bucket, action="append", default=[], help="open only this bucket with firewall or access logs. Repeat it for each bucket")
+    allow.add_argument("--log-group", metavar="NAME", type=log_group, action="append", default=[], help="open only this CloudWatch log group with firewall logs. Repeat it for each group")
     bedrock_options(allow, allow, "add the permission to ask the AI through Amazon Bedrock in this region")
     allow.set_defaults(run=permissions, own=allow)
     return top

@@ -1,4 +1,4 @@
-# The role awaf itself has. Its actions are exactly the ones `awaf permissions` prints; a test compares them (2026-12-27)
+# The role awaf itself has. Its actions are exactly the ones `awaf permissions --bucket NAME` prints; a test compares them (2026-12-27)
 locals {
   log_buckets = [for b in compact([var.waf_log_bucket, var.access_log_bucket]) : "arn:${local.partition}:s3:::${b}"]
 }
@@ -57,12 +57,6 @@ resource "aws_iam_role_policy" "read" {
         Effect   = "Allow"
         Action   = "s3:GetObject"
         Resource = [for b in local.log_buckets : "${b}/*"]
-      },
-      {
-        Sid      = "ReadWafLogGroups"
-        Effect   = "Allow"
-        Action   = "logs:FilterLogEvents"
-        Resource = "arn:${local.partition}:logs:*:${local.account}:log-group:aws-waf-logs-*"
       },
     ]
   })

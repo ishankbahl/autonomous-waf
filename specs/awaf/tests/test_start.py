@@ -257,6 +257,30 @@ def test_the_policy_covers_every_call_and_nothing_else():
     assert all(re.match(r"\w+:(List|Get|Describe|Filter)", a) for a in allowed)
 
 
+# Traces: AWAF-READONLY
+@pytest.mark.parametrize("named,opened", [
+    (["--bucket", "aws-waf-logs-shop", "--bucket", "shop-access-logs"], {
+        "s3:ListBucket": ["arn:aws:s3:::aws-waf-logs-shop", "arn:aws:s3:::shop-access-logs"],
+        "s3:GetObject": ["arn:aws:s3:::aws-waf-logs-shop/*", "arn:aws:s3:::shop-access-logs/*"]}),
+    (["--log-group", "aws-waf-logs-shop"], {"logs:FilterLogEvents": ["arn:aws:logs:*:*:log-group:aws-waf-logs-shop:*"]}),
+])
+def test_a_policy_for_named_logs_opens_no_others(named, opened, capsys):
+    assert cli.main(["permissions", *named]) == 0
+    printed = capsys.readouterr()
+    settings, *logs = json.loads(printed.out)["Statement"]
+    assert settings == aws_setup.policy()["Statement"][0]
+    assert {s["Action"]: s["Resource"] for s in logs} == opened
+    assert "YOUR-ACCESS-LOG-BUCKET" not in printed.out + printed.err
+
+
+# Traces: AWAF-READONLY
+@pytest.mark.parametrize("wrong", [("--bucket", "*"), ("--bucket", "aws-waf-logs-*"), ("--bucket", "s3://shop"), ("--log-group", "*"), ("--log-group", "shop")])
+def test_a_name_that_would_open_more_logs_is_refused(wrong, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["permissions", *wrong])
+    assert stop.value.code == 2 and "name" in capsys.readouterr().err
+
+
 # Traces: AWAF-EASY-START
 @pytest.mark.parametrize("hidden,asked", [
     ([{"SingleHeader": {"Name": "cookie"}}, {"SingleHeader": {"Name": "authorization"}}, {"QueryString": {}}], ""),

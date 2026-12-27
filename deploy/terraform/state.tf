@@ -28,7 +28,7 @@ resource "aws_efs_access_point" "state" {
   }
 }
 
-# The task role holds only what `awaf permissions` prints, so access is limited here and by the network rule instead.
+# The task role holds only what `awaf permissions --bucket NAME` prints, so access is limited here and by the network rule instead.
 resource "aws_efs_file_system_policy" "state" {
   count          = var.keep_state ? 1 : 0
   file_system_id = aws_efs_file_system.state[0].id

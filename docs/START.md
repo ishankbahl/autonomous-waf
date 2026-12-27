@@ -60,7 +60,13 @@ awaf start --profile NAME
 }
 ```
 
-Before you use it:
+Better: name your logs, and the policy opens nothing else. Repeat `--bucket` for each bucket with firewall or access logs. If your firewall logs go to CloudWatch, use `--log-group` with the group's name.
+
+```
+awaf permissions --bucket aws-waf-logs-shop --bucket shop-access-logs
+```
+
+Before you use the policy above:
 
 - Put the name of the bucket with your access logs where it says `YOUR-ACCESS-LOG-BUCKET`. If you have no access logs, take out those two lines and the comma before each.
 - If a log bucket uses its own KMS key, the role also needs `kms:Decrypt` on that key.

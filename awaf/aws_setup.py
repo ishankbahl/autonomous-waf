@@ -56,9 +56,14 @@ OFFLINE = (problems.ConnectionError, problems.HTTPClientError)
 BAD_SETTING = (OSError, ValueError)
 
 
-def policy():
+def policy(buckets=(), groups=()):
     anywhere = sorted({a for a in READS.values() if a and a not in NARROW})
-    narrow = [{"Effect": "Allow", "Action": a, "Resource": where} for a, where in NARROW.items()]
+    named = {
+        "s3:ListBucket": [f"arn:aws:s3:::{b}" for b in buckets],
+        "s3:GetObject": [f"arn:aws:s3:::{b}/*" for b in buckets],
+        "logs:FilterLogEvents": [f"arn:aws:logs:*:*:log-group:{g}:*" for g in groups],
+    }
+    narrow = [{"Effect": "Allow", "Action": a, "Resource": where} for a, where in (named if buckets or groups else NARROW).items() if where]
     return {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": anywhere, "Resource": "*"}, *narrow]}
 
 

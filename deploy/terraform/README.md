@@ -7,7 +7,7 @@ Why Fargate: the checks need Python, a few GB of memory and saved state, and the
 ## What it makes
 
 - One ECS service with one task. It runs as an ordinary user, its own disk is read-only, it has no extra Linux rights, and it has no open port. It can connect out on port 443 only, and to its own storage.
-- Two roles. The task's own role holds the actions that `awaf permissions` prints and nothing else. The other role is only used by ECS to start the task: it pulls the image, reads the one secret, and writes awaf's output.
+- Two roles. The task's own role holds the actions that `awaf permissions --bucket NAME` prints for your log buckets, and nothing else. The other role is only used by ECS to start the task: it pulls the image, reads the one secret, and writes awaf's output.
 - An encrypted EFS file system for what awaf remembers between restarts. Only this task can connect to it.
 - A log group with awaf's output, kept for 30 days unless you change it. It holds every message in full: which pages and browser names a burst used, and the advice. It holds no visitor addresses and no log lines.
 

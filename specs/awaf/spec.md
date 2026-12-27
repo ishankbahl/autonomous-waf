@@ -376,6 +376,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - A call to AWS that is not on the fixed list of read calls is refused before it is sent. The one exception is asking the AI through Amazon Bedrock, and only when the person chose that.
 - `awaf permissions` prints a policy with every call the tool makes and no others, and `docs/START.md` shows the same policy.
+- With `--bucket NAME` or `--log-group NAME`, the policy opens those logs and no others. A name with a `*` in it is refused.
 
 ### AWAF-LOGS: AWS log files become one table
 **Verification:** test
@@ -529,7 +530,7 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 The module is in `deploy/terraform`. The workflow `container.yml` also validates it, runs its own tests against a made-up AWS, and scans it.
 
 **Acceptance criteria:**
-- The task's role holds exactly the actions `awaf permissions` prints, and none that write. `kms:Decrypt` is added only for keys the user names.
+- The task's role holds exactly the actions `awaf permissions --bucket NAME` prints, and none that write. It opens the log buckets the user names and no log group, because the module reads its logs from buckets. `kms:Decrypt` is added only for keys the user names.
 - No action has a `*`. Each `*` as a resource is explained in the module's README, and each skipped check of the scanner has its reason next to it.
 - The message address stays in a secret that the user made. Terraform gets the secret's name and never reads the address.
 - Nothing can connect to the task. It has a read-only disk and runs as the image's user. Its saved state is encrypted, and only the task can connect to it.

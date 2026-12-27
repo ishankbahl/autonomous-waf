@@ -118,10 +118,10 @@ def test_only_a_version_tag_publishes_and_it_publishes_what_was_checked():
 
 
 # Traces: AWAF-ALWAYS-ON
-def test_the_role_holds_exactly_what_awaf_permissions_prints():
+def test_the_role_holds_exactly_what_awaf_permissions_prints_for_logs_in_buckets():
     policies = {n: body for text in CODE.values() for n, body in blocks(text, "aws_iam_role_policy").items() if "aws_iam_role.task.id" in body}
     assert set(policies) == {"read", "log_keys"}
-    printed = [a for s in aws_setup.policy()["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])]
+    printed = [a for s in aws_setup.policy(buckets=["aws-waf-logs-shop"])["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"])]
     assert sorted(actions(policies["read"])) == sorted(printed)
     assert all(re.match("(Get|List|Describe|Filter)[A-Z]", a.partition(":")[2]) for a in actions(policies["read"]))
     assert actions(policies["log_keys"]) == ["kms:Decrypt"]
