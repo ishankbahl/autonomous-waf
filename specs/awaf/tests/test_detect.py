@@ -47,7 +47,7 @@ def test_the_logs_may_come_from_a_table_of_any_name():
 def flags(extra, tls="NULL"):
     con = tls_site(extra, tls=tls)
     base = detect.build_baseline(con, DAY)
-    return detect.score_range(con, DAY, DAY + timedelta(days=1), base)
+    return detect.merge(con, detect.score_range(con, DAY, DAY + timedelta(days=1), base))
 
 
 def reading(ua, tls, n, clients):
@@ -86,3 +86,63 @@ def test_a_jump_in_sent_forms_on_one_page_is_flagged():
     assert [f.keys for f in flags(signing_in(60, 20))] == [{"method": "POST", "tmpl": "/signin"}]
     assert flags(signing_in(12, 12)) == []
     assert flags(signing_in(60, 20, method="GET")) == []
+
+
+def slowly(n, clients, minutes, start=DAY + 5 * HOUR):
+    """Forms sent to the sign-in page at an even pace, on top of the usual ones."""
+    return signing_in(0, 1) + [(start + timedelta(minutes=minutes) * (i / n), f"99.9.0.{i % clients}", CHROME.format(140), "POST", "/signin", 200, None) for i in range(n)]
+
+
+# Traces: AWAF-SLOW
+def test_guessing_that_stays_small_in_every_ten_minutes_is_flagged_by_the_hour():
+    found = flags(slowly(60, 20, 60))
+    assert found and all(f.keys == {"method": "POST", "tmpl": "/signin"} and f.window - f.since == timedelta(minutes=50) for f in found)
+    assert found[0].window == DAY + 5 * HOUR + timedelta(minutes=20) and max(f.n for f in found) == 60
+    assert flags(slowly(24, 20, 60)) == []
+
+
+def around(forms, before, after=0):
+    """Pages the same visitor loads just before and after each form."""
+    return [(ts + timedelta(seconds=k), client, ua, "GET", f"/item/{i * 10 + k}", 200, tls) for i, (ts, client, ua, _, _, _, tls) in enumerate(forms) for k in (*range(-before, 0), *range(1, after + 1))]
+
+
+# Traces: AWAF-SLOW
+def test_someone_at_work_who_loads_pages_between_the_forms_is_not_guessing():
+    usual = len(signing_in(0, 1))
+    forms = [(ts, "99.9.0.1", ua, method, "/lists/add", *rest) for ts, _, ua, method, _, *rest in slowly(48, 1, 60)[usual:]]
+    assert flags(forms + around(forms, 4)) == []
+    assert flags(forms) != []
+
+
+# Traces: AWAF-SLOW
+def test_a_tool_that_loads_the_form_before_and_a_page_after_each_try_is_still_guessing():
+    forms = slowly(60, 20, 60)
+    assert flags(forms + around(forms[len(signing_in(0, 1)):], 1, 1)) != []
+
+
+# Traces: AWAF-SLOW
+def test_slow_guessing_that_goes_on_for_hours_is_one_alert():
+    found = run.run(tls_site(slowly(240, 40, 240), tls="NULL"), DAY, 1)
+    assert len(found) == 1 and len(found[0].again) > 20
+
+
+# Traces: AWAF-SLOW
+def test_a_few_forms_in_the_hour_after_a_fast_burst_are_not_a_new_one():
+    after = slowly(12, 12, 50, DAY + 5 * HOUR + timedelta(minutes=10))[len(signing_in(0, 1)):]
+    found = run.run(tls_site(signing_in(60, 20) + after, tls="NULL"), DAY, 1)
+    assert [(a.flag.since, len(a.again)) for a in found] == [(None, 0)]
+
+
+# Traces: AWAF-SLOW
+def test_a_fast_burst_that_goes_on_slowly_is_one_alert():
+    after = slowly(60, 20, 60, DAY + 5 * HOUR + timedelta(minutes=10))[len(signing_in(0, 1)):]
+    found = run.run(tls_site(signing_in(60, 20) + after, tls="NULL"), DAY, 1)
+    assert [(a.flag.since, len(a.again)) for a in found] == [(None, 6)]
+
+
+# Traces: AWAF-SLOW, AWAF-BASELINE
+def test_slow_guessing_over_midnight_does_not_make_the_next_days_normal():
+    first, second = slowly(60, 20, 60, DAY + 23.5 * HOUR), slowly(60, 30, 60, DAY + 31 * HOUR)
+    found = run.run(tls_site(first + second[len(signing_in(0, 1)):], tls="NULL"), DAY, 3)
+    assert {f.window.date() for a in found for f in (a.flag, *a.again)} == {(DAY + d * HOUR).date() for d in (23, 25)}
+    assert max(f.window for a in found for f in (a.flag, *a.again)) > DAY + 31 * HOUR

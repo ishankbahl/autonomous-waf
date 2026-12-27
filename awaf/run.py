@@ -42,8 +42,11 @@ def run(con, first_day, days, params=None, events="events", on_alert=None, fits=
     for i in range(days):
         on_day(i, days)
         day = first_day + timedelta(days=i)
-        bursts = [f for a in alerts if not a.held for f in (a.flag, *a.again)]
-        base = detect.build_baseline(con, day, events, again_from=day - timedelta(days=1) if i else None, bursts=bursts)
+        bursts: list = [f for a in alerts if not a.held for f in (a.flag, *a.again)]
+        # A burst that began before midnight belongs to two days.
+        yesterday = day - detect.DAY
+        before = any(f.since and f.since < yesterday <= f.window for f in bursts)
+        base = detect.build_baseline(con, day, events, again_from=yesterday - before * detect.DAY if i else None, bursts=bursts)
         flags = detect.score_range(con, day, day + timedelta(days=1), base, params, events)
         for _, found in groupby(detect.merge(con, flags), key=lambda f: f.window):
             for a in judge_all(con, found, alerts, base, fits, events=events):
@@ -62,15 +65,20 @@ def judge_all(con, flags, alerts, base, fits=None, bigger=None, events="events")
 # A burst nobody was told about may hide a later one only for a day, and only while that one is not much bigger.
 def covers(alert, flag, bigger=None):
     if alert.held:
-        return flag.window - alert.flag.window <= REPEAT_QUIET and flag.n <= 2 * alert.flag.n
-    return not bigger or flag.n <= bigger * alert.flag.n
+        return flag.window - alert.flag.window <= REPEAT_QUIET and fastest(flag) <= 2 * fastest(alert.flag)
+    return not bigger or fastest(flag) <= bigger * fastest(alert.flag)
+
+
+# How big a burst was in its busiest ten minutes, so that long and short ones can be compared.
+def fastest(flag):
+    return flag.facts.get("busiest", flag.n)
 
 
 # Adds one burst to the alerts: a new alert, or another sighting of one that already covers it (then None is returned).
 def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
     alerts_that_count = [a for a in alerts if not a.held or covers(a, f)]
     drafted = [a for a in alerts_that_count if a.advice and f.window - a.flag.window <= timedelta(days=detect.BASE_DAYS)]
-    earlier = covering(con, f, drafted) or repeated(f, alerts_that_count)
+    earlier = covering(con, f, drafted) or going_on(con, f, alerts_that_count, events) or repeated(f, alerts_that_count)
     if earlier and any(covers(a, f, bigger) for a in alerts if a is earlier or a.older is earlier):
         earlier.again.append(f)
         return None
@@ -98,6 +106,20 @@ def covering(con, flag, drafted):
     each = ", ".join(f"avg(coalesce({s}, false)::INT)" for s, _ in parts)
     share, *shares = con.execute(f"SELECT avg(coalesce({hit}, false)::INT), {each} FROM suspects", vals * 2).fetchone()
     return drafted[shares.index(max(shares))] if share >= rules.MIN_COVER else None
+
+
+# The alert that already has most of the requests of a longer burst.
+def going_on(con, flag, alerts, events="events"):
+    if not flag.since:
+        return None
+    near = [(a, g) for a in alerts for g in (a.flag, *a.again) if (g.since or g.window) <= flag.window and g.window >= flag.since]
+    if not near:
+        return None
+    rules.suspects(con, flag, events)
+    parts = [(f"(w BETWEEN ? AND ? AND {g.sql()[0]})", [g.since or g.window, g.window, *g.sql()[1]]) for _, g in near]
+    seen = ", ".join(f"avg(coalesce({s}, false)::INT)" for s in (" OR ".join(s for s, _ in parts), *(s for s, _ in parts)))
+    share, *shares = con.execute(f"SELECT {seen} FROM suspects", [v for _, vs in parts for v in vs] * 2).fetchone()
+    return near[shares.index(max(shares))][0] if share >= 0.5 else None
 
 
 # An alert without advice for the same visitor or name, from the past day, or the past week for a small one. A small one never stands in for a burst worth a message.

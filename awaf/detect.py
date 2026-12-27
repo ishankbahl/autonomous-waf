@@ -6,6 +6,7 @@ from awaf.store import family_sql, major_sql
 
 WINDOW = "INTERVAL 10 MINUTE"
 TEN = timedelta(minutes=10)
+HOUR = timedelta(hours=1)
 BASE_DAYS = 7
 DAY = timedelta(days=1)
 # With fingerprints on fewer requests than this, a normal one would look new.
@@ -91,9 +92,10 @@ def set_apart(con, day, events, bursts):
     d = at(day)
     con.execute("CREATE OR REPLACE TEMP TABLE burst (w TIMESTAMP, client VARCHAR, n BIGINT)")
     for flag in bursts:
-        if day <= flag.window < day + DAY:
+        began = flag.since or flag.window
+        if began < day + DAY and flag.window >= day:
             cond, vals = flag.sql()
-            con.execute(f"INSERT INTO burst SELECT time_bucket({WINDOW}, ts), client, count(*) FROM {events} WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY ALL", [flag.since or flag.window, flag.window + TEN, *vals])
+            con.execute(f"INSERT INTO burst SELECT time_bucket({WINDOW}, ts), client, count(*) FROM {events} WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY ALL", [max(began, day), min(flag.window + TEN, day + DAY), *vals])
     # A visitor who sent only a few of the burst's requests may be a real one, so a rule must still answer for hitting them.
     con.execute(f"""INSERT INTO d_apart SELECT {d}, w, client, bool_or(heavy) FROM (
         SELECT w, client, n >= {DEFAULTS['min_requests']} AS heavy FROM burst UNION ALL
@@ -126,6 +128,13 @@ def summarise(con, day, events, bursts=()):
         else:
             inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, NULL AS one FROM cell_normal{only} GROUP BY {', '.join(cols)}, w"
         con.execute(f"INSERT INTO d_peak SELECT {d}, '{kind}', a, b, max(n), max(one) FROM ({inner}) GROUP BY a, b")
+    con.execute(f"INSERT INTO d_peak SELECT {d}, 'hour', method, tmpl, max(n), NULL FROM ({hourly('cell_normal')}) GROUP BY method, tmpl")
+
+
+def hourly(rows):
+    """Forms sent to each page in the hour that ends with each window."""
+    return f"""SELECT w, method, tmpl, n AS now, sum(n) OVER (PARTITION BY method, tmpl ORDER BY w RANGE BETWEEN INTERVAL 50 MINUTE PRECEDING AND CURRENT ROW) AS n
+        FROM (SELECT w, method, tmpl, sum(n) AS n FROM {rows} WHERE method NOT IN ('GET', 'HEAD') GROUP BY ALL)"""
 
 
 def build_baseline(con, day, events="events", again_from=None, bursts=()):
@@ -210,16 +219,34 @@ def score_range(con, start, end, base, params=None, events="events"):
                 AND greatest(n / (before + 1), one / (one_before + 1)) >= {p['posts_over']}) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
         SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), CASE WHEN kind = 'method_tmpl' THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
         FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd""")
-    flags = []
-    for kind in kinds:
-        flags += scored(con, kind, base, p)
+    flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_an_hour(con, start, end, base, p, events)
     return sorted(flags, key=lambda f: (f.window, -f.score, -f.n, f.kind, str(f.keys)))
 
 
-def scored(con, kind, base, p):
+def over_an_hour(con, start, end, base, p, events):
+    """Guessing that stays too small in every ten minutes, but not over the hour. It must still be going on at that pace."""
+    con.execute(f"CREATE OR REPLACE TEMP TABLE hour AS {rows_sql(events, f'e.ts >= {at(start - HOUR + TEN)} AND e.ts < {at(end)}')} AND e.method NOT IN ('GET', 'HEAD')")
+    enough = f"least(n, now * 6) >= greatest({p['posts_from']}, {p['posts_over']} * (peak + 1))"
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE busy_hour AS SELECT * FROM (SELECT h.*, coalesce(b.peak, 0) AS peak
+        FROM ({hourly('(SELECT *, 1 AS n FROM hour)')}) h LEFT JOIN b_peak b ON b.kind = 'hour' AND b.a = h.method AND b.b = h.tmpl) WHERE w >= {at(start)} AND {enough}""")
+    # A person at work loads pages between the forms. A tool may load the form before each try and one page after it.
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE cur_hour AS WITH sent AS (SELECT c.* REPLACE (s.w AS w), c.w AS part, s.peak FROM busy_hour s JOIN hour c ON c.method = s.method AND c.tmpl = s.tmpl AND c.w BETWEEN s.w - INTERVAL 50 MINUTE AND s.w),
+            who AS (SELECT DISTINCT w, client FROM sent), everything AS (SELECT o.w, client, count(*) AS total FROM {events} e JOIN who o USING (client) WHERE e.ts >= o.w - INTERVAL 50 MINUTE AND e.ts < o.w + INTERVAL 10 MINUTE GROUP BY ALL)
+        SELECT s.* FROM sent s JOIN everything a ON a.w = s.w AND a.client = s.client QUALIFY 3 * count(*) OVER (PARTITION BY s.w, s.client, s.method, s.tmpl) >= a.total""")
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_hour AS SELECT 'method_tmpl' AS kind, w, {keys_of('method_tmpl')}, n, 0 AS probes, FALSE AS newagent, FALSE AS crowd, TRUE AS posts, peak, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)) AS volume
+        FROM (SELECT w, method, tmpl, any_value(peak) AS peak, count(*) AS n, count(*) FILTER (part = w) AS now FROM cur_hour GROUP BY w, method, tmpl) WHERE {enough}""")
+    busiest = {tuple(k): n for *k, n in con.execute("SELECT w, method, tmpl, max(n) FROM (SELECT w, method, tmpl, count(*) AS n FROM cur_hour GROUP BY w, method, tmpl, part) GROUP BY ALL").fetchall()}
+    flags = scored(con, "method_tmpl", base, p, "strong_hour", "cur_hour")
+    for f in flags:
+        f.since = f.window - HOUR + TEN
+        f.facts["busiest"] = busiest[f.window, f.keys["method"], f.keys["tmpl"]]
+    return flags
+
+
+def scored(con, kind, base, p, strong="strong", rows="cur"):
     cols = GROUPS[kind]
     same = " AND ".join(f"c.{k} IS NOT DISTINCT FROM s.{k}" for k in cols)
-    if not con.execute(f"SELECT count(*) FROM strong WHERE kind = '{kind}'").fetchone()[0]:
+    if not con.execute(f"SELECT count(*) FROM {strong} WHERE kind = '{kind}'").fetchone()[0]:
         return []
     # People load many different pages and files; tools tend to hit one, so a spike counts for more when it is on one page.
     who = cols[0] if kind in ("client", "ua", "ua_tmpl", "ja4", "ja4_tmpl") else None
@@ -229,10 +256,10 @@ def scored(con, kind, base, p):
     elif who:
         focus = f"s.n / (SELECT sum(n) FROM cells c WHERE c.w = s.w AND c.{who} IS NOT DISTINCT FROM s.{who})"
     cur = con.execute(f"""
-        WITH t AS (SELECT s.w, {', '.join('s.' + k for k in KEYS)}, any_value(s.n) AS n, any_value(s.clients) AS clients, any_value(s.probes) AS probes, any_value(s.peak) AS peak, any_value(s.volume) AS volume,
+        WITH t AS (SELECT s.w, {', '.join('s.' + k for k in KEYS)}, any_value(s.n) AS n, count(DISTINCT c.client) AS clients, any_value(s.probes) AS probes, any_value(s.peak) AS peak, any_value(s.volume) AS volume,
                 any_value(s.newagent)::INT AS newagent, any_value(s.posts)::INT AS posts, any_value(s.crowd)::INT AS crowd, count(DISTINCT c.net) AS nets, count(DISTINCT c.path) AS paths, count(DISTINCT c.ua) AS uas, avg(c.unseen::INT) AS unseen, coalesce(avg((c.status >= 400)::INT), 0) AS errors,
                 greatest(count(DISTINCT c.path) FILTER (c.unseen OR c.status >= 400), count(DISTINCT c.client) FILTER (c.unseen OR c.status >= 400)) AS breadth
-            FROM strong s JOIN cur c ON c.w = s.w AND {same} WHERE s.kind = '{kind}' GROUP BY s.w, {', '.join('s.' + k for k in KEYS)}),
+            FROM {strong} s JOIN {rows} c ON c.w = s.w AND {same} WHERE s.kind = '{kind}' GROUP BY s.w, {', '.join('s.' + k for k in KEYS)}),
         s AS (SELECT *, greatest(0, errors - {base['error_rate']}) AS err, least(1, ln(1 + breadth) / ln(11)) AS spread, least(1, ln(n / {p['min_requests']}.0) / ln(50)) AS size FROM t),
         x AS (SELECT *, {focus} AS focus FROM s)
         SELECT *, round({p['w_volume']} * volume * focus + ({p['w_unseen']} * unseen + {p['w_errors']} * err) * spread + {p['w_newagent']} * greatest(newagent, crowd) + {p['w_crowd']} * crowd + {p['w_posts']} * posts + {p['w_size']} * size, 6) AS score FROM x WHERE score >= {p['threshold']}""")
@@ -258,8 +285,8 @@ def merge(con, flags):
     by_window: dict = {}
     for f in flags:
         by_window.setdefault(f.window, []).append(f)
-    for w, group in by_window.items():
-        taken: list = []
+    for w, both in by_window.items():
+        group, taken = [f for f in both if not f.since], []  # type: tuple[list, list]
         for f in sorted(group, key=lambda f: (-f.score, -f.n, f.kind, str(f.keys))):
             cond, vals = where(f.keys)
             if taken:
@@ -269,8 +296,18 @@ def merge(con, flags):
                 if overlap >= 0.5:
                     continue
             taken.append(f)
-        kept.extend(fold(con, w, group, taken))
+        taken = fold(con, w, group, taken)
+        kept.extend(taken)
+        # What this window already shows by itself needs no second alert for the hour.
+        kept.extend(f for f in both if f.since and not told(con, w, f, taken))
     return kept
+
+
+def told(con, w, f, taken):
+    parts = [where(t.keys) for t in taken]
+    seen = " OR ".join(cond for cond, _ in parts) or "false"
+    cond, vals = where(f.keys)
+    return con.execute(f"SELECT coalesce(avg(coalesce({seen}, false)::INT), 0) FROM cur WHERE w = ? AND {cond}", [*(v for _, vs in parts for v in vs), w, *vals]).fetchone()[0] >= 0.5
 
 
 # A scan over many new pages flags every page, so show one wider flag instead. Never one visitor: rules cannot use addresses.
