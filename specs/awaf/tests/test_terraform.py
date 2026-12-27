@@ -207,4 +207,5 @@ def test_the_samples_cover_every_statement(tmp_path):
     words = {*terraform.LOGIC.values(), *(w for w, _ in terraform.LEAVES.values()), *(w for w, _ in terraform.FIELDS.values()), "rate_based_statement", "scope_down_statement", "asn_match_statement"}
     words |= {"EXACTLY", "STARTS_WITH", "ENDS_WITH", "CONTAINS", "LOWERCASE", "NONE"}
     assert not {w for w in words if not re.search(rf"\b{w}\b", said)}
+    assert "\nrule {" not in files["web_acl.tf"]
     assert files["web_acl.tf"].count("rule_group_reference_statement") == 1 and files["web_acl.tf"].count("count {}") == len(terraform_samples.DRAFTS)

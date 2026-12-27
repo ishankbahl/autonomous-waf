@@ -1,6 +1,7 @@
 # Writes a folder of sample Terraform files, one for each kind of rule the tool can draft, for `terraform validate` (2026-12-27)
 import pathlib
 import sys
+import textwrap
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -77,7 +78,7 @@ def write(folder):
     folder.mkdir(parents=True, exist_ok=True)
     made = [aws_rules.as_aws(draft, f"awaf-20260108-{n}", n) for n, draft in enumerate(DRAFTS, 1)] + [aws_rules.LOG_NETWORKS]
     files = {rule["Name"]: terraform.file_text(rule) for rule in made}
-    pasted = "".join(terraform.rule_block(rule) for rule in made if "resource" in files[rule["Name"]])
+    pasted = "\n".join(textwrap.indent(terraform.rule_block(rule), "  ") for rule in made if "resource" in files[rule["Name"]])
     files |= {"versions": VERSIONS, "web_acl": WEB_ACL.format(rules=pasted, group=made[0]["Name"])}
     for name, text in files.items():
         (folder / f"{name}.tf").write_text(text, encoding="utf-8", newline="\n")
