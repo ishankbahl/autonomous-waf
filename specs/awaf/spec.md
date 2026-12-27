@@ -252,6 +252,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - The list names awaf itself with its version and the hash of the built file, and every other package with its version and file hashes.
 - A list that lacks a package awaf asks for, or a version or hash, is refused. No list is written.
+- A build that lacks awaf's licence, or the note on where the sample or the list of sensitive names came from, is refused in the same way.
 - The same build gives the same list, byte for byte.
 
 ### AWAF-SIGNED-BUILD: Anybody can check a build
