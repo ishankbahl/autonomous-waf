@@ -63,9 +63,10 @@ A busy moment is made-up harmless traffic on a real log, such as an app update, 
 | 1 | Nothing | 5 of 10 |
 | 2 | A burst whose attack case is weak is never confirmed. Same answers as round 1, decided again | 7 of 10 |
 | 3 | The reviewers see how the visitors behaved. 14 more moments | 20 of 24 |
-| 4 | A few addresses that only read pages are judged like any other burst again, because made-up copying attacks were held back too. Six of the nine moments left open in round 3 are now asked | 20 of 30 |
+| 4 | Six of the nine moments left open in round 3 are now asked. The same answers are decided in two ways: with and without the rule that a few addresses that only read are at most "unclear" | 26 of 30 with the rule, 20 of 30 without |
 
 - **These are practice numbers.** The wording and the rules were changed after reading the answers, so they say little about new moments. The final moments are a separate set, locked by its hash in `bench/busy.py` and asked once.
 - **The rounds can't be compared.** The detector changed between round 2 and round 3, so the reviewers saw other bursts.
 - A sale, a new page and a newsletter each give 16 to 18 bursts. No whole moment of these three kinds was asked in round 3, so the 24 leave them out.
+- **What the rule in round 4 costs.** Of 7 attacks we made from a few addresses, all 7 were sent at once without it, and 5 with it. The two it holds back each copy over 1,000 public pages from one address. They are only a line in the daily message. We kept the rule because only the owner of the site can say whether such a copy is allowed. The walks through private records are all still sent.
 - Three of the four that were still sent in round 3 are a customer's own export: one visitor who reads numbered pages one by one. That is also what stolen data looks like.

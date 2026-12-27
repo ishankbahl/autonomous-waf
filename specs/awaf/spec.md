@@ -113,7 +113,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - The reviewers are told what a strong, fair or weak case means, that any of these numbers can be faked, and that no single one settles it.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
 - When the attack reviewer itself finds the case for an attack weak or missing, the burst is never confirmed. At most it is "unclear".
-- A partner's tool and a stranger copying the site look the same in logs. A few addresses that only read are therefore judged like any other burst, and a message goes out when the reviewers call it an attack.
+- A partner's tool and a stranger copying the site look the same in logs when at most 10 addresses on at most 2 networks only read (GET or HEAD), at least half the requests are for different pages, and at least 4 in 5 worked. If the attack reviewer calls that scraping, the burst is at most "unclear", unless the damage reviewer says the harm is high, such as private records read one by one. This never applies when a status is missing for more than 1 in 10 requests, or when earlier bursts are linked to this one.
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
 - With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.

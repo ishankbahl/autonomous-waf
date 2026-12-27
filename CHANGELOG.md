@@ -22,6 +22,7 @@ AI check
 - `awaf questions` prints exactly what would be sent, and sends nothing.
 - A burst is never confirmed when the reviewer who looks for an attack found little.
 - The AI check is told how the visitors behaved, such as how many were refused and then got in, so it holds back more harmless busy moments.
+- Up to 10 addresses on one or two networks that only read many different pages, most of which work, are now "unclear" instead of an attack, unless the AI check says the harm is high.
 
 Running it
 

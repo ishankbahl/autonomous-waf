@@ -90,7 +90,7 @@ def pair(saved, today):
 
 
 def decide(case, answers):
-    decided = model.decide(case["first"], answers)
+    decided = model.decide(case["first"], answers, case["data"])
     return review.LABELS[decided[1]] if decided else review.NOT_REVIEWED
 
 
