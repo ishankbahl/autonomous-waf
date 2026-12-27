@@ -297,9 +297,12 @@ def test_brackets_and_stars_in_a_name_never_make_the_tool_read_another_file(tmp_
     assert dict(con.execute("SELECT ip, count(*) FROM got GROUP BY 1").fetchall()) == wanted
 
 
+not_on_windows = pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow a star or a question mark in a folder name")
+
+
 # Traces: AWAF-BROKEN-FILES, AWAF-WATCH
 @pytest.mark.parametrize("relative", [True, False])
-@pytest.mark.parametrize("name", ["logs [prod]", "same [xy]", "it's [a]", *(["w*", "w?"] if sys.platform != "win32" else [])])
+@pytest.mark.parametrize("name", ["logs [prod]", "same [xy]", "it's [a]", pytest.param("w*", marks=not_on_windows), pytest.param("w?", marks=not_on_windows)])
 def test_a_folder_with_brackets_in_its_own_name_is_read_and_no_folder_beside_it(tmp_path, monkeypatch, name, relative):
     rows, until = visits(days=5), START + timedelta(days=5)
     for beside in ("same x", "it's a", "ww"):
