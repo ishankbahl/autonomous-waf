@@ -61,7 +61,7 @@ The rival is whichever of these has the best share of tools caught **on the lock
 ## Marks
 1. Each tool counts once. Our share of tools caught, minus the rival's: the 95% range of the difference is above zero. The range comes from drawing the tools again 10,000 times.
 2. At most 0.01% of normal requests hit, on each site.
-3. At most 1 false alarm a day, on each site.
+3. At most 1 false alarm a day, on each site. Changed on 2026-12-27, before any locked part was scored: the tool now only lists a burst of under 50 requests when it has no advice for it, and sends no message. Those count as false alarms too, so the mark is as strict as before. The table shows both numbers. An attack that was only listed still needs a rule or limit to count as caught.
 4. The six lines of the next section.
 
 The main table has no TLS fingerprint for anyone, because almost none of the recorded attacks has one.

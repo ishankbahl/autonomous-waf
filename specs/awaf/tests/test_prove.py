@@ -27,9 +27,9 @@ def repo(tmp_path, monkeypatch):
     return tmp_path
 
 
-def found(ours=0.9, simple=0.3, hit=1, alarms=2, tools=40, joined=8, wrong=0):
+def found(ours=0.9, simple=0.3, hit=1, alarms=2, tools=40, joined=8, wrong=0, listed=0):
     rows = [{"site": "shop", "tool": f"t{i}", "kind": "fast", "attacks": 3, "ours": ours if i % 4 else simple, "simple": {"failed-request limit": simple, "request limit": 0.1}} for i in range(tools)]
-    sites = [{"site": s, "requests": 1_000_000, "hit": hit, "days": 10, "false_alarms": alarms} for s in ("shop", "library", "paper")]
+    sites = [{"site": s, "requests": 1_000_000, "hit": hit, "days": 10, "false_alarms": alarms, "small_normal": listed} for s in ("shop", "library", "paper")]
     stages = {"stages joined": {"count": joined, "of": 10}, "wrongly joined": {"count": wrong, "of": 50}}
     return {"tools_in_benchmark": 60, "tools": rows, "per_site": [dict(r) for r in rows], "sites": sites, "stages": stages}
 
@@ -55,6 +55,14 @@ def test_table_by_site_must_hold_the_same_attacks_as_the_table_by_tool(repo):
     result["per_site"][0]["attacks"] = 2
     evidence.save("detection", COVERS, "score", result)
     with pytest.raises(prove.NotYet, match="doesn't add up"):
+        b()
+
+
+def test_false_alarms_that_are_only_listed_count_towards_the_mark(repo):
+    evidence.save("detection", COVERS, "score", found(alarms=6, listed=3))
+    assert "| shop | 1,000,000 | 0.0001% | 0.60 | 0.90 |" in b()[2]
+    evidence.save("detection", COVERS, "score", found(alarms=6, listed=5))
+    with pytest.raises(prove.NotYet, match="shop: 1.10 false alarms a day, the listed ones included"):
         b()
 
 

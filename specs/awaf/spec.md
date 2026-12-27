@@ -387,6 +387,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - A result measured on older code is refused, and the command to run again is named.
 - Every mark is worked out again from the saved rows. A missed mark, or missing evidence, is never shown as done.
+- False alarms are shown two ways: the ones that send a message, and those plus the small bursts that are only listed. The mark is held against the higher number.
 - A missed detection mark can only close as a limit after five different ideas, each with its own locked part, all listed in `bench/TRIES.md`, with the simple method that does as well named at the top of the README.
 
 ### AWAF-AI-BENCH: The reviewers are measured on moments and bursts anyone can check

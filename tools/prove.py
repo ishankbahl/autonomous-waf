@@ -86,6 +86,11 @@ def summed(per_site):
     return totals
 
 
+def every_alarm(site):
+    """False alarms a day, counting small bursts that are only listed and never sent."""
+    return (site["false_alarms"] + site["small_normal"]) / site["days"]
+
+
 def detection_table(found, best):
     methods = sorted(found["tools"][0]["simple"])
     lines = ["| Site | Tool | Kind | Attacks | Ours | " + " | ".join(methods) + " |", "|---|---|---|---|---|" + "---|" * len(methods)]
@@ -93,9 +98,9 @@ def detection_table(found, best):
         lines.append(f"| {r['site']} | {r['tool']} | {r['kind']} | {r['attacks']} | {r['ours']:.2f} | " + " | ".join(f"{r['simple'][m]:.2f}" for m in methods) + " |")
     lines += ["", f"| Site | Tool | Attacks | Ours | {best} |", "|---|---|---|---|---|"]
     lines += [f"| {r['site']} | {r['tool']} | {r['attacks']} | {r['ours']:.2f} | {r['simple'][best]:.2f} |" for r in sorted(found["per_site"], key=lambda r: (r["site"], r["tool"]))]
-    lines += ["", "| Site | Normal requests | Hit by our rules | False alarms a day |", "|---|---|---|---|"]
+    lines += ["", "| Site | Normal requests | Hit by our rules | False alarms a day, messages | With the ones only listed |", "|---|---|---|---|---|"]
     for s in found["sites"]:
-        lines.append(f"| {s['site']} | {s['requests']:,} | {s['hit'] / s['requests']:.4%} | {s['false_alarms'] / s['days']:.2f} |")
+        lines.append(f"| {s['site']} | {s['requests']:,} | {s['hit'] / s['requests']:.4%} | {s['false_alarms'] / s['days']:.2f} | {every_alarm(s):.2f} |")
     return lines
 
 
@@ -103,7 +108,7 @@ def missed_marks(found, best):
     """Every mark the locked part missed, and the table of the lines about attacks in several stages."""
     missed = [] if difference(found["tools"], best)[1] > 0 else ["the range of the difference reaches zero"]
     missed += [f"{s['site']}: {s['hit'] / s['requests']:.4%} of normal requests hit" for s in found["sites"] if s["hit"] / s["requests"] > MAX_NORMAL_HIT]
-    missed += [f"{s['site']}: {s['false_alarms'] / s['days']:.2f} false alarms a day" for s in found["sites"] if s["false_alarms"] / s["days"] > MAX_FALSE_ALARMS]
+    missed += [f"{s['site']}: {every_alarm(s):.2f} false alarms a day, the listed ones included" for s in found["sites"] if every_alarm(s) > MAX_FALSE_ALARMS]
     marks = json.loads((evidence.ROOT / "bench" / "marks.json").read_text(encoding="utf-8"))["stages"]
     table = ["", "| Attacks in several stages | Measured | Mark |", "|---|---|---|"]
     for name, mark in marks.items():
