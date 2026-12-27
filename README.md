@@ -6,7 +6,7 @@ awaf only reads from AWS. Adding a rule, and later letting it stop anyone, is yo
 
 ## Install it and try it
 
-You need git and [uv](https://docs.astral.sh/uv/getting-started/installation/), a small installer for Python programs. Then:
+awaf runs on Linux, Windows and Mac. You need git and [uv](https://docs.astral.sh/uv/getting-started/installation/), a small installer for Python programs. awaf takes about 100 MB of disk space, and more if uv has to download Python too. Then:
 
 ```
 git clone https://github.com/ishankbahl/autonomous-waf
@@ -17,7 +17,7 @@ awaf demo
 
 No git? On the [project page](https://github.com/ishankbahl/autonomous-waf), press **Code**, then **Download ZIP**. Unpack it, open a terminal in the folder that has `pyproject.toml` in it, and run the last two lines.
 
-The demo opens a sample report, made from a public web log with some attacks added. It needs no AWS account. If your terminal can't find `awaf`, run `uv tool update-shell` and open a new terminal.
+The demo makes a report from a public web log with some attacks added. It needs no AWS account. It writes a folder called `awaf-demo` where you are, and opens the report from it in your browser. `awaf demo --no-open` keeps the browser closed. If your terminal can't find `awaf`, run `uv tool update-shell` and open a new terminal. You can [remove awaf](docs/QUESTIONS.md#how-do-i-remove-it) with one command.
 
 ![What the demo prints](docs/demo.svg)
 
@@ -76,7 +76,7 @@ It finds your firewall and its logs, and says how much it would copy and the mos
 | `awaf start --summary FILE` | Also writes a small file with counts only, [made for passing on](docs/REPORT.md#what-you-can-send-to-somebody) |
 | `awaf rules` | About a week after you add a rule, once `awaf start` has copied the new logs: says what the rule has counted and [what to do next](docs/RULES.md) |
 | `awaf alerts` | Sets up where messages go: Slack, PagerDuty, email or any https address |
-| `awaf watch` | Checks the newest logs every 5 minutes and sends a message when a burst starts |
+| `awaf watch` | Checks the newest logs every 5 minutes and sends a message when a burst starts. It needs an AWS sign-in |
 | `awaf settings FILE` | Checks a [settings file](docs/SETTINGS.md), which lets one `awaf watch` look after several firewalls |
 | `awaf health` | Says if `awaf watch` is still running and getting logs to check, for a monitor |
 | `awaf questions` | Prints, word for word, what the AI check would send about the first burst in the sample, and sends nothing. [Other bursts and your own logs](docs/AI.md#what-it-sends) |
@@ -104,6 +104,8 @@ It looks for bursts: a lot more of something than usual within 10 minutes. It do
 awaf is new, and it was built with AI help. No outside security firm has reviewed it.
 
 It has only been tested on public and made-up logs, with real and made-up attacks mixed in. It has never watched a company's live site, read from a real AWS account, asked Amazon Bedrock a question, or sent a message to a real Slack, PagerDuty or mail server. Those parts were tested against stand-ins on our own computer. If you try one, please [say how it went](https://github.com/ishankbahl/autonomous-waf/issues).
+
+Rules on connection fingerprints haven't been tested on the real visitors of a live site. A fingerprint is a short code for how a program opens its secure connection. The public logs have none, so we added them ourselves, in our tests and in the demo. Two of the demo's four suggestions rest on them.
 
 The code is plain Python in the `awaf` folder, so your team can read it first.
 
