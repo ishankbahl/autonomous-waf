@@ -147,6 +147,7 @@ def saved_files(log, patch):
     con = store.connect("1GB", 1, None, only=pathlib.Path("logs"))
     asked = "SELECT count(*) FROM duckdb_settings() WHERE name IN ('autoinstall_known_extensions', 'autoload_known_extensions', 'allow_community_extensions') AND value = 'false'"
     must(con.execute(asked).fetchone() == (3,))
+    run("sample-logs")
 
 
 @scenario

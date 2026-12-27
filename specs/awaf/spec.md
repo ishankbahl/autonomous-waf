@@ -713,12 +713,25 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - A second run copies only what is missing.
 - `awaf start` deletes its working database at the end, also when the run fails. `awaf watch` keeps its own until `--forget`.
 
+### AWAF-SAMPLE-LOGS: Logs to try it on, without AWS
+**Verification:** test
+
+`awaf sample-logs` writes a folder of made-up AWS WAF logs, so that `awaf start FOLDER` can be tried with no AWS account. `awaf/sample_logs.py` makes them.
+
+**Acceptance criteria:**
+- The folder `awaf-sample-logs` has 9 full days of logs for one site, as `.log.gz` files in the folders and the format AWS uses. The files take less than 1 MB.
+- The log lines are the same every time and on every system. Writing them again changes nothing.
+- Every visitor address is from the ranges kept for documentation (RFC 5737), and the site is on `example.com`.
+- One burst is planted on the last day: 300 requests for pages the site doesn't have, from 60 visitors, all by a tool called `sample-scanner/1.0`.
+- `awaf start awaf-sample-logs --no-ai` finishes with no network, lists that burst and no other, and names its tool and its pages. Its rule counts the whole burst and none of the normal requests before it.
+- The command says which burst is planted, and what to type next.
+
 ### AWAF-MESSAGES: Every stop says what to do next
 **Verification:** test
 
 **Acceptance criteria:**
 - Each missing piece (no sign-in, a sign-in program that does not work, no permission, logging off, no logs yet, too few days, full disk, a file in place of a folder, a folder name without quotes, a second `awaf watch` on the same folder, a damaged log file) gives a plain sentence and a next step, with no error trace.
-- The next step can be typed as it is: it names the command that was run and the option that is missing. This also holds for an unknown word, Ctrl+C, reviewers that did not finish, and nothing to delete.
+- The next step can be typed as it is: it names the command that was run and the option that is missing. This also holds for an unknown word, Ctrl+C, reviewers that did not finish, and nothing to delete. A missing settings file is named without an option that wasn't typed.
 - A call that awaf refuses to make is a bug in awaf, and the message says where to report it.
 - An unexpected error saves a note with the error type and code places only, and no log contents.
 
@@ -737,7 +750,7 @@ Next to each JSON file in the report's `rules` folder is a `.tf` file with the s
 - `python tools/release.py v<version>` prints the release notes, and stops when the tag, `awaf/__init__.py` and `CHANGELOG.md` don't fit together. Only a pushed version tag publishes, only the files that were signed and tried in the same run, and only when all tests passed on that commit.
 - `python tools/record.py` draws `docs/demo.svg` from a real run of the demo. A test fails when the picture shows other lines than the demo prints today.
 - Every number in a launch text equals the saved evidence it names, or stands beside the address it was read at. Any other number is listed as wrong.
-- `python tools/readme_table.py` writes the benchmark table in the README from the saved result, and `--check` says if the two match. The table has our share of attacks caught, the best simple method and the difference with its range, the simple methods together, the share of attack requests stopped from the moment each reacts, the normal requests hit, the false alarms and the alerts about real scanners at each site, the lines about attacks in several stages without and with fingerprints, and every mark that was missed. Beside them, held against no mark, stand awaf without its rule from the OWASP name list and the highest result of any simple method on the stage lines it can be measured on. With no saved result the README says in one sentence what is known. Both ways it says that nothing was compared with the rules AWS manages, and why.
+- `python tools/readme_table.py` writes the benchmark table in the README from the saved result, and `--check` says if the two match. The table has our share of attacks caught, the best simple method and the difference with its range, the simple methods together, the share of attack requests stopped from the moment each reacts, the normal requests hit, the false alarms and the alerts about real scanners at each site, the lines about attacks in several stages without and with fingerprints, and every mark that was missed. Beside them, held against no mark, stand awaf without its rule from the OWASP name list and the highest result of any simple method on the stage lines it can be measured on. With no saved result the README gives the numbers of the first test, those of awaf beside those of a limit on failed requests, and says what the advice was after it. Both ways it says that nothing was compared with the rules AWS manages, and why.
 - Every link from one page of this project to another leads to a file that is there, and to a heading that is there. Every command on those pages is one that awaf has.
 - A missed detection mark can only close as a limit after five different ideas, each with its own locked part, all listed in `bench/TRIES.md`, with the simple method that does as well named at the top of the README.
 

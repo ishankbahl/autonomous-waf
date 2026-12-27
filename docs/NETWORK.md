@@ -4,7 +4,7 @@ This is the full list of places awaf can connect to, and of the programs it can 
 
 `awaf demo` and `awaf start FOLDER` work with no network. They only connect to anything if you say yes to the AI check. `awaf rules` never connects to anything.
 
-`awaf settings` and `awaf health` connect to nothing. The metrics and the findings of `awaf watch` are files on your computer, and awaf opens no port for them.
+`awaf settings`, `awaf health` and `awaf sample-logs` connect to nothing. The metrics and the findings of `awaf watch` are files on your computer, and awaf opens no port for them.
 
 awaf has no usage statistics, no crash reports and no update check. The project has no server, so there is nothing for awaf to report to.
 

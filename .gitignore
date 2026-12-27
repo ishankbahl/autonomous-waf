@@ -9,5 +9,6 @@ awaf-data/
 awaf-report/
 awaf-live/
 awaf-demo/
+awaf-sample-logs/
 awaf-error.txt
 .terraform/

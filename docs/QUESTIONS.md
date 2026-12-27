@@ -6,7 +6,15 @@ awaf reads saved logs, so it is not in the path of your traffic. It can't change
 
 ## Isn't a simple rate limit enough?
 
-Sometimes it is. Free tools such as fail2ban can block a visitor after too many failed requests. If you have no limit like that, start with one. It has to count the failed requests: a limit on all requests caught none of the 60 attacks in [our first test](../bench/RESULT.md). For each burst, the report says how much of it such a limit would have stopped. [How well it works](../README.md#how-well-it-works) compares the two.
+Sometimes it is. If nothing on your site blocks a visitor after too many failed requests, start with that. The limit has to count the failed ones: in [our first test](../bench/RESULT.md), a limit on all requests caught none of the 60 attacks. [How well it works](../README.md#how-well-it-works) has the numbers of a limit on failed requests beside those of awaf. For each burst, the report also says how much of it such a limit would have stopped.
+
+If you run your own web server, a free tool such as fail2ban can do this. It reads the server's log and blocks a visitor who fails too often.
+
+If you only have AWS WAF, a rate-based rule can't do it. It counts requests by [things such as the visitor's address, a header or the page](https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based-aggregation-options.html), and the status code of the answer isn't one of them. You can do this instead:
+
+1. Add a rate-based rule for the pages where people guess, such as your sign-in page. AWS has [an example](https://docs.aws.amazon.com/waf/latest/developerguide/waf-rate-based-example-limit-login-page.html). It counts all visitors together. To count each visitor alone, choose **Source IP address**, or **IP address in header** if your site is behind a proxy such as Cloudflare. The rule counts every request to that page, failed or not, so set its action to **Count** first and look at whom it would stop.
+2. [Turn on access logs](START.md#turn-on-access-logs-if-you-can), which show the failed requests, and run `awaf start`. For each burst, the report has a rule or a limit that you can add to AWS WAF, if awaf found a safe one.
+3. If your firewall is on CloudFront, AWS also sells [account takeover prevention](https://docs.aws.amazon.com/waf/latest/developerguide/waf-atp-components.html). It looks at the answers to sign-ins too, and can stop visitors with too many failed ones. It costs extra.
 
 ## Can a rule use the visitor's network?
 
@@ -34,4 +42,4 @@ awaf writes a file called `awaf-error.txt`. It holds the versions, the kind of e
 uv tool uninstall autonomous-waf
 ```
 
-Then delete the folders `awaf-data`, `awaf-report`, `awaf-live` and `awaf-demo`. If you set up messages, also delete the `.awaf` folder in your home folder. If you added a rule in AWS, it stays there until you delete it.
+Then delete the folders `awaf-data`, `awaf-report`, `awaf-live`, `awaf-demo` and `awaf-sample-logs`, where you ran awaf. If you set up messages, also delete the `.awaf` folder in your home folder. If you added a rule in AWS, it stays there until you delete it.

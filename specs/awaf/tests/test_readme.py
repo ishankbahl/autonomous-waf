@@ -23,8 +23,8 @@ def test_the_policy_on_the_start_page_is_the_one_we_need():
 
 # Traces: AWAF-EASY-START
 def test_every_command_on_the_pages_exists():
-    said = set(re.findall(r"(?:`|^ *)awaf ((?:demo|start|permissions|watch|alerts|rules|questions)\b[^`\n]*)", GUIDE, re.M))
-    assert {"demo", "start", "permissions", "start FOLDER", "start --ai", "start --claude-code", "watch", "watch --once", "watch --forget", "alerts", "alerts --test", "rules", "questions", "start --summary FILE"} <= said
+    said = set(re.findall(r"(?:`|^ *)awaf ((?:demo|sample-logs|start|permissions|watch|alerts|rules|questions)\b[^`\n]*)", GUIDE, re.M))
+    assert {"demo", "sample-logs", "start awaf-sample-logs --no-ai", "start", "permissions", "start FOLDER", "start --ai", "start --claude-code", "watch", "watch --once", "watch --forget", "alerts", "alerts --test", "rules", "questions", "start --summary FILE"} <= said
     for line in said:
         assert cli.parser().parse_args(line.split()).run
 
