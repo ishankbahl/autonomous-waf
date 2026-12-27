@@ -6,7 +6,7 @@ awaf reads saved logs, so it is not in the path of your traffic. It can't change
 
 ## Isn't a simple rate limit enough?
 
-Sometimes it is. Free tools such as fail2ban can block a visitor after too many failed requests. If you have no limit like that, start with one. For each burst, the report says how much of it such a limit would have stopped. [How well it works](../README.md#how-well-it-works) compares the two.
+Sometimes it is. Free tools such as fail2ban can block a visitor after too many failed requests. If you have no limit like that, start with one. It has to count the failed requests: a limit on all requests caught none of the 60 attacks in [our first test](../bench/RESULT.md). For each burst, the report says how much of it such a limit would have stopped. [How well it works](../README.md#how-well-it-works) compares the two.
 
 ## Can a rule use the visitor's network?
 

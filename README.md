@@ -26,13 +26,15 @@ The one command in the picture, `uvx autonomous-waf demo`, will work once awaf i
 ## How well it works
 
 <!-- benchmark: made by tools/readme_table.py, so don't edit it here -->
-On our first test, on 2026-12-25, a plain limit on failed requests did about as well as awaf or better ([the results](bench/RESULT.md)), and a new, larger test, with a part kept locked until the end, is being run now.
+On our first test, on 2026-12-25, awaf caught 24 of 60 attacks and gave more false alarms than we had allowed, a plain limit on failed requests did about as well or better, and [our own advice was to stop](bench/RESULT.md). A new, larger test, with a part that is never used for tuning, is being run now.
 <!-- end of benchmark -->
+
+If your site has no limit on failed requests yet, [start with that](docs/QUESTIONS.md#isnt-a-simple-rate-limit-enough).
 
 ## What you need
 
-- At least 4 full days of AWS WAF logs, saved to S3 or CloudWatch. 8 days or more is better. If your firewall doesn't save its logs yet, [turn that on first](docs/START.md#if-your-firewall-doesnt-save-its-logs-yet).
-- An AWS sign-in that can read those logs, or the log files in a folder on your computer. `awaf permissions` prints the smallest read-only policy that works.
+- At least 4 full days of AWS WAF logs, saved to S3 or CloudWatch. 8 or more is better: awaf learns what is normal from the 7 days before the ones it checks. With only 4 it learns from 3, so expect more false alarms. If your firewall doesn't save its logs yet, [turn that on first](docs/START.md#if-your-firewall-doesnt-save-its-logs-yet).
+- An AWS sign-in that can read those logs, or the log files in a folder on your computer. `awaf permissions` prints the read-only policy it needs. [One of the permissions can be left out](docs/START.md#1-let-awaf-read-your-logs).
 - Access logs from CloudFront or the load balancer are optional. They show which requests failed, so awaf finds more with them.
 
 ## Run it on your site
@@ -47,13 +49,14 @@ It finds your firewall and its logs, and says how much it would copy and the mos
 |---|---|
 | `awaf start` | Makes a report from your logs in AWS |
 | `awaf start FOLDER` | The same, from log files you already have. Works with no AWS access and no network |
-| `awaf rules` | After you add a rule: says what it has counted and what to do next |
+| `awaf start --summary FILE` | Also writes a small file with counts only, [made for passing on](docs/REPORT.md#what-you-can-send-to-somebody) |
+| `awaf rules` | About a week after you add a rule, once `awaf start` has copied the new logs: says what the rule has counted and [what to do next](docs/RULES.md) |
 | `awaf alerts` | Sets up where messages go: Slack, PagerDuty, email or any https address |
 | `awaf watch` | Checks the newest logs every 5 minutes and sends a message when a burst starts |
-| `awaf questions` | Prints every word the AI check would send, and sends nothing |
+| `awaf questions` | Prints, word for word, what the AI check would send about the first burst in the sample, and sends nothing. [Other bursts and your own logs](docs/AI.md#what-it-sends) |
 | `awaf permissions` | Prints the AWS policy it needs |
 
-The AI check is optional, and awaf asks before it uses it. Three AI reviewers read a short summary of each burst and say if it looks like an attack. It sends that summary to Anthropic, or to Amazon Bedrock in your own account. [What is sent, and what it costs](docs/AI.md).
+The AI check is optional, and awaf asks before it uses it. `--no-ai` leaves it off without asking. Three AI reviewers read a short summary of each burst and say if it looks like an attack. It sends that summary to Anthropic, or to Amazon Bedrock in your own account. [What is sent, and what it costs](docs/AI.md).
 
 Using Claude Code? Open it in the project's folder and paste in [prompt.txt](prompt.txt). It takes you through a first check that copies no logs.
 

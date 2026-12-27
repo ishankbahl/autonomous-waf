@@ -53,7 +53,10 @@ def test_our_own_readme_holds_what_the_script_makes():
 def test_with_no_result_the_readme_says_what_is_known(repo, capsys):
     assert readme_table.main([]) == 0 and readme_table.main(["--check"]) == 0
     page = (repo / "README.md").read_text(encoding="utf-8")
-    assert "a plain limit on failed requests did about as well as awaf or better" in page and "| awaf |" not in page
+    assert "awaf caught 24 of 60 attacks and gave more false alarms than we had allowed" in page and "| awaf |" not in page
+    assert "a plain limit on failed requests did about as well or better" in page and "[our own advice was to stop](bench/RESULT.md)" in page
+    result = (pathlib.Path(__file__).resolve().parents[3] / "bench" / "RESULT.md").read_text(encoding="utf-8")
+    assert "**Recommendation: stop.**" in result and "(24 of 60 against 0)" in result and "| False alarms a day | at most 1 | 1.14 | missed |" in result
     assert "isn't there yet" in capsys.readouterr().out
 
 

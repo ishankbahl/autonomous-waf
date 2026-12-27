@@ -29,7 +29,7 @@ awaf questions
 awaf questions FOLDER
 ```
 
-The first uses the sample, the second your own log files. After `awaf start`, that folder is `awaf-data/<firewall>/logs`. It shows the first burst. Add `--burst 2` for the second, or `--burst all`.
+The first uses the sample, the second your own log files. After `awaf start`, that folder is `awaf-data/<firewall>/logs`. It shows the first burst. Add `--burst 2` for the second, or `--burst all`. The text is in the form that Claude Code gets. For the other two ways below, add `--ai` or `--bedrock us-east-1`.
 
 ## Turn it on
 

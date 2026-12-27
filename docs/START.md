@@ -127,4 +127,4 @@ awaf is free. AWS charges a little for listing and reading files, and for copyin
 
 ## When you are done
 
-`awaf-data` holds the copied logs, and `awaf-report/requests` lists the requests in each burst. Both have your visitors' addresses in them. Don't share them, and delete both folders when you are done.
+`awaf-data` holds the copied logs (nothing, if you gave awaf your own folder), and `awaf-report/requests` lists the requests in each burst. Both have your visitors' addresses in them. Don't share them, and delete both folders when you are done.

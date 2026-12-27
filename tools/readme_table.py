@@ -11,8 +11,8 @@ BEGIN = "<!-- benchmark: made by tools/readme_table.py, so don't edit it here --
 END = "<!-- end of benchmark -->"
 COVERS = (*prove.DETECTOR, "bench/final/*.json")
 NAMES_SHOWN = 5
-NOT_YET = ("On our first test, on 2026-12-25, a plain limit on failed requests did about as well as awaf or better ([the results](bench/RESULT.md)), "
-           "and a new, larger test, with a part kept locked until the end, is being run now.")
+NOT_YET = ("On our first test, on 2026-12-25, awaf caught 24 of 60 attacks and gave more false alarms than we had allowed, a plain limit on failed requests did about as well or better, "
+           "and [our own advice was to stop](bench/RESULT.md). A new, larger test, with a part that is never used for tuning, is being run now.")
 
 
 def block(found):
