@@ -88,13 +88,15 @@ def spots(value, at=()):
 def damage_json(rng, line):
     try:
         whole = json.loads(line)
+        places = spots(whole)
+    # On Linux and Mac json.loads reads deeper lines than spots can look through.
     except (ValueError, RecursionError):
         return line
     if not isinstance(whole, dict) or not whole:
         return line
     if rng.random() < 0.2:
         return re.sub(r"\{", lambda m: f'{{"timestamp":{rng.choice(VALUES)},"httpRequest":{rng.choice(VALUES)},', line, count=1)
-    *way, last = rng.choice(spots(whole) + [("timestamp",), ("httpRequest", "clientIp"), ("httpRequest",), ("date",), ("c-ip",)])
+    *way, last = rng.choice(places + [("timestamp",), ("httpRequest", "clientIp"), ("httpRequest",), ("date",), ("c-ip",)])
     inside = whole
     try:
         for key in way:
@@ -526,10 +528,10 @@ def check(box, rng, count, problem, tally):
             problem(f"the database holds something new: {tables(con)}")
         con.close()
         watcher(box, damaged, problem)
-        commands(box, [group for group in (torn, [p for p in damaged if p not in torn]) if group], unread, lost_lines, problem, tally)
+        removed = commands(box, torn, [p for p in damaged if p not in torn], found, unread, lost_lines, problem, tally)
     for seen in GUARD.seen:
         problem(seen)
-    gone = {str(pathlib.Path(p).relative_to(logs)) for p in damaged}
+    gone = {str(pathlib.Path(p).relative_to(logs)) for p in removed}
     if snapshot(logs) != [f for f in before if f[0] not in gone]:
         problem("the log folder was changed")
     if left := [p.name for p in work.rglob("*")]:
@@ -558,9 +560,17 @@ def watcher(box, damaged, problem):
     held.con.close()
 
 
-def commands(box, damaged, unread, lost_lines, problem, tally):
-    code, said = start(box, 0)
-    for n, group in enumerate(damaged, 1):
+# On Linux and Mac a name that starts with a backslash keeps DuckDB from opening some of the files next to it.
+def look_again(box, found, paths):
+    con = connect("2GB", 1, only=box / "logs")
+    seen = {path: alone(con, found[path], path) for path in paths}
+    con.close()
+    return [p for p in paths if seen[p][0] == "damaged_files"], sum(lost for _, _, lost in seen.values())
+
+
+def commands(box, torn, others, found, unread, lost_lines, problem, tally):
+    runs, removed, (code, said) = 0, [], start(box, 0)
+    while group := torn or others:
         text = " ".join(said.split())
         named = [p for p in group if re.search(re.escape(" ".join(printed(p).split())) + r"(, | and \d+ more\.|\. Next)", text)]
         if code != 1 or len(named) + number(text, "more") != len(group) or "damaged" not in text:
@@ -569,15 +579,18 @@ def commands(box, damaged, unread, lost_lines, problem, tally):
         for path in group:
             usable(pathlib.Path(path)).unlink()
         GUARD.on = True
+        removed += group
         tally["runs"]["stopped with the damaged files named"] += 1
-        code, said = start(box, n)
+        others, lost = look_again(box, found, others) if torn else ([], 0)
+        torn, lost_lines, runs = [], lost_lines + lost, runs + 1
+        code, said = start(box, runs)
     if code or "went wrong" in said:
         error = pathlib.Path("awaf-error.txt")
         problem(f"awaf start failed: {(error.read_text(encoding='utf-8') if error.exists() else said)[-400:]!r}")
-        return
+        return removed
     if odd := {ch for ch in said if not ch.isprintable() and ch != "\n"}:
         problem(f"control characters on the screen: {odd}")
-    page = box / f"out{len(damaged)}"
+    page = box / f"out{runs}"
     bad, hostile = report_problems(page)
     for text in bad:
         problem(f"report: {text}")
@@ -587,6 +600,7 @@ def commands(box, damaged, unread, lost_lines, problem, tally):
     counted = number(text, "lines? in the log files could not be read"), number(text, "files? in the log folder could not be read")
     if counted != (lost_lines, unread):
         problem(f"left out {lost_lines} lines and {unread} files, but the report says {counted}")
+    return removed
 
 
 def batch(job):

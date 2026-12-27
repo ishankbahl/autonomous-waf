@@ -110,6 +110,7 @@ class Kept:
         con.execute(f"CREATE OR REPLACE TEMP TABLE changed AS {blocks}")
         first, last = con.execute("SELECT min(w), max(w) FROM changed").fetchone()
         if first is None:
+            con.execute("DROP TABLE changed")
             return
         inside = f"ts >= TIMESTAMP '{first}' AND ts < TIMESTAMP '{last + TEN}' AND {BLOCK} IN (SELECT w FROM changed)"
         con.execute(f"CREATE OR REPLACE TEMP TABLE some_visits AS SELECT * FROM visits WHERE {inside}")
@@ -183,7 +184,7 @@ NO_SPACE = ("space left", "enough space")
 def reopen(path, folder, memory="4GB", threads=4):
     con, where = None, pathlib.Path(path).parent
     try:
-        con = store.connect(memory, threads, path, only=folder)
+        con = aws_logs.held_to(folder, store.connect(memory, threads, path))
         kept = Kept(con)
         if kept.get("ready"):
             return kept

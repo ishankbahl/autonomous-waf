@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import duckdb
 import pytest
 
-from awaf import store
+from awaf import aws_logs, store
 
 sys.path.insert(1, str(pathlib.Path(__file__).resolve().parents[3] / "tools"))
 import network_calls
@@ -50,9 +50,11 @@ def website():
     server.server_close()
 
 
-@pytest.mark.parametrize("held", [True, False])
+@pytest.mark.parametrize("held", ["sample", "logs", ""])
 def test_the_database_fetches_nothing_from_the_internet(tmp_path, website, held):
-    con = store.connect("1GB", 1, only=tmp_path if held else None)
+    con = store.connect("1GB", 1, only=tmp_path if held == "sample" else None)
+    if held == "logs":
+        con = aws_logs.held_to(tmp_path, con)
     site = f"http://127.0.0.1:{website.server_port}"
     asks = [f"INSTALL httpfs FROM '{site}'", "INSTALL httpfs", "LOAD httpfs"] if held else []
     for query in (f"SELECT * FROM read_csv('{site}/a.csv')", f"SELECT * FROM read_text('{site}/a.txt')", f"ATTACH '{site}/a.db'", "SELECT * FROM read_text('s3://a-bucket/a.txt')", *asks):

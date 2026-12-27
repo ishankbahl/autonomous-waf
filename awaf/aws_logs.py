@@ -41,6 +41,18 @@ def zipped(path):
         return raw.read(2) == b"\x1f\x8b"
 
 
+# DuckDB takes *, ? and [ in a name as a search, and would then read other files.
+def exact(path):
+    return re.sub(r"([*?[])", r"[\1]", path)
+
+
+# The database may read this one folder only. DuckDB checks the name it is given and the file it finds, so both spellings are allowed.
+def held_to(folder, con):
+    allowed = ", ".join("'" + name.replace("'", "''") + "'" for name in (str(folder), exact(str(folder))))
+    con.execute(f"SET allowed_directories=[{allowed}]; SET enable_external_access=false; SET lock_configuration=true")
+    return con
+
+
 # DuckDB goes by the file name, but a saved log can have any name.
 def packs(files):
     if len(files) < 100:
@@ -48,7 +60,7 @@ def packs(files):
     else:
         with ThreadPoolExecutor(16) as pool:
             marks = list(pool.map(zipped, files))
-    return [(paths, pack) for pack, mark in (("gzip", True), ("none", False)) if (paths := [p for p, m in zip(files, marks) if m == mark])]
+    return [(paths, pack) for pack, mark in (("gzip", True), ("none", False)) if (paths := [exact(p) for p, m in zip(files, marks) if m == mark])]
 
 
 def first_line(path):
@@ -293,7 +305,7 @@ def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=(), un
     if not found:
         raise Stop("only_parquet" if parquet else "no_files", folder=folder)
     try:
-        con = store.connect(memory, threads, db, only=folder)
+        con = held_to(folder, store.connect(memory, threads, db))
     except duckdb.IOException:
         raise Stop("file_in_use", folder=pathlib.Path(db).parent) from None
     try:
