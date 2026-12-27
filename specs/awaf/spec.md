@@ -26,12 +26,13 @@ Known limits: an attacker who looks like a common browser and gets answers that 
 A window is flagged by plain arithmetic. If nothing is flagged, no reviewer is called.
 
 **Acceptance criteria:**
-- One client requesting many pages the site has never served is flagged.
+- One client requesting many pages the site has never served is flagged: 8 different missing pages in ten minutes are enough.
+- One visitor who is refused on many pages that people do read is flagged, even though the same requests with normal answers would not be.
 - One user agent spread over many clients, one request each, is flagged.
 - A quiet window gives no flags.
 - A new version of a browser the site already sees is compared with that browser, not treated as new.
 - When a name and a fingerprint fit a burst equally well, the burst is told by its name.
-- One visitor who fails 30 times or more in ten minutes on a few pages is flagged, even if there are too few pages for a scan and readers of the site are much busier.
+- One visitor who asks 30 times or more in ten minutes for missing pages is flagged, even when it is only one page and readers of the site are much busier.
 - One visitor who loads or sends one page 100 times or more in ten minutes is flagged when nobody came near that in the past week. Below 100 that alone means nothing: a shopper who puts 30 things in a cart is left alone.
 - Requests without a visitor address are flagged by their name, page or fingerprint, never as one visitor. No limit is suggested for them, because a limit counts by address.
 - A big file fetched in pieces counts as one request, so watching a film is not flagged. For the same reason a flood made only of pieces of one file is not seen.

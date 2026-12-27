@@ -306,7 +306,7 @@ def by_the(long, step, con, kind, before, least, people, start, end, base, p, ev
             AND e.ts >= o.w - INTERVAL {back} AND e.ts < o.w + INTERVAL 10 MINUTE GROUP BY o.w, o.ua HAVING count(*) > {READS_TOO} * any_value(o.n))""")
     # One person's job on a page that got no forms all week is not guessing.
     alone = "" if long == HOUR else " AND (clients >= 3 OR peak > 0)"
-    con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_long AS SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, FALSE AS newagent, {people > 1} AS crowd, TRUE AS posts, peak, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)) AS volume
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_long AS SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, 0 AS fails, FALSE AS newagent, {people > 1} AS crowd, TRUE AS posts, peak, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)) AS volume
         FROM (SELECT w, {cols}, any_value(peak) AS peak, count(*) AS n, count(*) FILTER (part = w) AS now, count(DISTINCT client) AS clients FROM cur_long GROUP BY w, {cols}) WHERE clients >= {people}{alone} AND {enough}""")
     busiest = {tuple(k): n for *k, n in con.execute(f"SELECT w, {cols}, max(n) FROM (SELECT w, {cols}, count(*) AS n FROM cur_long GROUP BY w, {cols}, ten) GROUP BY ALL").fetchall()}
     flags = scored(con, kind, base, p, "strong_long", "cur_long", "(SELECT *, 1 AS n FROM cur_long)")
@@ -330,11 +330,11 @@ def scored(con, kind, base, p, strong="strong", rows="cur", cells="cells"):
     elif who:
         focus = f"s.n / (SELECT sum(n) FROM {cells} c WHERE c.w = s.w AND c.{who} IS NOT DISTINCT FROM s.{who})"
     cur = con.execute(f"""
-        WITH t AS (SELECT s.w, {', '.join('s.' + k for k in KEYS)}, any_value(s.n) AS n, count(DISTINCT c.client) AS clients, any_value(s.probes) AS probes, any_value(s.peak) AS peak, any_value(s.volume) AS volume,
+        WITH t AS (SELECT s.w, {', '.join('s.' + k for k in KEYS)}, any_value(s.n) AS n, count(DISTINCT c.client) AS clients, any_value(s.probes) AS probes, any_value(s.fails) AS fails, any_value(s.peak) AS peak, any_value(s.volume) AS volume,
                 any_value(s.newagent)::INT AS newagent, any_value(s.posts)::INT AS posts, any_value(s.crowd)::INT AS crowd, count(DISTINCT c.net) AS nets, count(DISTINCT c.path) AS paths, count(DISTINCT c.ua) AS uas, avg(c.unseen::INT) AS unseen, coalesce(avg((c.status >= 400)::INT), 0) AS errors, avg(coalesce({ANSWER} < 400, FALSE)::INT) AS fine,
                 greatest(count(DISTINCT c.path) FILTER (c.unseen OR c.status >= 400), count(DISTINCT c.client) FILTER (c.unseen OR c.status >= 400)) AS breadth
             FROM {strong} s JOIN {rows} c ON c.w = s.w AND {same} WHERE s.kind = '{kind}' GROUP BY s.w, {', '.join('s.' + k for k in KEYS)}),
-        s AS (SELECT *, greatest(0, errors - {base['error_rate']}) AS err, least(1, ln(1 + breadth) / ln(11)) AS spread, least(1, ln(n / {p['min_requests']}.0) / ln(50)) AS size FROM t),
+        s AS (SELECT *, greatest(0, errors - {base['error_rate']}) AS err, least(1, ln(1 + greatest(breadth, fails / 10.0)) / ln(11)) AS spread, least(1, ln(n / {p['min_requests']}.0) / ln(50)) AS size FROM t),
         x AS (SELECT *, {focus} AS focus FROM s)
         SELECT *, round({p['w_volume']} * volume * focus + ({p['w_unseen']} * unseen + {p['w_errors']} * err) * spread + {p['w_newagent']} * greatest(newagent, crowd) + {p['w_crowd']} * crowd + {p['w_posts']} * posts + {p['w_size']} * size, 6) AS score FROM x WHERE score >= {p['threshold']}""")
     named = [d[0] for d in cur.description]

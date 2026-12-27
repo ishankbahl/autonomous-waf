@@ -59,10 +59,26 @@ def test_one_visitor_who_fails_again_and_again_on_a_few_pages_is_flagged():
 
 
 # Traces: AWAF-FLAG
-@pytest.mark.parametrize("n, told", [(31, 1), (28, 0)])
-def test_thirty_missing_pages_from_one_visitor_are_flagged_even_when_readers_are_much_busier(n, told):
-    readers = [(DAY - timedelta(days=d) + h * HOUR + timedelta(seconds=i), f"10.3.0.{h}", USUAL, "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(3) for i in range(400)]
-    found = run.run(tls_site([*readers, *tls_scan(USUAL, None, n=n, clients=1, path=lambda i: f"/old{chr(97 + i % 2)}.html")], tls="NULL"), DAY, 1)
+@pytest.mark.parametrize("n, pages, told", [(31, 2, 1), (28, 2, 0), (31, 1, 1), (28, 1, 0)])
+def test_thirty_failed_requests_from_one_visitor_are_flagged_even_when_readers_are_much_busier(n, pages, told):
+    readers = [(DAY - timedelta(days=d) + h * HOUR + timedelta(seconds=i), f"10.3.0.{h}", USUAL, "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(6) for i in range(400)]
+    found = run.run(tls_site([*readers, *tls_scan(USUAL, None, n=n, clients=1, path=lambda i: f"/old{chr(97 + i % pages)}.html")], tls="NULL"), DAY, 1)
+    assert [a.flag.kind for a in found] == ["client"] * told
+
+
+# Traces: AWAF-FLAG
+@pytest.mark.parametrize("pages, told", [(8, 1), (7, 0)])
+def test_eight_different_missing_pages_from_one_visitor_are_flagged(pages, told):
+    found = alerts(tls_scan(USUAL, None, n=10, clients=1, path=lambda i: f"/old{chr(97 + i % pages)}.php"))
+    assert [a.flag.kind for a in found] == ["client"] * told
+
+
+# Traces: AWAF-FLAG
+@pytest.mark.parametrize("status, told", [(403, 1), (200, 0)])
+def test_one_visitor_who_is_refused_on_many_pages_that_people_read_is_flagged(status, told):
+    pages = [f"/help/{a}{b}" for a in "abcde" for b in "abcde"]
+    readers = [(DAY - timedelta(days=d) + timedelta(minutes=20 * i + v), f"10.3.{v}.{i}", USUAL, "GET", p, 200, None) for d in range(1, 8) for v in range(3) for i, p in enumerate(pages)]
+    found = alerts([*readers, *tls_scan(USUAL, None, n=75, clients=1, path=lambda i: pages[i % 25], status=status)])
     assert [a.flag.kind for a in found] == ["client"] * told
 
 
