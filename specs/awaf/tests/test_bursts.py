@@ -58,6 +58,14 @@ def test_one_visitor_who_fails_again_and_again_on_a_few_pages_is_flagged():
     assert len(found) == 1 and found[0].advice
 
 
+# Traces: AWAF-FLAG
+@pytest.mark.parametrize("n, told", [(31, 1), (28, 0)])
+def test_thirty_missing_pages_from_one_visitor_are_flagged_even_when_readers_are_much_busier(n, told):
+    readers = [(DAY - timedelta(days=d) + h * HOUR + timedelta(seconds=i), f"10.3.0.{h}", USUAL, "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(3) for i in range(400)]
+    found = run.run(tls_site([*readers, *tls_scan(USUAL, None, n=n, clients=1, path=lambda i: f"/old{chr(97 + i % 2)}.html")], tls="NULL"), DAY, 1)
+    assert [a.flag.kind for a in found] == ["client"] * told
+
+
 # Traces: AWAF-ONE-ALERT
 def test_one_visitor_who_asks_often_for_a_few_missing_pages_is_one_alert():
     readers = [(DAY - timedelta(days=d) + h * HOUR + timedelta(seconds=i), f"10.3.0.{h}", USUAL, "GET", f"/item/{i}", 200, None) for d in range(1, 8) for h in range(3) for i in range(400)]
