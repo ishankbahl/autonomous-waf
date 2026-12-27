@@ -49,6 +49,7 @@ An attack can come from hundreds of addresses, each with one or two requests. No
 - A new name on many visitors can be a rule of its own when at least half of their requests fail, or when they send about one request each to 12 or more different pages. In a log without answers, 8 or more pages that nobody asked for in the past week count as failing.
 - When most of their requests get a normal answer, it can be the site's own new app, also when they only send forms. The name then gets a rule only together with pages that nobody read in the past week.
 - A tool's name that was used before gets a rule only together with the page or the method of its forms. That takes 12 or more visitors who send nearly nothing but forms to one page, and a name that was used at least 10 times in the past week, hardly ever for that page.
+- 12 or more visitors with fewer than 10 requests each, of which at least 90% got a normal answer, get no rule and no limit: they behave like people who open a new page, form or app. The alert stays, with a note (AWAF-NOTES). A list of file names that attackers are known to ask for can still be a rule.
 - A name that belongs to a browser, or that says it is a crawler, never gets such a rule. Every name that starts with Mozilla/ or Opera/ belongs to a browser, except one like "Mozilla/5.0 (compatible; Name/1.2)" that names no browser or engine.
 
 Known limits: many visitors with a common browser name who send only a few forms each, no more than the page gets on a busy day, look like normal visitors. A fingerprint that a trained attacker showed on an earlier day is not new, because real browser updates reach people over several days.
@@ -232,6 +233,18 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - A rule on a user agent is replayed against every version of that browser, so a newly released version of a common browser is rejected.
 - With under 7 days of logs, the result says how many days were used.
 - A rule counts as covering a request only if AWS would match it. A request without a browser name is not covered by a rule on a browser name.
+
+### AWAF-NOTES: What to check before believing an alert
+**Verification:** test
+
+Some ordinary things look like an attack. Each alert says so when one of them fits, next to the rule.
+
+**Acceptance criteria:**
+- With fewer than 3 full days of traffic before the burst, the note says how many there were.
+- Many visitors with a few requests each and nearly only normal answers: the note says that it can be a new page, form or app of the site itself.
+- When the log has no answers, awaf can't tell such visitors from an attack. The rule or limit stays, and the note says that the log does not say how the site answered.
+- When the same burst, or an earlier one that this advice would have counted too, was seen on other days, the note says how many bursts and on how many days, and that it can be a daily job of the site or a partner. It also says that the check against normal traffic can leave these bursts out.
+- A note never holds a visitor's address.
 
 ### AWAF-PIECES: Rules on pieces of page names
 **Verification:** test

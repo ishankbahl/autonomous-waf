@@ -35,6 +35,22 @@ class Alert:
         return self.rule or self.limit
 
     @property
+    def notes(self):
+        """What a person should check before believing this alert, in plain sentences without addresses."""
+        out, facts, days = [], self.flag.facts, int(self.history_days)
+        if days < detect.MIN_DAYS:
+            out.append(f"There {'was no full day' if not days else 'was only 1 full day' if days == 1 else f'were only {days} full days'} of traffic to compare with, so this can be ordinary traffic that the log had not shown before.")
+        fine, clients = facts.get("fine"), facts.get("clients", 0)
+        unknown = fine == 0 and not facts.get("errors") and not (self.rule and self.rule.listed)
+        if fine is not None and (fine >= rules.FINE or unknown) and clients >= rules.SWARM and self.flag.n < rules.FEW_EACH * clients:
+            out.append(f"Many visitors sent only a few requests each, and {'the log does not say how the site answered' if unknown else 'nearly all of them got a normal answer'}. This can be a new page, form or app of your own site, so check that first.")
+        other = len({round((f.window - self.flag.window) / detect.DAY) for f in self.again} - {0})
+        bursts, on = len(self.again) + (self.replay.bursts if self.replay else 0), other + (self.replay.burst_days if self.replay else 0)
+        if on:
+            out.append(f"The same was seen in {bursts} more burst{'s' * (bursts > 1)}, on {on} other day{'s' * (on > 1)}. This can be a daily job of your own site or a partner, so check that first.{' The check against normal traffic can leave these bursts out.' * bool(self.advice)}")
+        return out
+
+    @property
     def small(self):
         return self.advice is None and self.older is None and self.flag.n < SMALL
 
@@ -100,12 +116,25 @@ def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
         a = Alert(f.window + timedelta(minutes=10), f, None, None, base["days"], older=earlier)
         alerts.append(a)
         return a
+    if advice and rep:
+        rep.bursts, rep.burst_days = seen_before(con, f, advice, alerts_that_count, events)
     limit = advice if isinstance(advice, rules.Limit) else None
     a = Alert(f.window + timedelta(minutes=10), f, None if limit else advice, rep, base["days"], limit=limit)
     if a.rule is None:
         a.older = covering(con, f, [x for x in alerts_that_count if x.advice], events)
     alerts.append(a)
     return a
+
+
+# How many bursts of the past week that people were told about this advice would have counted too, and on how many other days.
+def seen_before(con, flag, advice, alerts, events):
+    told = [g for a in alerts for g in (a.flag, *a.again) if detect.TEN <= flag.window - g.window <= detect.BASE_DAYS * detect.DAY]
+    if not told:
+        return 0, 0
+    rules.suspects(con, flag, events, told)
+    cond, vals = rules.handled(advice)
+    parts = f"SELECT round((epoch(min(ts)) - epoch(?::TIMESTAMP)) / 86400) AS day FROM suspects WHERE part > 0 GROUP BY part HAVING avg(coalesce({cond}, FALSE)::INT) >= {rules.HALF}"
+    return con.execute(f"SELECT count(*), count(DISTINCT day) FILTER (day <> 0) FROM ({parts})", [flag.window, *vals]).fetchone()
 
 
 # The earlier alert whose rule or limit handles most of this burst, when the ones so far already handle nearly all of it.

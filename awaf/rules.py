@@ -34,6 +34,10 @@ QUIET_WIDE = 100
 # A visitor who sends this many requests in a burst can be slowed down, which harms normal visitors less than a rule on a shared name.
 MANY_EACH = 20
 SWARM = 12
+# Fewer requests each than this is what someone who reads a few pages sends.
+FEW_EACH = 10
+# Nearly all: a few broken links are normal on any page.
+FINE = 0.9
 # How often a name was used in the past week before we say what it is used for, and how much of that use may look like the burst.
 KNOWN_USES = 10
 # With no answers in the log, this many pages nobody read last week count as failing. One new page can be the site's own.
@@ -136,6 +140,9 @@ class Replay:
     good_bot_hits: int
     covers: float
     worst_page_share: float = 0.0
+    # Bursts people were told about are left out of the normal traffic, so the ones this advice would also have counted are named apart.
+    bursts: int = 0
+    burst_days: int = 0
 
     @property
     def share(self):
@@ -313,7 +320,7 @@ def candidates(con, total):
     pages = {"paths", "prefix", "parts"}
     # A browser or crawler name comes back next week, so it may only be stopped on pages this site does not have.
     used = [p for p in parts if pages & set(p) and in_use(con, Rule(**p))]
-    few = broken < MIN_BROKEN and total < 10 * visitors and not swarm
+    few = broken < MIN_BROKEN and total < FEW_EACH * visitors and not swarm
     # Many visitors who share a name and get good answers may use the site's own app: only a page nobody reads makes that name safe to stop.
     own = visitors >= SWARM and not swarm
     for k in range(1, len(parts) + 1):
@@ -462,12 +469,20 @@ def slow_down(con, flag, base, events="events", fits=None):
     return best or (None, worst)
 
 
+def like_readers(con):
+    """Whether many visitors each asked for a little and nearly all of it was answered fine, as with a new page or app of the site itself."""
+    fine, visitors, total = con.execute("SELECT avg(coalesce(status < 400, FALSE)::INT), count(DISTINCT client), count(*) FROM suspects").fetchone()
+    return fine >= FINE and visitors >= SWARM and total < FEW_EACH * visitors
+
+
 def suggest(con, flag, base, handled=(), fits=None, events="events"):
     """The smallest safe rule, or a limit per visitor when that is safer or the only safe step."""
     rule, rep = draft(con, flag, base["days"], handled, fits, events)
     names, known = names_rule(con, base, events, fits)
     if names and known.covers >= MIN_COVER:
         return names, known
+    if like_readers(con):
+        return None, rep
     if rule and (rule.ja4 is not None or rule.asn is not None or (rule.ua is not None and (not shared_name(con, rule.ua) or one_tool(con, rule.ua)))):
         return rule, rep
     if rule and flag.n < MANY_EACH * flag.facts["clients"]:

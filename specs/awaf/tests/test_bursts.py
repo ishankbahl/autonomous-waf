@@ -237,5 +237,75 @@ def test_a_new_name_on_many_visitors_whose_forms_mostly_fail_gets_a_rule_on_its_
 # Traces: AWAF-SPREAD
 def test_a_tool_that_says_it_is_not_a_browser_can_get_a_rule_on_its_name():
     name = "Mozilla/5.0 (compatible; Gather/8.7)"
-    found = alerts(tls_scan(name, None, n=60, clients=45, path=lambda i: f"/item/{i}", status=200))
+    found = alerts(tls_scan(name, None, n=60, clients=45, path=lambda i: f"/item/{i}", status=None))
     assert [a.rule for a in found] == [rules.Rule(ua=name)]
+
+
+OWN = "a new page, form or app of your own site"
+
+
+def crowd(n, clients, path, ua=USUAL, method="GET", tls=None, status=200):
+    return [(ts, *row[:2], method, *row[3:]) for ts, *row in tls_scan(ua, tls, n=n, clients=clients, path=path, status=status)]
+
+
+# Traces: AWAF-NOTES
+@pytest.mark.parametrize("launch", [
+    crowd(120, 40, lambda i: f"/item/{i % 40}", tls="t13d1516h2_8daaf6152771_ffffffffffff"),
+    crowd(45, 45, lambda i: "/survey", method="POST"),
+    crowd(200, 180, lambda i: "/survey", method="POST"),
+    crowd(200, 40, lambda i: "/graphql", ua=APP, method="POST"),
+    crowd(200, 40, lambda i: f"/item/{i % 40}", ua=APP),
+], ids=["browser", "form", "bigger form", "app", "reading app"])
+def test_many_visitors_who_get_what_they_ask_for_get_no_rule(launch):
+    found = run.run(tls_site(launch), DAY, 1)
+    assert found and all(a.advice is None and any(OWN in s for s in a.notes) for a in found)
+
+
+# Traces: AWAF-NOTES
+@pytest.mark.parametrize("launch, own", [
+    (crowd(120, 40, lambda i: f"/item/{i % 40}", tls="t13d1516h2_8daaf6152771_ffffffffffff"), True),
+    (crowd(45, 45, lambda i: "/survey", method="POST"), True),
+    (crowd(45, 45, lambda i: "/survey", method="POST", status=None), True),
+    (crowd(200, 40, lambda i: "/graphql", ua=APP, method="POST"), True),
+    (crowd(200, 40, lambda i: "/graphql", ua=APP, method="POST", status=401), False),
+    (crowd(900, 40, lambda i: "/graphql", ua=APP, method="POST"), False),
+    (crowd(120, 40, lambda i: f"/old{i}.php", status=404), False),
+    (crowd(120, 40, lambda i: f"/old{chr(97 + i % 26)}{chr(97 + i // 26)}.php", ua="tool/1", status=None), True),
+    (crowd(120, 40, lambda i: f"/x{i % 3}/.git/config", ua="tool/1", status=None), False),
+], ids=["browser", "form", "form without answers", "app", "refused", "many each", "scan", "scan without answers", "known names without answers"])
+def test_what_could_be_the_sites_own_launch_is_said_next_to_the_rule(launch, own):
+    found = run.run(tls_site(launch), DAY, 1)
+    assert found and all(any(OWN in s for s in a.notes) == own for a in found)
+    assert not any(row[1] in s for a in found for s in a.notes for row in launch)
+
+
+# Traces: AWAF-NOTES
+def test_a_job_that_runs_every_day_is_said_next_to_its_rule():
+    job = [row for d in range(4) for row in tls_scan("LinkCheck/1.0", None, n=240, clients=40, at=DAY + 24 * d * HOUR + 5 * HOUR)]
+    con = tls_site(job, tls="NULL")
+    con.execute(f"INSERT INTO events SELECT e.* REPLACE (ts + INTERVAL (d) DAY AS ts) FROM events e, range(1, 4) t(d) WHERE ts >= TIMESTAMP '{DAY}' AND ts < TIMESTAMP '{DAY + 24 * HOUR}' AND ua <> 'LinkCheck/1.0'")
+    first, *others = run.run(con, DAY, 4)
+    assert first.rule and not others
+    assert any(s.startswith(f"The same was seen in {len(first.again)} more bursts, on 3 other days.") for s in first.notes)
+    assert not any("was seen" in s for s in run.run(tls_site(job[:240], tls="NULL"), DAY, 1)[0].notes)
+    # One burst that goes on after midnight is not a second day.
+    first.again = [detect.Flag(first.flag.window + 12 * HOUR - HOUR / 6, *["ua", {}, 2.0, 20, {}])]
+    assert not any("was seen" in s for s in first.notes)
+
+
+# Traces: AWAF-NOTES
+def test_earlier_bursts_that_a_new_rule_would_have_counted_are_said():
+    small = detect.Flag(DAY - 19 * HOUR, "ua", {"ua": "LinkCheck/1.0"}, 2.0, 24, {})
+    con = tls_site([*tls_scan("LinkCheck/1.0", None, n=24, clients=2, at=DAY - 19 * HOUR), *tls_scan("LinkCheck/1.0", None, n=240, clients=40)], tls="NULL")
+    told = [run.Alert(small.window + HOUR / 6, small, None, None, 7.0)]
+    base = detect.build_baseline(con, DAY, bursts=[small])
+    new = [run.judge(con, f, told, base) for f in detect.merge(con, detect.score_range(con, DAY, DAY + 24 * HOUR, base))]
+    assert (new[0].rule, new[0].replay.bursts, new[0].replay.burst_days) == (rules.Rule(ua="LinkCheck/1.0"), 1, 1)
+    assert any(s.startswith("The same was seen in 1 more burst, on 1 other day.") for s in new[0].notes)
+
+
+# Traces: AWAF-NOTES, AWAF-BASELINE
+@pytest.mark.parametrize("days, words", [(1, "was only 1 full day"), (2, "were only 2 full days"), (3, None)])
+def test_too_few_days_to_compare_with_is_said(days, words):
+    found = run.run(tls_site(tls_scan("tool/1", None), history_days=days, tls="NULL"), DAY, 1)
+    assert found and all(any(words in s for s in a.notes) if words else not any("full day" in s for s in a.notes) for a in found)

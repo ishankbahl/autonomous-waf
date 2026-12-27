@@ -60,10 +60,13 @@ def test_claiming_a_new_browser_version_blocks_the_fingerprint_rule_only():
 
 # Traces: AWAF-JA4
 def test_fingerprint_alone_is_not_enough_when_nothing_failed():
-    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=400, path=lambda i: "/search", status=200))
+    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=700, path=lambda i: "/search", status=200))
     alerts = run.run(con, DAY, 1)
     assert len(alerts) == 1 and alerts[0].rule.ja4 == TOOL_TLS
     assert alerts[0].rule.ua or alerts[0].rule.paths
+    # With fewer than ten requests from each visitor they may be readers.
+    con = tls_site(tls_scan(CHROME.format(140), TOOL_TLS, n=400, path=lambda i: "/search", status=200))
+    assert [a.advice for a in run.run(con, DAY, 1)] == [None]
 
 
 # Traces: AWAF-JA4

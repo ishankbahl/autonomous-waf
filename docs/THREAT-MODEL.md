@@ -122,6 +122,8 @@ Private text can also reach the AI. Addresses, emails, long numbers and random c
 
 **Not covered:** visitors who come only once a month, or a new app you start next week, are not in the past week. Leave the rule on Count and look at what it hits before you let it block. An attacker can also change their browser name, and the rule stops matching.
 
+Many visitors who send fewer than ten requests each and get normal answers look like people who open your new page or app. Such a burst is told, with a note that says so, but gets **no rule and no limit**, also when it was an attack.
+
 ## Other ways to attack
 
 ### A poisoned week
