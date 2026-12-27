@@ -298,22 +298,26 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 ### AWAF-FOLLOW: What a rule did after a person added it
 **Verification:** test
 
-`awaf rules` reads the same log folder as `awaf start`. It never changes a rule, and says so.
+`awaf rules` reads the logs that `awaf start` copied, or a folder of your own. It never changes a rule, and says so.
 
 **Acceptance criteria:**
 - It knows a rule by the name in the JSON. That name ends with a mark made from what the rule matches, so two different rules never share a name. Rules with other names are not looked at.
 - For each rule it says how many requests it counted, on which days, and how many of those look like normal visitors.
 - "Normal" means what it means in the replay (AWAF-REPLAY): the same requests, the same share of 0.01%, and no known good bot. There is no other mark.
 - It gives one next step for each rule:
-  - keep counting, with the date to look again: until the rule has counted for 7 days, and while the logs hold too little normal traffic to tell
+  - keep counting, with the date to look again: until the rule has counted for 7 days and the site has had 30,000 normal requests in that time. Fewer can't show one in 10,000
+  - give it more days of logs: the rule has counted for long enough, but the logs are too short
+  - leave it on Count: even 90 days of logs would hold too little normal traffic
   - safe to try as a challenge: 7 days, enough normal traffic, and no more normal requests than the replay allows
-  - narrow or remove: it counts normal visitors or a good bot, with the pages and browsers, in numbers
-  - remove: it counted nothing in the last 7 days
+  - narrow or remove: it counts more normal requests than that or a good bot, with the pages and browsers, in numbers
+  - remove: it counted nothing in the last 7 days, or nothing that was part of a burst
+- In the replay the rule's own burst lies outside the days that are checked. Here it lies inside. So a visitor who sent only a few requests in a burst counts as part of it, unless that visitor also read 3 or more other pages that worked. The output says how many requests that is.
 - It says whether the rule still counts the attack, and the last day it did.
 - A rule inside a rule group is found too. A rule that already challenges or blocks is shown with what it stopped, and gets no step that would make it stricter.
 - For a limit, it says that the logs show only the requests after the limit was reached.
 - A rule that never counted anything leaves nothing in the logs, and the output says so.
 - Logs without the matched rules are read as before, and other commands don't read them.
+- `follow.daily_lines` gives the same answer as one line for each rule, for the watcher's daily message.
 - No visitor address is printed. Rule names are treated as untrusted text.
 
 ### AWAF-READONLY: AWS is only read

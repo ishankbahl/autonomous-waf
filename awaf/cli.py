@@ -1,4 +1,4 @@
-# The `awaf` command: demo, start, watch, alerts, questions and permissions (2026-12-25)
+# The `awaf` command: demo, start, rules, watch, alerts, questions and permissions (2026-12-25)
 import argparse
 import contextlib
 import json
@@ -223,6 +223,27 @@ def start(args):
             pathlib.Path(path + ".wal").unlink(missing_ok=True)
     if not args.folder:
         say(f"The copied logs are in {folder.resolve()}. They hold visitor addresses, so delete that folder when you are done.")
+
+
+def copied_logs(data):
+    found = sorted(p for p in pathlib.Path(data).glob("*/logs") if p.is_dir())
+    if len(found) != 1:
+        raise Stop("many_copied_logs" if found else "no_copied_logs", folder=pathlib.Path(data).resolve(), names=", ".join(str(p) for p in found))
+    return found[0]
+
+
+def follow_rules(args):
+    from awaf import aws_logs, follow, run
+    folder = log_folder(args.folder) if args.folder else copied_logs(args.data)
+    say("Reading the logs. A busy site can take several minutes.")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
+        logs = aws_logs.load(folder, str(pathlib.Path(place) / "awaf.duckdb"), args.site, rules=True)
+        with contextlib.closing(logs.con):
+            if not logs.facts["firewall_logs"]:
+                raise Stop("no_rules_in_logs")
+            alerts = run.run(logs.con, logs.first_day, logs.days)
+            found = follow.follow(logs.con, logs.first_day, logs.first_day + timedelta(days=logs.days), [f for a in alerts for f in (a.flag, *a.again)])
+            say(follow.page(found, aws_logs.short_site(logs.site)))
 
 
 def folder_name(text):
@@ -487,6 +508,11 @@ def parser():
     go.add_argument("--data", default="awaf-data", metavar="FOLDER", help="where to keep the copied logs (default: awaf-data)")
     go.add_argument("--yes", action="store_true", help="copy without asking, and take the first choice everywhere")
     go.set_defaults(run=start, own=go)
+    added = commands.add_parser("rules", help="show what the rules you added have counted, and what to do next with each")
+    added.add_argument("folder", nargs="?", metavar="FOLDER", help="a folder of AWS WAF log files (leave out for the logs `awaf start` copied)")
+    added.add_argument("--site", metavar="NAME", help="the distribution or load balancer to look at (default: the busiest)")
+    added.add_argument("--data", default="awaf-data", metavar="FOLDER", help="where `awaf start` keeps the copied logs (default: awaf-data)")
+    added.set_defaults(run=follow_rules, own=added)
     live = commands.add_parser("watch", parents=[ai_options()], help="keep checking the newest logs and tell you when something unusual starts")
     live.add_argument("--profile", metavar="NAME", help="the AWS profile to sign in with")
     live.add_argument("--firewall", metavar="NAME", help="the web ACL to watch")
@@ -546,7 +572,7 @@ def main(argv=None):
         top.error("--bedrock-model only works together with --bedrock REGION")
     try:
         if extra:
-            raise Stop("extra_words", extra=" ".join(extra), whole=" ".join([args.folder, *extra]))
+            raise Stop("extra_words", command=args.command, extra=" ".join(extra), whole=" ".join([args.folder, *extra]))
         return args.run(args) or 0
     except Stop as stop:
         say(f"\n{stop}")

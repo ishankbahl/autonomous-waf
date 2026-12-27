@@ -15,8 +15,8 @@ def test_the_policy_in_the_readme_is_the_one_we_need():
 
 # Traces: AWAF-EASY-START
 def test_every_command_in_the_readme_exists():
-    said = set(re.findall(r"\bawaf ((?:demo|start|permissions|watch|alerts)[^`\n]*)", README))
-    assert {"demo", "start", "permissions", "start FOLDER", "start --ai", "start --claude-code", "watch", "watch --once", "watch --forget", "alerts", "alerts --test"} <= said
+    said = set(re.findall(r"\bawaf ((?:demo|start|permissions|watch|alerts|rules)[^`\n]*)", README))
+    assert {"demo", "start", "permissions", "start FOLDER", "start --ai", "start --claude-code", "watch", "watch --once", "watch --forget", "alerts", "alerts --test", "rules"} <= said
     for line in said:
         assert cli.parser().parse_args(line.split()).run
 
