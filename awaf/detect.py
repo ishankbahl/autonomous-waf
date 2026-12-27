@@ -1,15 +1,18 @@
-# Compares each 10-minute window with the same site's past week and scores what stands out (2026-12-25)
+# Compares each 10-minute window with the same site's past week and scores what stands out (2026-12-27)
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from awaf.store import family_sql, major_sql
 
 WINDOW = "INTERVAL 10 MINUTE"
+TEN = timedelta(minutes=10)
 BASE_DAYS = 7
+DAY = timedelta(days=1)
 # With fingerprints on fewer requests than this, a normal one would look new.
 MIN_JA4_SHARE = 0.5
 FOLD_FROM = 3
 
-# Hand-set starting values. Tuned only on the tuning days, never on the held-out days.
+# Tuned only on the tuning part of the benchmark, never on a locked part.
 DEFAULTS = {
     "min_requests": 10,
     "w_volume": 1.5,
@@ -18,7 +21,23 @@ DEFAULTS = {
     "w_newagent": 0.5,
     "w_size": 1.0,
     "threshold": 1.4,
+    "probes": 8,
+    "fails": 30,
+    "surge": 1.0,
+    "surge_from": 50,
+    "newcomers": 12,
 }
+
+GROUPS = {
+    "client": ("client",),
+    "ua": ("ua",),
+    "tmpl": ("tmpl",),
+    "ua_tmpl": ("ua", "tmpl"),
+    "method_tmpl": ("method", "tmpl"),
+    "ja4": ("ja4",),
+    "ja4_tmpl": ("ja4", "tmpl"),
+}
+KEYS = ("client", "ua", "method", "tmpl", "ja4")
 
 
 @dataclass
@@ -29,26 +48,95 @@ class Flag:
     score: float
     n: int
     facts: dict = field(default_factory=dict)
+    # Set when the requests are spread over up to a day instead of one window.
+    since: object = None
 
 
-def build_baseline(con, day, events="events"):
+def at(t):
+    return f"TIMESTAMP '{t}'"
 
-    span = f"ts >= TIMESTAMP '{day}' - INTERVAL {BASE_DAYS} DAY AND ts < TIMESTAMP '{day}'"
-    con.execute(f"CREATE OR REPLACE TEMP TABLE hist AS SELECT *, {family_sql('ua')} AS fam, time_bucket({WINDOW}, ts) AS w FROM {events} WHERE {span}")
+
+def names(con, events, span):
+    """The family and main version of each browser name, worked out once per name because it is slow."""
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS names (ua VARCHAR, fam VARCHAR, major INTEGER)")
+    con.execute(f"""INSERT INTO names SELECT ua, {family_sql('ua')}, {major_sql('ua')} FROM (
+        SELECT DISTINCT ua FROM {events} WHERE ua IS NOT NULL AND {span} EXCEPT SELECT ua FROM names)""")
+
+
+SUMMARIES = {
+    "d_day": "day TIMESTAMP, requests BIGINT, bad BIGINT, with_ja4 BIGINT, with_asn BIGINT, a TIMESTAMP, z TIMESTAMP",
+    "d_hist": "day TIMESTAMP, ua VARCHAR, fam VARCHAR, method VARCHAR, tmpl VARCHAR, ja4 VARCHAR, asn BIGINT, good_bot BOOLEAN, n BIGINT, bad BIGINT",
+    "d_page": "day TIMESTAMP, tmpl VARCHAR, lo VARCHAR, hi VARCHAR",
+    "d_peak": "day TIMESTAMP, kind VARCHAR, a VARCHAR, b VARCHAR, peak BIGINT, one BIGINT",
+    "d_visit": "day TIMESTAMP, n BIGINT, windows BIGINT",
+    "d_apart": "day TIMESTAMP, w TIMESTAMP, client VARCHAR, heavy BOOLEAN",
+}
+
+
+def set_apart(con, day, events, bursts):
+    """Keeps probing and earlier alerts out of what counts as normal. Otherwise an attacker could teach us an attack."""
+    d = at(day)
+    con.execute("CREATE OR REPLACE TEMP TABLE burst (w TIMESTAMP, client VARCHAR, n BIGINT)")
+    for flag in bursts:
+        if day <= flag.window < day + DAY:
+            cond, vals = where(flag.keys)
+            con.execute(f"INSERT INTO burst SELECT time_bucket({WINDOW}, ts), client, count(*) FROM {events} WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY ALL", [flag.since or flag.window, flag.window + TEN, *vals])
+    # A visitor who sent only a few of the burst's requests may be a real one, so a rule must still answer for hitting them.
+    con.execute(f"""INSERT INTO d_apart SELECT {d}, w, client, bool_or(heavy) FROM (
+        SELECT w, client, n >= {DEFAULTS['min_requests']} AS heavy FROM burst UNION ALL
+        SELECT w, client, TRUE FROM cell WHERE bad > 0 AND NOT good_bot
+            AND tmpl NOT IN (SELECT tmpl FROM cell GROUP BY tmpl HAVING sum(n) > sum(bad)) AND tmpl NOT IN (SELECT tmpl FROM d_page WHERE day = {d} AND lo <> hi)
+        GROUP BY w, client HAVING count(DISTINCT tmpl) >= {DEFAULTS['probes']}) GROUP BY w, client""")
+
+
+def summarise(con, day, events, bursts=()):
+    """Adds one day to the summaries, so a week never has to be read again for every new day."""
+    span = f"ts >= {at(day)} AND ts < {at(day + DAY)}"
+    names(con, events, span)
+    d = at(day)
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE cell AS SELECT time_bucket({WINDOW}, ts) AS w, client, e.ua, fam, method, tmpl, ja4, asn, good_bot, count(*) AS n, count(*) FILTER (status >= 400) AS bad
+        FROM {events} e LEFT JOIN names USING (ua) WHERE {span} GROUP BY ALL""")
+    con.execute(f"INSERT INTO d_day SELECT {d}, count(*), count(*) FILTER (status >= 400), count(ja4), count(asn), min(ts), max(ts) FROM {events} WHERE {span}")
+    con.execute(f"""INSERT INTO d_page SELECT {d}, tmpl, min(client), max(client) FROM cell
+        WHERE client IN (SELECT client FROM cell GROUP BY client HAVING sum(bad) <= 0.2 * sum(n)) GROUP BY tmpl""")
+    set_apart(con, day, events, bursts)
+    con.execute(f"INSERT INTO d_hist SELECT {d}, ua, fam, method, tmpl, ja4, asn, good_bot, sum(n), sum(bad) FROM cell ANTI JOIN (SELECT * FROM d_apart WHERE heavy) USING (w, client) GROUP BY ALL")
+    con.execute("CREATE OR REPLACE TEMP TABLE calm AS SELECT * FROM cell ANTI JOIN d_apart USING (w, client)")
+    con.execute(f"INSERT INTO d_visit SELECT {d}, n, count(*) FROM (SELECT sum(n) AS n FROM calm WHERE NOT good_bot GROUP BY client, w) GROUP BY n")
+    for kind, cols in {**GROUPS, "fam": ("fam",), "fam_tmpl": ("fam", "tmpl")}.items():
+        a, b = cols[0], cols[1] if len(cols) > 1 else "NULL"
+        only = f" WHERE {a} IS NOT NULL"
+        if kind == "client":
+            continue
+        if kind == "method_tmpl":
+            inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, max(n) AS one FROM (SELECT method, tmpl, w, client, sum(n) AS n FROM calm{only} GROUP BY ALL) GROUP BY method, tmpl, w"
+        else:
+            inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, NULL AS one FROM calm{only} GROUP BY {', '.join(cols)}, w"
+        con.execute(f"INSERT INTO d_peak SELECT {d}, '{kind}', a, b, max(n), max(one) FROM ({inner}) GROUP BY a, b")
+
+
+def build_baseline(con, day, events="events", again_from=None, bursts=()):
+    """What the past week looked like, without the bursts we raised an alert for. Days before `again_from` that are already summed up are not read again."""
+    first = day - BASE_DAYS * DAY
+    for table, cols in SUMMARIES.items():
+        con.execute(f"CREATE TEMP TABLE IF NOT EXISTS {table} ({cols})")
+        con.execute(f"DELETE FROM {table} WHERE day < {at(first)} OR day >= {at(again_from or first)}")
+    have = {d for (d,) in con.execute("SELECT day FROM d_day").fetchall()}
+    for d in (first + i * DAY for i in range(BASE_DAYS)):
+        if d not in have:
+            summarise(con, d, events, bursts)
+    con.execute("CREATE OR REPLACE TEMP VIEW hist AS SELECT * FROM d_hist")
     # A page counts as known when two ordinary visitors asked for it, even if it is missing (browsers ask for missing icons).
-    con.execute("""CREATE OR REPLACE TEMP TABLE b_page AS
-        WITH ordinary AS (SELECT client FROM hist GROUP BY client HAVING avg((status >= 400)::INT) <= 0.2)
-        SELECT tmpl FROM hist WHERE client IN (SELECT client FROM ordinary) GROUP BY tmpl HAVING count(DISTINCT client) >= 2""")
-    for name, cols in (("ua", "ua"), ("fam", "fam"), ("fam_tmpl", "fam, tmpl"), ("tmpl", "tmpl"), ("ua_tmpl", "ua, tmpl"), ("method_tmpl", "method, tmpl"), ("ja4", "ja4"), ("ja4_tmpl", "ja4, tmpl")):
-        only = " WHERE ja4 IS NOT NULL" if name.startswith("ja4") else ""
-        con.execute(f"""CREATE OR REPLACE TEMP TABLE b_{name} AS
-            SELECT {cols}, max(n) AS peak, sum(n) AS total FROM (SELECT {cols}, w, count(*) AS n FROM hist{only} GROUP BY {cols}, w) GROUP BY {cols}""")
-    con.execute(f"CREATE OR REPLACE TEMP TABLE b_newest AS SELECT fam, max({major_sql('ua')}) AS major FROM (SELECT DISTINCT ua, fam FROM hist) GROUP BY fam")
-    row = con.execute("""
-        SELECT coalesce((SELECT quantile_cont(n, 0.999) FROM (SELECT count(*) AS n FROM hist WHERE NOT good_bot GROUP BY client, w)), 0),
-               coalesce(avg((status >= 400)::INT), 0), coalesce(date_diff('second', min(ts), max(ts)) / 86400.0, 0), count(*), coalesce(avg((ja4 IS NOT NULL)::INT), 0) FROM hist
-    """).fetchone()
-    return {"client_peak": row[0], "error_rate": row[1], "days": round(row[2], 1), "requests": row[3], "ja4_share": row[4]}
+    con.execute("CREATE OR REPLACE TEMP TABLE b_page AS SELECT tmpl FROM d_page GROUP BY tmpl HAVING min(lo) <> max(hi)")
+    con.execute("CREATE OR REPLACE TEMP TABLE b_peak AS SELECT kind, a, b, max(peak) AS peak, max(one) AS one, min(day) AS first FROM d_peak GROUP BY kind, a, b")
+    con.execute("CREATE OR REPLACE TEMP TABLE b_newest AS SELECT fam, max(major) AS major FROM names WHERE ua IN (SELECT a FROM b_peak WHERE kind = 'ua') GROUP BY fam")
+    peak = con.execute("""SELECT coalesce(min(n), 0) FROM (SELECT n, sum(sum(windows)) OVER (ORDER BY n) / sum(sum(windows)) OVER () AS upto FROM d_visit GROUP BY n) WHERE upto >= 0.999""").fetchone()[0]
+    n, bad, ja4, asn, a, z = con.execute("SELECT coalesce(sum(requests), 0), sum(bad), sum(with_ja4), sum(with_asn), min(a), max(z) FROM d_day").fetchone()
+
+    def share(x):
+        return float(x / n) if n else 0.0
+
+    return {"client_peak": float(peak), "error_rate": share(bad), "days": round((z - a) / DAY, 1) if n else 0.0, "requests": int(n), "ja4_share": share(ja4), "asn_share": share(asn), "day": day}
 
 
 # True when a browser name claims a newer version than any seen last week. Its fingerprint may be new for that reason alone.
@@ -56,76 +144,95 @@ def newer_sql(ua):
     return f"coalesce({major_sql(ua)} > (SELECT v.major FROM b_newest v WHERE v.fam = {family_sql(ua)}), FALSE)"
 
 
-def score_range(con, start, end, base, params=None, events="events"):
+def rows_sql(events, span):
+    return f"""SELECT e.*, k.fam, k.major, time_bucket({WINDOW}, e.ts) AS w, (g.tmpl IS NULL) AS unseen, (g.tmpl IS NULL AND coalesce(e.status >= 400, FALSE)) AS missing
+        FROM {events} e LEFT JOIN names k ON k.ua = e.ua LEFT JOIN b_page g ON g.tmpl = e.tmpl WHERE {span} AND NOT e.good_bot"""
 
+
+def keys_of(kind):
+    return ", ".join(k if k in GROUPS[kind] else f"NULL AS {k}" for k in KEYS)
+
+
+FACTS = ("clients", "nets", "paths", "uas", "unseen", "errors", "peak", "volume", "focus", "newagent", "breadth", "probes")
+
+
+def score_range(con, start, end, base, params=None, events="events"):
     p = {**DEFAULTS, **(params or {})}
-    con.execute(f"""CREATE OR REPLACE TEMP TABLE cur AS
-        SELECT e.*, {family_sql('e.ua')} AS fam, time_bucket({WINDOW}, e.ts) AS w, (g.tmpl IS NULL) AS unseen,
-            count(*) OVER (PARTITION BY time_bucket({WINDOW}, e.ts), e.ua, e.tmpl) / count(*) OVER (PARTITION BY time_bucket({WINDOW}, e.ts), e.ua) AS ua_focus,
-            count(*) OVER (PARTITION BY time_bucket({WINDOW}, e.ts), e.client, e.tmpl) / count(*) OVER (PARTITION BY time_bucket({WINDOW}, e.ts), e.client) AS client_focus,
-            count(*) OVER (PARTITION BY time_bucket({WINDOW}, e.ts), e.ja4, e.tmpl) / count(*) OVER (PARTITION BY time_bucket({WINDOW}, e.ts), e.ja4) AS ja4_focus
-        FROM {events} e LEFT JOIN b_page g ON e.tmpl = g.tmpl
-        WHERE e.ts >= TIMESTAMP '{start}' AND e.ts < TIMESTAMP '{end}' AND NOT e.good_bot""")
-    stats = """count(*) AS n, count(DISTINCT client) AS clients, count(DISTINCT net) AS nets, count(DISTINCT path) AS paths,
-               count(DISTINCT ua) AS uas, avg(unseen::INT) AS unseen, avg((status >= 400)::INT) AS errors,
-               greatest(count(DISTINCT path) FILTER (unseen OR status >= 400), count(DISTINCT client) FILTER (unseen OR status >= 400)) AS breadth,
-               {focus} AS focus"""
-    groups = {
-        "client": ("client", "client, NULL AS ua, NULL AS method, NULL AS tmpl, NULL AS ja4", None),
-        "ua": ("ua", "NULL AS client, ua, NULL AS method, NULL AS tmpl, NULL AS ja4", "b.ua = g.ua"),
-        "tmpl": ("tmpl", "NULL AS client, NULL AS ua, NULL AS method, tmpl, NULL AS ja4", "b.tmpl = g.tmpl"),
-        "ua_tmpl": ("ua, tmpl", "NULL AS client, ua, NULL AS method, tmpl, NULL AS ja4", "b.ua = g.ua AND b.tmpl = g.tmpl"),
-        "method_tmpl": ("method, tmpl", "NULL AS client, NULL AS ua, method, tmpl, NULL AS ja4", "b.method = g.method AND b.tmpl = g.tmpl"),
-    }
-    if base["ja4_share"] >= MIN_JA4_SHARE:
-        groups["ja4"] = ("ja4", "NULL AS client, NULL AS ua, NULL AS method, NULL AS tmpl, ja4", "b.ja4 = g.ja4")
-        groups["ja4_tmpl"] = ("ja4, tmpl", "NULL AS client, NULL AS ua, NULL AS method, tmpl, ja4", "b.ja4 = g.ja4 AND b.tmpl = g.tmpl")
-    parts = []
-    for kind, (cols, sel, join) in groups.items():
-        # People load many different pages and files; tools tend to hit one, so a spike counts for more when it is on one page.
-        focus = {"client": "max(client_focus)", "ua": "max(ua_focus)", "ua_tmpl": "max(ua_focus)", "ja4": "max(ja4_focus)", "ja4_tmpl": "max(ja4_focus)"}.get(kind, "1")
-        inner = f"SELECT w, {sel}, {stats.format(focus=focus)}, mode(ua) AS top_ua FROM cur{' WHERE ja4 IS NOT NULL' if kind.startswith('ja4') else ''} GROUP BY w, {cols} HAVING count(*) >= {p['min_requests']}"
-        if join:
-            # A browser version not seen before is compared with the rest of its family, so an update is not a spike.
-            fam, peak = "", "b.peak"
-            if kind in ("ua", "ua_tmpl"):
-                same_page = " AND f.tmpl = g.tmpl" if kind == "ua_tmpl" else ""
-                fam, peak = f" LEFT JOIN b_{kind.replace('ua', 'fam')} f ON f.fam = {family_sql('g.ua')}{same_page}", "CASE WHEN g.ua IN (SELECT ua FROM b_ua) THEN b.peak ELSE f.peak END"
-            if kind in ("ja4", "ja4_tmpl"):
-                same_page = " AND f.tmpl = g.tmpl" if kind == "ja4_tmpl" else ""
-                fam = f" LEFT JOIN b_{kind.replace('ja4', 'fam')} f ON f.fam = {family_sql('g.top_ua')}{same_page}"
-                peak = f"CASE WHEN g.ja4 NOT IN (SELECT ja4 FROM b_ja4) AND {newer_sql('g.top_ua')} THEN f.peak ELSE b.peak END"
-            parts.append(f"SELECT '{kind}' AS kind, g.*, greatest(coalesce({peak}, 0), CASE WHEN clients <= 3 THEN {base['client_peak']} ELSE 0 END) AS peak FROM ({inner}) g LEFT JOIN b_{kind} b ON {join}{fam}")
+    names(con, events, f"ts >= {at(start)} AND ts < {at(end)}")
+    con.execute(f"CREATE OR REPLACE TEMP TABLE cur AS {rows_sql(events, f'e.ts >= {at(start)} AND e.ts < {at(end)}')}")
+    con.execute("CREATE OR REPLACE TEMP TABLE cells AS SELECT w, client, ua, method, tmpl, ja4, missing, count(*) AS n, count(*) FILTER (status >= 400) AS bad, count(*) FILTER (status = 206) AS part FROM cur GROUP BY ALL")
+    kinds = [k for k in GROUPS if base["ja4_share"] >= MIN_JA4_SHARE or not k.startswith("ja4")]
+    first = []
+    for kind in kinds:
+        cols = ", ".join(GROUPS[kind])
+        probes = "0" if "tmpl" in GROUPS[kind] else "count(DISTINCT tmpl) FILTER (missing)"
+        # One visitor asking again and again for a few pages that don't exist.
+        fails = "coalesce(sum(n) FILTER (missing), 0)" if kind == "client" else "0"
+        only = " WHERE ja4 IS NOT NULL" if kind.startswith("ja4") else ""
+        if kind == "method_tmpl":
+            # A download in pieces (answer 206) is one visitor reading one page often, and not guessing.
+            one = "max(CASE WHEN method IN ('GET', 'HEAD') AND part > 0 THEN bad ELSE n END)"
+            inner = f"SELECT w, method, tmpl, sum(n) AS n, {one} AS one, count(*) AS clients FROM (SELECT w, method, tmpl, client, sum(n) AS n, sum(bad) AS bad, sum(part) AS part FROM cells GROUP BY ALL) GROUP BY w, method, tmpl"
+            first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, 0 AS fails, clients, one FROM ({inner}) WHERE n >= {p['min_requests']}")
         else:
-            parts.append(f"SELECT '{kind}' AS kind, g.*, {base['client_peak']} AS peak FROM ({inner}) g")
-    sql = f"""
-        WITH g AS ({' UNION ALL '.join(parts)}),
-        s AS (SELECT *,
-            greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20))) AS volume,
-            greatest(0, errors - {base['error_rate']}) AS err,
-            least(1, ln(1 + breadth) / ln(11)) AS spread,
-            (ua IS NOT NULL AND {family_sql('ua')} NOT IN (SELECT fam FROM b_fam) AND clients > 3)::INT AS newagent,
-            least(1, ln(n / {p['min_requests']}.0) / ln(50)) AS size FROM g)
-        SELECT *, {p['w_volume']} * volume * focus + ({p['w_unseen']} * unseen + {p['w_errors']} * err) * spread + {p['w_newagent']} * newagent + {p['w_size']} * size AS raw, round(raw, 6) AS score
-        FROM s WHERE score >= {p['threshold']} ORDER BY w, score DESC, n DESC, kind, client, ua, method, tmpl, ja4"""
-    cur = con.execute(sql)
-    names = [d[0] for d in cur.description]
+            first.append(f"SELECT '{kind}' AS kind, w, {keys_of(kind)}, sum(n) AS n, {probes} AS probes, {fails} AS fails, count(DISTINCT client) AS clients, 0 AS one FROM cells{only} GROUP BY w, {cols} HAVING sum(n) >= {p['min_requests']}")
+    con.execute(f"CREATE OR REPLACE TEMP TABLE groups AS {' UNION ALL '.join(first)}")
+    # A browser version not seen before is compared with the rest of its family, so an update is not a spike.
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE strong AS
+        WITH g AS (SELECT g.*, k.fam FROM groups g LEFT JOIN names k ON k.ua = g.ua),
+        j AS (SELECT g.*, coalesce(CASE WHEN g.ua IS NOT NULL AND o.a IS NULL THEN f.peak ELSE b.peak END, 0) AS before, coalesce(b.one, 0) AS one_before,
+                (g.kind = 'ua' AND ff.a IS NULL AND g.clients > 3) AS newagent
+            FROM g LEFT JOIN b_peak b ON b.kind = g.kind AND b.a = coalesce(g.ua, g.ja4, g.method, g.tmpl) AND b.b IS NOT DISTINCT FROM CASE WHEN g.kind IN ('ua', 'tmpl', 'ja4') THEN NULL ELSE g.tmpl END
+            LEFT JOIN b_peak o ON o.kind = 'ua' AND o.a = g.ua
+            LEFT JOIN b_peak f ON f.kind = replace(g.kind, 'ua', 'fam') AND f.a = g.fam AND f.b IS NOT DISTINCT FROM g.tmpl
+            LEFT JOIN b_peak ff ON ff.kind = 'fam' AND ff.a = g.fam),
+        v AS (SELECT * EXCLUDE (before), CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
+        SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), CASE WHEN kind = 'method_tmpl' THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
+        FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']})""")
     flags = []
-    for r in cur.fetchall():
-        d = dict(zip(names, r))
-        keys = {k: d[k] for k in ("client", "ua", "method", "tmpl", "ja4") if d[k] is not None}
-        facts = {k: d[k] for k in ("clients", "nets", "paths", "uas", "unseen", "errors", "peak", "volume", "focus", "newagent", "breadth")}
-        flags.append(Flag(d["w"], d["kind"], keys, d["score"], d["n"], facts))
-    return flags
+    for kind in kinds:
+        flags += scored(con, kind, base, p)
+    return sorted(flags, key=lambda f: (f.window, -f.score, -f.n, f.kind, str(f.keys)))
+
+
+def scored(con, kind, base, p):
+    cols = GROUPS[kind]
+    same = " AND ".join(f"c.{k} IS NOT DISTINCT FROM s.{k}" for k in cols)
+    if not con.execute(f"SELECT count(*) FROM strong WHERE kind = '{kind}'").fetchone()[0]:
+        return []
+    # People load many different pages and files; tools tend to hit one, so a spike counts for more when it is on one page.
+    who = cols[0] if kind in ("client", "ua", "ua_tmpl", "ja4", "ja4_tmpl") else None
+    focus = "1"
+    if who and len(cols) == 1:
+        focus = f"(SELECT max(x) FROM (SELECT sum(n) AS x FROM cells c WHERE c.w = s.w AND {same} GROUP BY c.tmpl)) / s.n"
+    elif who:
+        focus = f"s.n / (SELECT sum(n) FROM cells c WHERE c.w = s.w AND c.{who} IS NOT DISTINCT FROM s.{who})"
+    cur = con.execute(f"""
+        WITH t AS (SELECT s.w, {', '.join('s.' + k for k in KEYS)}, any_value(s.n) AS n, any_value(s.clients) AS clients, any_value(s.probes) AS probes, any_value(s.peak) AS peak, any_value(s.volume) AS volume,
+                any_value(s.newagent)::INT AS newagent, count(DISTINCT c.net) AS nets, count(DISTINCT c.path) AS paths, count(DISTINCT c.ua) AS uas, avg(c.unseen::INT) AS unseen, coalesce(avg((c.status >= 400)::INT), 0) AS errors,
+                greatest(count(DISTINCT c.path) FILTER (c.unseen OR c.status >= 400), count(DISTINCT c.client) FILTER (c.unseen OR c.status >= 400)) AS breadth
+            FROM strong s JOIN cur c ON c.w = s.w AND {same} WHERE s.kind = '{kind}' GROUP BY s.w, {', '.join('s.' + k for k in KEYS)}),
+        s AS (SELECT *, greatest(0, errors - {base['error_rate']}) AS err, least(1, ln(1 + breadth) / ln(11)) AS spread, least(1, ln(n / {p['min_requests']}.0) / ln(50)) AS size FROM t),
+        x AS (SELECT *, {focus} AS focus FROM s)
+        SELECT *, round({p['w_volume']} * volume * focus + ({p['w_unseen']} * unseen + {p['w_errors']} * err) * spread + {p['w_newagent']} * newagent + {p['w_size']} * size, 6) AS score FROM x WHERE score >= {p['threshold']}""")
+    named = [d[0] for d in cur.description]
+    found = [dict(zip(named, r)) for r in cur.fetchall()]
+    return [Flag(d["w"], kind, {k: d[k] for k in cols}, d["score"], int(d["n"]), {k: float(d[k]) if k in ("volume", "focus", "peak") else int(d[k]) if k == "newagent" else d[k] for k in FACTS}) for d in found]
 
 
 def where(keys):
-
     return " AND ".join(f"{k} = ?" for k in keys), list(keys.values())
 
 
-def merge(con, flags):
+def inside(flag):
+    """The table that holds the requests of a flag, and the condition and values that pick them out."""
+    cond, vals = where(flag.keys)
+    if flag.since is None:
+        return "cur", f"w = ? AND {cond}", [flag.window, *vals]
+    return "slow", f"ts >= ? AND ts < ? AND {cond}", [flag.since, flag.window + TEN, *vals]
 
+
+def merge(con, flags):
     kept = []
     by_window: dict = {}
     for f in flags:
@@ -151,14 +258,14 @@ def fold(con, w, group, taken):
         best = None
         parts = [where(t.keys) for t in taken]
         for f in group:
-            if f.kind == "client" or any(f is t for t in taken) or f.n <= max(t.n for t in taken):
+            if f.kind == "client" or any(f is t for t in taken):
                 continue
             cond, vals = where(f.keys)
             sel = ", ".join(f"avg(coalesce({cond}, false)::INT) FILTER ({c})" for c, _ in parts)
             shares = con.execute(f"SELECT {sel} FROM cur WHERE w = ?", [x for _, vs in parts for x in vals + vs] + [w]).fetchone()
-            inside = [t for t, share in zip(taken, shares) if share >= 0.8]
-            if len(inside) >= FOLD_FROM and (best is None or (len(inside), f.score) > (len(best[1]), best[0].score)):
-                best = (f, inside)
+            held = [t for t, share in zip(taken, shares) if share is not None and share >= 0.8 and t.n <= f.n]
+            if len(held) >= FOLD_FROM and (best is None or (len(held), f.score) > (len(best[1]), best[0].score)):
+                best = (f, held)
         if best is None:
             break
         taken = [t for t in taken if not any(t is i for i in best[1])] + [best[0]]

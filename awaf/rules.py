@@ -1,8 +1,13 @@
-# Drafts the smallest rule that covers an attack, then replays it over the stored week (2026-12-25)
+# Drafts the smallest rule that covers a burst, and replays it over the past week (2026-12-27)
+import re
 from dataclasses import dataclass
+from dataclasses import replace as changed
+from datetime import timedelta
+from functools import cache
+from importlib.resources import files
 from itertools import combinations
 
-from awaf.detect import newer_sql, where
+from awaf.detect import inside, newer_sql
 from awaf.store import family_sql
 
 MAX_HIT_SHARE = 0.0001
@@ -12,6 +17,25 @@ MAX_PATHS = 10
 MIN_BROKEN = 0.5
 # AWS logs the visitor's network only once a rule asks for it, and a week without it would make any network look new.
 MIN_ASN_SHARE = 0.9
+# How many of the site's own sections a limit may leave out, and the limits it may use.
+SECTIONS = 100
+MINUTES = 5
+STEPS = (1000, 500, 300, 200, 100, 50, 30, 20, 15, 10)
+# Names that many real visitors share, or that a crawler gives itself: not enough for a rule of their own.
+SHARED_NAME = "regexp_matches(coalesce({0}, '-'), '^Mozilla/|^Opera/|^-?$') OR regexp_matches({0}, '(?i)bot|crawl|spider|slurp|scrap|https?://|[(]\\+')"
+# On a site with fewer requests a week than this, a replay without a single hit still doesn't prove that a rule is safe.
+QUIET = 3 / MAX_HIT_SHARE
+QUIET_LEAST = 20
+QUIET_WIDE = 100
+# A visitor who sends this many requests in a burst can be slowed down, which harms normal visitors less than a rule on a shared name.
+MANY_EACH = 20
+SWARM = 12
+# Someone who also read this many pages in the week is a reader, so a name they ask for may be a broken link of the site.
+READER = 3
+HALF = 0.5
+GOOD = "(status BETWEEN 200 AND 299 OR status = 304)"
+NOT_APART = "NOT EXISTS (FROM d_apart x WHERE x.heavy AND x.client = e.client AND x.w = time_bucket(INTERVAL 10 MINUTE, e.ts))"
+MATCH = {"starts": "starts_with({0}, {1})", "ends": "ends_with({0}, {1})", "has": "contains({0}, {1})", "is": "{0} = {1}"}
 
 
 @dataclass(frozen=True)
@@ -22,12 +46,17 @@ class Rule:
     prefix: str | None = None
     ja4: str | None = None
     asn: int | None = None
+    # Pieces of page names, each ("starts" | "ends" | "has" | "is", text). One of them has to match.
+    parts: tuple = ()
+    # Well-known names of files that should never be public. Any one of them has to be in the path, in any case.
+    listed: tuple = ()
 
-    def sql(self, family=False):
+    def sql(self, family=False, grouped=False):
+        """grouped: for tables that hold page names with their numbers taken out, and not the full path."""
         parts: list[str] = []
         vals: list = []
         if self.ua is not None:
-            parts.append(f"fam = (SELECT {family_sql('x')} FROM (SELECT ?::VARCHAR AS x))" if family else "ua = ?")
+            parts.append(f"coalesce(fam = (SELECT {family_sql('x')} FROM (SELECT ?::VARCHAR AS x)), FALSE)" if family else "coalesce(ua = ?, FALSE)")
             vals.append(self.ua)
         if self.method is not None:
             parts.append("method = ?")
@@ -38,19 +67,54 @@ class Rule:
         if self.prefix is not None:
             parts.append("starts_with(tmpl, ?)")
             vals.append(self.prefix)
+        if self.parts:
+            parts.append("(" + " OR ".join(MATCH[how].format("tmpl", "?") for how, _ in self.parts) + ")")
+            vals += [text for _, text in self.parts]
+        if self.listed:
+            parts.append(f"regexp_matches(lower({'tmpl' if grouped else 'path'}), ?)")
+            vals.append("|".join(re.escape(re.sub("[0-9]+", "*", w) if grouped else w) for w in self.listed))
         if self.ja4 is not None:
             parts.append("coalesce(ja4 = ?, FALSE)")
             vals.append(self.ja4)
         if self.asn is not None:
             parts.append("coalesce(asn = ?, FALSE)")
             vals.append(self.asn)
-        return "(" + " AND ".join(parts) + ")", vals
+        return "(" + " AND ".join(parts or ["TRUE"]) + ")", vals
 
     def size(self):
-        return sum(x is not None for x in (self.ua, self.method, self.prefix, self.ja4, self.asn)) + bool(self.paths)
+        return sum(x is not None for x in (self.ua, self.method, self.prefix, self.ja4, self.asn)) + bool(self.paths) + bool(self.parts) + bool(self.listed)
 
     def as_dict(self):
-        return {k: v for k, v in (("user_agent", self.ua), ("method", self.method), ("paths", list(self.paths)), ("path_starts_with", self.prefix), ("tls_fingerprint", self.ja4), ("network", self.asn)) if v not in (None, [])}
+        return {k: v for k, v in (("user_agent", self.ua), ("method", self.method), ("paths", list(self.paths)), ("path_starts_with", self.prefix), ("path_parts", [list(p) for p in self.parts]), ("sensitive_names", list(self.listed)),
+                                  ("tls_fingerprint", self.ja4), ("network", self.asn)) if v not in (None, [])}
+
+
+def inside_sections(sections):
+    return "^/($|" + "|".join(re.escape(s[1:]) for s in sections) + ")"
+
+
+@dataclass(frozen=True)
+class Limit:
+    """At most so many requests from one address, counted only on the pages in its scope."""
+    most: int
+    minutes: int = MINUTES
+    on: Rule = Rule()
+    # Sections of the site that are left out of the count.
+    outside: tuple = ()
+
+    def sql(self, family=False):
+        cond, vals = self.on.sql(family)
+        if self.outside:
+            cond = f"({cond} AND NOT regexp_matches(path, ?))"
+            vals = [*vals, inside_sections(self.outside)]
+        return cond, vals
+
+    def __str__(self):
+        where = f"on {self.on.as_dict()}" if self.on != Rule() else "on the whole site"
+        return f"{self.most} requests in {self.minutes} minutes {where}" + (f", not counting {', '.join(self.outside)}" if self.outside else "")
+
+    def as_dict(self):
+        return {"requests": self.most, "minutes": self.minutes, "on": self.on.as_dict(), "outside": list(self.outside)}
 
 
 @dataclass
@@ -71,37 +135,151 @@ class Replay:
         return self.normal_requests > 0 and self.good_bot_hits == 0 and self.share <= MAX_HIT_SHARE
 
 
-def candidates(con, window, keys):
-    cond, vals = where(keys)
-    vals = [window] + vals
-    con.execute(f"CREATE OR REPLACE TEMP TABLE suspects AS SELECT * FROM cur WHERE w = ? AND {cond}", vals)
-    total = con.execute("SELECT count(*) FROM suspects").fetchone()[0]
-    parts = []
+def suspects(con, flag):
+    table, cond, vals = inside(flag)
+    con.execute(f"CREATE OR REPLACE TEMP TABLE suspects AS SELECT * FROM {table} WHERE {cond}", vals)
+    con.execute("CREATE OR REPLACE TEMP TABLE pages AS SELECT tmpl, count(*) AS n FROM suspects GROUP BY tmpl")
+    return con.execute("SELECT count(*) FROM suspects").fetchone()[0]
+
+
+# Pieces a rule can look for. A piece never holds a number, because numbers are written as * in the page names we compare.
+PIECES = """SELECT tmpl, n, unnest([
+    {'how': 'ends', 'text': regexp_extract(tmpl, '[^/.](\\.[A-Za-z_~-]{1,12})$', 1)},
+    {'how': 'starts', 'text': regexp_extract(tmpl, '^/[^/]+/')},
+    {'how': 'starts', 'text': regexp_extract(tmpl, '^/[^/]+/[^/]+/')},
+    {'how': 'has', 'text': CASE WHEN contains(tmpl, '/.') THEN '/.' ELSE '' END},
+    {'how': 'is', 'text': tmpl}]) AS p FROM pages"""
+
+
+def pieces(con, total, ua=None, only_good=False, outside=()):
+    """The fewest pieces of page names that cover the burst and that normal visitors do not ask for, or get no good answer on."""
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE piece AS SELECT p.how AS how, p.text AS text, sum(n) AS n FROM ({PIECES})
+        WHERE p.text <> '' AND (p.how = 'is' OR NOT contains(p.text, '*')) GROUP BY ALL ORDER BY n DESC, how, text LIMIT 60""")
+    fam, vals = Rule(ua=ua).sql(family=True)
+    match = "CASE how " + " ".join(f"WHEN '{how}' THEN {sql.format('x.tmpl', 'text')}" for how, sql in MATCH.items()) + " END"
+    allowed = MAX_HIT_SHARE * con.execute("SELECT coalesce(sum(n), 0) FROM hist WHERE NOT good_bot").fetchone()[0]
+    where, where_vals = ("WHERE NOT regexp_matches(tmpl, ?)", [inside_sections(outside)]) if outside else ("", [])
+    # A browser or crawler name comes back next week, so good answers to anyone count against the piece, not only that name's requests.
+    hits = {(how, text): n for how, text, n in con.execute(f"""SELECT how, text, {'sum(x.good)' if only_good else 'greatest(sum(x.n), sum(x.good))'} FROM piece JOIN (
+        SELECT tmpl, coalesce(sum(n) FILTER ({fam}), 0) AS n, coalesce(sum(n - bad) FILTER (NOT good_bot), 0) AS good FROM hist {where} GROUP BY tmpl) x ON {match} GROUP BY ALL""", vals + where_vals).fetchall()}
+    covers: dict = {}
+    for how, text, tmpl, n in con.execute(f"SELECT how, text, x.tmpl, x.n FROM piece JOIN pages x ON {match}").fetchall():
+        covers.setdefault((how, text), {})[tmpl] = n
+    found: list = []
+    left, done, spent = dict(covers), 0, 0
+    while left and len(found) < MAX_PATHS and done < MIN_COVER * total:
+        # Many requests for few normal hits first; on a tie the shorter kind of piece, then the text, so a run can be repeated.
+        best = max(left, key=lambda p: (hits.get(p, 0) == 0, sum(left[p].values()), p[0] != "is", -len(p[1]), p))
+        got = left.pop(best)
+        if not got:
+            break
+        if spent + hits.get(best, 0) > allowed:
+            continue
+        found.append(best)
+        done += sum(got.values())
+        spent += hits.get(best, 0)
+        left = {p: {t: n for t, n in pages.items() if t not in got} for p, pages in left.items()}
+    return tuple(sorted(found)) if done >= MIN_COVER * total else ()
+
+
+def in_use(con, rule):
+    """Whether visitors got a good answer on these pages in the past week."""
+    cond, vals = rule.sql(family=True)
+    good, every = con.execute(f"SELECT coalesce(sum(n - bad) FILTER ({cond}), 0), coalesce(sum(n), 0) FROM hist WHERE NOT good_bot", vals).fetchone()
+    return good > MAX_HIT_SHARE * every
+
+
+def shared_name(con, ua):
+    return con.execute(f"SELECT {SHARED_NAME.format('x')} FROM (SELECT ?::VARCHAR AS x)", [ua]).fetchone()[0]
+
+
+def known_name(con, ua):
+    return con.execute(f"SELECT count(*) > 0 FROM hist WHERE fam = (SELECT {family_sql('x')} FROM (SELECT ?::VARCHAR AS x))", [ua]).fetchone()[0]
+
+
+@cache
+def known_names():
+    return tuple(files("awaf").joinpath("sensitive_names.txt").read_text(encoding="utf-8").split("\n")[:-1])
+
+
+def weekly(con):
+    return int(con.execute("SELECT coalesce(sum(n), 0) FROM hist WHERE NOT good_bot").fetchone()[0])
+
+
+def quiet_names(con, base, events):
+    """The well-known sensitive names this site can do without, and how many requests of its readers they would still have met in the past week."""
+    if "names" not in base:
+        day = base["day"]
+        rows = con.execute(f"""WITH e AS (SELECT * FROM {events} e WHERE ts >= ? AND ts < ? AND {NOT_APART}),
+            ask AS (SELECT lower(path) AS page, client, count(*) AS n, bool_or(good_bot OR {GOOD}) AS needed FROM e WHERE regexp_matches(lower(path), ?) GROUP BY ALL),
+            readers AS (SELECT client FROM e WHERE {GOOD} AND client IN (SELECT client FROM ask) GROUP BY client HAVING count(DISTINCT tmpl) >= {READER})
+            SELECT page, bool_or(needed) OR count(r.client) >= 3, coalesce(sum(n) FILTER (r.client IS NOT NULL), 0) FROM ask LEFT JOIN readers r USING (client) GROUP BY page""",
+            [day - timedelta(days=7), day, Rule(listed=known_names()).sql()[1][0]]).fetchall()
+        kept = [w for w in known_names() if not any(w in page for page, needed, _ in rows if needed)]
+        hits = sum(n for page, _, n in rows if any(w in page for w in kept))
+        if hits > MAX_HIT_SHARE * weekly(con):
+            kept, hits = [w for w in kept if not any(w in page for page, _, n in rows if n)], 0
+        base["names"] = tuple(kept), hits
+    return base["names"]
+
+
+def names_rule(con, base, events, fits=None):
+    """One rule for the whole list: attackers change which file they try, and readers ask for none of them."""
+    kept, hits = quiet_names(con, base, events)
+    rule = Rule(listed=kept)
+    if not kept or (fits is not None and not fits(rule)):
+        return None, None
+    cond, vals = rule.sql()
+    cover = con.execute(f"SELECT coalesce(avg({cond}::INT), 0) FROM suspects", vals).fetchone()[0]
+    rep = Replay(base["days"], weekly(con), hits, 0, cover)
+    return (rule, rep) if rep.passed and cover >= HALF else (None, None)
+
+
+def candidates(con, total):
+    parts: list[dict] = []
     for col in ("ua", "method"):
         v, n = con.execute(f"SELECT {col}, count(*) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
-        if n >= MIN_COVER * total:
+        if v is not None and n >= MIN_COVER * total:
             parts.append({col: v})
     top, run = [], 0
-    for t, n in con.execute(f"SELECT tmpl, count(*) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {MAX_PATHS}").fetchall():
+    for t, n in con.execute(f"SELECT tmpl, n FROM pages ORDER BY 2 DESC, 1 LIMIT {MAX_PATHS}").fetchall():
         top.append(t)
         run += n
         if run >= MIN_COVER * total:
             parts.append({"paths": tuple(top)})
             break
-    row = con.execute("SELECT '/' || split_part(tmpl, '/', 2) || '/', count(*), count(DISTINCT tmpl) FROM suspects WHERE length(tmpl) - length(replace(tmpl, '/', '')) >= 2 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
+    row = con.execute("SELECT '/' || split_part(tmpl, '/', 2) || '/', sum(n), count(*) FROM pages WHERE length(tmpl) - length(replace(tmpl, '/', '')) >= 2 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
     if row and row[1] >= MIN_COVER * total and row[2] > 1:
         parts.append({"prefix": row[0]})
-    ja4, n, broken, newer = con.execute(f"SELECT ja4, count(*), (SELECT avg((unseen OR status >= 400)::INT) FROM suspects), (SELECT {newer_sql('mode(ua)')} FROM suspects) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
+    ja4, n, broken, newer = con.execute(f"SELECT ja4, count(*), (SELECT avg((unseen OR coalesce(status >= 400, FALSE))::INT) FROM suspects), (SELECT {newer_sql('mode(ua)')} FROM suspects) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
     if ja4 is not None and n >= MIN_COVER * total and not newer:
         parts.append({"ja4": ja4})
     asn, n = con.execute("SELECT asn, count(*) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
-    if asn and n >= MIN_COVER * total and con.execute("SELECT coalesce(avg((asn IS NOT NULL)::INT), 0) FROM hist").fetchone()[0] >= MIN_ASN_SHARE:
+    if asn and n >= MIN_COVER * total and con.execute("SELECT coalesce(sum(n) FILTER (asn IS NOT NULL) / sum(n), 0) FROM hist").fetchone()[0] >= MIN_ASN_SHARE:
         parts.append({"asn": asn})
+    ua = next((p["ua"] for p in parts if "ua" in p), None)
+    shared = ua is None or shared_name(con, ua)
+    if len(top) > 3:
+        parts += [{"parts": p} for p in dict.fromkeys((pieces(con, total), pieces(con, total, ua) if ua else ())) if p]
     out = []
+    visitors = con.execute("SELECT count(DISTINCT client) FROM suspects").fetchone()[0]
+    pages = {"paths", "prefix", "parts"}
+    # A browser or crawler name comes back next week, so it may only be stopped on pages this site does not have.
+    used = [p for p in parts if pages & set(p) and in_use(con, Rule(**p))]
+    # Many visitors with one request each and a name this site never saw are one tool spread over many addresses.
+    swarm = visitors >= SWARM and total < 2 * visitors and not shared and not known_name(con, ua)
+    few = broken < MIN_BROKEN and total < 10 * visitors and not swarm
     for k in range(1, len(parts) + 1):
         for combo in combinations(parts, k):
+            keys = [a for d in combo for a in d]
             merged = {a: b for d in combo for a, b in d.items()}
-            if not ("paths" in merged and "prefix" in merged) and set(merged) != {"method"} and (broken >= MIN_BROKEN or not set(merged) <= {"ja4", "asn", "method"}):
+            if len(pages & set(merged)) > 1 or len(keys) != len(merged) or set(merged) == {"method"}:
+                continue
+            if "ua" in merged and "ja4" not in merged and shared and (not pages & set(merged) or any(p in used for p in combo)):
+                continue
+            if few and "ja4" not in merged and (set(merged) <= {"ua", "method"} or any(p in used for p in combo)):
+                continue
+            if broken >= MIN_BROKEN or not set(merged) <= {"ja4", "asn", "method"}:
                 out.append(Rule(**merged))
     return out
 
@@ -109,35 +287,142 @@ def candidates(con, window, keys):
 def replay(con, rules, days, handled=()):
     skip, skip_vals = "FALSE", []
     if handled:
-        sqls = [h.sql() for h in handled]
+        sqls = [h.sql(grouped=True) for h in handled]
         skip = "(" + " OR ".join(s for s, _ in sqls) + ")"
         skip_vals = [v for _, vs in sqls for v in vs]
     cols, vals, cover_cols, cover_vals = [], [], [], []
     for r in rules:
         s, v = r.sql()
         wide, wv = r.sql(family=True)
-        cols.append(f"count(*) FILTER (NOT good_bot AND {wide}), count(*) FILTER (good_bot AND {s})")
+        cols.append(f"coalesce(sum(n) FILTER (NOT good_bot AND {wide}), 0), coalesce(sum(n) FILTER (good_bot AND {s}), 0)")
         vals += wv + v
         cover_cols.append(f"avg({s}::INT)")
         cover_vals += v
-    row = con.execute(f"SELECT count(*) FILTER (NOT good_bot), {', '.join(cols)} FROM hist WHERE NOT {skip}", vals + skip_vals).fetchone()
+    row = con.execute(f"SELECT coalesce(sum(n) FILTER (NOT good_bot), 0), {', '.join(cols)} FROM hist WHERE NOT {skip}", vals + skip_vals).fetchone()
     cov = con.execute(f"SELECT {', '.join(cover_cols)} FROM suspects", cover_vals).fetchone()
-    return [Replay(days, row[0], row[1 + 2 * i], row[2 + 2 * i], cov[i]) for i in range(len(rules))]
+    return [Replay(days, int(row[0]), int(row[1 + 2 * i]), int(row[2 + 2 * i]), cov[i]) for i in range(len(rules))]
 
 
 def page_harm(con, rule):
     s, v = rule.sql(family=True)
-    return con.execute(f"SELECT coalesce(max(share), 0) FROM (SELECT avg({s}::INT) AS share FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING count(*) >= 50)", v).fetchone()[0]
+    return float(con.execute(f"SELECT coalesce(max(share), 0) FROM (SELECT coalesce(sum(n) FILTER ({s}), 0) / sum(n) AS share FROM hist WHERE NOT good_bot GROUP BY tmpl, method HAVING sum(n) >= 50)", v).fetchone()[0])
 
 
 def draft(con, flag, days, handled=(), fits=None):
-    rules = [r for r in candidates(con, flag.window, flag.keys) if fits is None or fits(r)]
+    total = suspects(con, flag)
+    rules = [r for r in candidates(con, total) if fits is None or fits(r)]
+    if weekly(con) < QUIET:
+        # A quiet week shows too little of what visitors ask for to trust page names alone.
+        rules = [r for r in rules if r.ja4 is not None or r.asn is not None or (r.ua is not None and not shared_name(con, r.ua))]
     if not rules:
         return None, None
-    tests = [t for t in zip(rules, replay(con, rules, days, handled)) if t[1].covers >= MIN_COVER]
-    good = sorted((t for t in tests if t[1].passed), key=lambda t: (t[0].size(), t[1].normal_hits, -t[1].covers))
+    tests = [t for t in zip(rules, replay(con, rules, days, handled), strict=True) if t[1].covers >= MIN_COVER]
+    good = sorted((t for t in tests if t[1].passed), key=lambda t: (t[1].normal_hits > 0, t[0].size(), t[1].normal_hits, -t[1].covers))
     if good:
         rule, rep = good[0]
         rep.worst_page_share = page_harm(con, rule)
         return rule, rep
     return None, min((t[1] for t in tests), key=lambda r: r.normal_hits, default=None)
+
+
+SECTION = "CASE WHEN regexp_matches(tmpl, '^/[^/*]+/') THEN regexp_extract(tmpl, '^/[^/*]+/') ELSE regexp_extract(tmpl, '^/[^*]*') END"
+
+
+def sections(con):
+    """The parts of the site where visitors get good answers, the busiest first."""
+    return tuple(s for (s,) in con.execute(f"""SELECT {SECTION} AS s FROM hist JOIN b_page USING (tmpl) WHERE NOT good_bot GROUP BY s
+        HAVING length(s) > 1 AND sum(bad) < sum(n) ORDER BY sum(n) DESC, s LIMIT {SECTIONS}""").fetchall())
+
+
+def counted(limit, table, family=False):
+    cond, vals = limit.sql(family)
+    return f"SELECT client, count(*) OVER (PARTITION BY client ORDER BY ts RANGE BETWEEN INTERVAL {limit.minutes} MINUTE PRECEDING AND CURRENT ROW) AS k FROM {table} WHERE {cond}", vals
+
+
+def handled(advice):
+    """Which rows of `suspects` a rule matches, or come from a visitor that a limit would stop."""
+    if isinstance(advice, Rule):
+        return advice.sql()
+    rows, vals = counted(advice, "suspects")
+    return f"client IN (SELECT client FROM ({rows}) WHERE k > ?)", [*vals, advice.most]
+
+
+def scopes(con, total, quiet):
+    """What a limit could count, the widest first."""
+    known = sections(con)
+    out = [Limit(0, outside=known)] if known else []
+    for outside in ((known, ()) if known else ((),)):
+        if p := pieces(con, total, only_good=True, outside=outside):
+            out.append(Limit(0, on=Rule(parts=p), outside=outside))
+    top = con.execute("SELECT tmpl, method, count(*) FROM suspects GROUP BY ALL ORDER BY 3 DESC, 1, 2 LIMIT 3").fetchall()
+    if len({m for _, m, _ in top}) == 1 and sum(n for *_, n in top) >= MIN_COVER * total:
+        out.append(Limit(0, on=Rule(method=top[0][1], paths=tuple(t for t, *_ in top))))
+    ua, n = con.execute("SELECT ua, count(*) FROM suspects GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1").fetchone()
+    named = [changed(x, on=changed(x.on, ua=ua)) for x in out] if ua is not None and n >= MIN_COVER * total else []
+    if named and not known_name(con, ua):
+        named.insert(0, Limit(0, on=Rule(ua=ua)))
+    return named if quiet else out + named
+
+
+def slow_down(con, flag, base, events="events", fits=None):
+    """The next best step when no rule is safe: a limit per visitor that this burst goes over and last week's visitors did not."""
+    total = suspects(con, flag)
+    day = base["day"]
+    normal = weekly(con)
+    quiet = normal < QUIET
+    best = worst = None
+    ua, broken = con.execute("SELECT mode(ua), avg((unseen OR coalesce(status >= 400, FALSE))::INT) FROM suspects").fetchone()
+    least = QUIET_LEAST
+    if quiet and shared_name(con, ua):
+        # A quiet week can't show how fast people with this browser read, so only a burst that mostly failed is slowed down.
+        if broken < MIN_BROKEN:
+            return None, None
+        least = QUIET_WIDE
+    # Nobody with this name came last week, so nobody else's reading needs to be counted.
+    fresh = ua is not None and broken >= MIN_BROKEN and not known_name(con, ua)
+    for scope in scopes(con, total, quiet):
+        steps = [m for m in STEPS if (not quiet or m >= least) and (fits is None or fits(changed(scope, most=m)))]
+        rows, vals = counted(scope, "suspects")
+        got = con.execute(f"SELECT list({{'n': n, 'most': most}}) FROM (SELECT client, count(*) AS n, max(k) AS most FROM ({rows}) GROUP BY client)", vals).fetchone()[0] or []
+        share = {m: sum(g["n"] for g in got if g["most"] > m) / total for m in steps}
+        # The part above the limit is what gets stopped, so it has to be most of it.
+        useful = [m for m in steps if share[m] >= HALF and sum(max(0, g["n"] - m) for g in got) >= 0.5 * sum(g["n"] for g in got)]
+        useful.sort(key=lambda m: share[m] < MIN_COVER)
+        if not useful:
+            continue
+        # On pages people do read, the next visitor to read that many may use any browser.
+        anyone = changed(scope.on, ua=None)
+        read = not (fresh and scope.on.ua == ua) and not scope.outside and in_use(con, anyone)
+        if read and quiet and scope.on.method in (None, "GET", "HEAD"):
+            continue
+        past = changed(scope, on=anyone) if read else scope
+        named = f", {family_sql('ua')} AS fam" if past.on.ua is not None else ""
+        rows, vals = counted(past, f"(SELECT *{named} FROM {events} e WHERE ts >= ? AND ts < ? AND NOT good_bot AND {NOT_APART})", family=True)
+        over = con.execute(f"SELECT {', '.join(f'count(*) FILTER (k > {m})' for m in useful)} FROM ({rows})", [day - timedelta(days=7), day, *vals]).fetchone()
+        m, hit = next(((m, h) for m, h in zip(useful, over, strict=True) if h <= MAX_HIT_SHARE * normal), (useful[0], over[0]))
+        rep = Replay(base["days"], normal, hit, 0, share[m])
+        if not rep.passed:
+            worst = worst or rep
+        elif hit <= 0.1 * MAX_HIT_SHARE * normal and rep.covers >= MIN_COVER:
+            return changed(scope, most=m), rep
+        elif best is None or (rep.covers < MIN_COVER, hit) < (best[1].covers < MIN_COVER, best[1].normal_hits):
+            best = changed(scope, most=m), rep
+    return best or (None, worst)
+
+
+def suggest(con, flag, base, handled=(), fits=None, events="events"):
+    """The smallest safe rule, or a limit per visitor when that is safer or the only safe step."""
+    rule, rep = draft(con, flag, base["days"], handled, fits)
+    names, known = names_rule(con, base, events, fits)
+    if names and known.covers >= MIN_COVER:
+        return names, known
+    if rule and (rule.ja4 is not None or rule.asn is not None or (rule.ua is not None and not shared_name(con, rule.ua))):
+        return rule, rep
+    if rule and flag.n < MANY_EACH * flag.facts["clients"]:
+        return rule, rep
+    limit, found = slow_down(con, flag, base, events, fits)
+    if limit and (rule is None or found.normal_hits <= rep.normal_hits) and (found.covers >= MIN_COVER or not (rule or names)):
+        return limit, found
+    if names and not rule:
+        return names, known
+    return rule, rep or found

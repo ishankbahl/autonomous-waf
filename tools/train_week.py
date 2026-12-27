@@ -25,9 +25,9 @@ def tried(kind, sizes):
         at = DAY - timedelta(days=back) + timedelta(hours=5)
         rows += [(at + timedelta(seconds=i * 590 / size), f"99.9.0.{i % 60}", "tool/1", "GET", path(i), status, TOOL_TLS) for i in range(size)]
     alerts = run.run(tls_site(rows, history_days=14), DAY - timedelta(days=7), 8)
-    days = {a.flag.window.date() for a in alerts}
+    days = {a.flag.window.date(): " FLAGGED" for a in alerts} | {f.window.date(): " SEEN AGAIN" for a in alerts for f in a.again}
     first = DAY - timedelta(days=len(sizes) - 1)
-    return ", ".join(f"{size}{' FLAGGED' if (first + timedelta(days=i)).date() in days else ''}" for i, size in enumerate(sizes))
+    return ", ".join(f"{size}{days.get((first + timedelta(days=i)).date(), '')}" for i, size in enumerate(sizes))
 
 
 def main():

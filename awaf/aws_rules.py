@@ -25,9 +25,8 @@ def text(field, value, where="EXACTLY"):
 def segment(s):
     if s == "*":
         return ANY
-    if s.startswith("*."):
-        return rf"(?:{HEX}|\*)" + re.escape(s[1:])
-    return re.escape(s)
+    number = "[0-9]+" if "." in s else "[0-9]{1,3}"
+    return rf"(?:{number}|{HEX}|\*)".join(re.escape(x) for x in s.split("*"))
 
 
 def page(path, prefix=False):

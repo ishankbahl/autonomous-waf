@@ -19,7 +19,7 @@ COVERS = [*("awaf/" + n for n in ("detect.py", "rules.py", "store.py", "model.py
 
 def load(part, site, ja4=True, memory="7GB", threads=4):
     con = store.connect(memory=memory, threads=threads)
-    con.execute(f"CREATE TABLE mixed AS SELECT * FROM '{(parts.DATA / 'parts' / part / site).as_posix()}.parquet' ORDER BY ts")
+    con.execute(f"CREATE TABLE mixed AS SELECT * REPLACE ({store.template_sql('path')} AS tmpl) FROM '{(parts.DATA / 'parts' / part / site).as_posix()}.parquet' ORDER BY ts")
     # The tool only ever sees this view, which has no labels.
     con.execute("CREATE VIEW events AS SELECT * EXCLUDE (label)" + ("" if ja4 else " REPLACE (NULL::VARCHAR AS ja4)") + " FROM mixed")
     return con
@@ -32,8 +32,9 @@ def ident(flag):
 def origin(con, flag):
     """What a burst really was: the attack, scanner or normal traffic that at least half of its requests belong to."""
     cond, vals = flag.sql() if hasattr(flag, "sql") else detect.where(flag.keys)
+    since = getattr(flag, "since", None) or flag.window
     rows = con.execute(f"SELECT label, count(*) FROM mixed WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY 1",
-                       [getattr(flag, "since", flag.window), flag.window + timedelta(minutes=10), *vals]).fetchall()
+                       [since, flag.window + timedelta(minutes=10), *vals]).fetchall()
     total = sum(n for _, n in rows)
     real = sum(n for label, n in rows if label in ("scanner", "probe"))
     label, n = max(((label, n) for label, n in rows if label not in (None, "scanner", "probe")), key=lambda x: x[1], default=(None, 0))
@@ -91,16 +92,18 @@ def ours(part, site, camps, ja4, params):
             # An older rule still counts, but a rule made for something else after the attack began does not.
             chain = (seen[ident(a.flag)] or "").split("/")[0]
             got = {x: n for x, n in done[key].items() if x.split("/")[0] == chain or a.at <= start[x]}
-        rows.append({"at": str(a.at), "kind": a.flag.kind, "keys": {k: str(v) for k, v in a.flag.keys.items()}, "n": a.flag.n, "score": round(a.flag.score, 2),
+        rows.append({"at": str(a.at), "kind": a.flag.kind, "keys": {k: str(v) for k, v in a.flag.keys.items()}, "n": a.flag.n, "score": round(a.flag.score, 2), "facts": a.flag.facts,
                      "first": round(model.first(a.flag), 3), "ids": [str(ident(f)) for f in flags], "origins": [seen[ident(f)] for f in flags],
-                     "rule": a.rule.as_dict() if a.rule else None, "limit": str(a.limit) if getattr(a, "limit", None) else None, "covers": got})
+                     "rule": a.rule.as_dict() if a.rule else None, "limit": str(a.limit) if getattr(a, "limit", None) else None, "covers": got, "small": getattr(a, "small", False)})
+    told = [r["origins"][0] for r in rows if not r["small"]]
     normal, bots = con.execute("SELECT count(*) FILTER (NOT good_bot), count(*) FILTER (good_bot) FROM mixed WHERE label IS NULL AND ts >= ? AND ts < ?", [begin, end]).fetchone()
     hit, bots_hit = con.execute("SELECT count(DISTINCT rid) FILTER (NOT good_bot), count(DISTINCT rid) FILTER (good_bot) FROM hits WHERE label IS NULL").fetchone()
     stopped = dict(con.execute(f"SELECT label, count(DISTINCT rid) FROM hits WHERE {simple.ATTACK} GROUP BY 1").fetchall())
     caught = sorted({x for r in rows for x, n in r["covers"].items() if n >= HALF * size[x]})
     return {"site": site, "days": (end - begin).days, "requests": normal, "hit": hit, "bots": bots, "bots_hit": bots_hit, "alerts": rows, "caught": caught,
-            "alerted": sorted({r["origins"][0] for r in rows} & set(size)), "stopped": {x: stopped.get(x, 0) / n for x, n in size.items()},
-            "false_alarms": sum(r["origins"][0] is None for r in rows), "scanner_alerts": sum(r["origins"][0] == "scanner" for r in rows), "seconds": round(time.time() - began)}
+            "alerted": sorted(set(told) & set(size)), "stopped": {x: stopped.get(x, 0) / n for x, n in size.items()},
+            "false_alarms": told.count(None), "scanner_alerts": told.count("scanner"), "small": len(rows) - len(told), "small_normal": sum(r["small"] and r["origins"][0] is None for r in rows),
+            "seconds": round(time.time() - began)}
 
 
 def simple_site(part, site, one_setting):
@@ -217,7 +220,7 @@ def spread_out(camps, mine):
 
 
 def site_rows(mine):
-    keep = ("site", "requests", "hit", "days", "false_alarms", "scanner_alerts", "bots", "bots_hit")
+    keep = ("site", "requests", "hit", "days", "false_alarms", "scanner_alerts", "small", "small_normal", "bots", "bots_hit")
     return [{k: m[k] for k in keep} for m in mine]
 
 
@@ -229,7 +232,7 @@ def show(rows, sites):
     print(f"tools {len(rows)}: ours {sum(r['ours'] for r in rows) / len(rows):.3f}, best simple {mean[best]:.3f} ({best}), difference {gap:+.3f} ({low:+.3f} to {high:+.3f})")
     print("  requests stopped from the moment it reacts, each tool once:", ", ".join(f"{n} {sum(r['stopped'][n] for r in rows) / len(rows):.3f}" for n in ("ours", best)))
     for s in sites:
-        print(f"  {s['site']:9} normal hit {s['hit']:6} of {s['requests']:9} = {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day, "
+        print(f"  {s['site']:9} normal hit {s['hit']:6} of {s['requests']:9} = {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day ({(s['false_alarms'] + s.get('small_normal', 0)) / s['days']:.2f} with the listed ones), "
               f"scanner alerts {s['scanner_alerts'] / s['days']:.2f} a day, known search engines hit {s['bots_hit']} of {s['bots']}")
     return best
 
@@ -256,7 +259,7 @@ def measure_stages(part, ja4=True, params=None):
     for k, v in (lines | others).items():
         print(f"  {k:62} {v['count']:3} of {v['of']}")
     for s in site_rows(mine):
-        print(f"  {s['site']:9} normal hit {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day")
+        print(f"  {s['site']:9} normal hit {s['hit'] / s['requests']:.4%}, false alarms {s['false_alarms'] / s['days']:.2f} a day ({(s['false_alarms'] + s.get('small_normal', 0)) / s['days']:.2f} with the listed ones)")
     return {"stages": lines, "stages_other": others, "stages_sites": site_rows(mine)}, mine
 
 

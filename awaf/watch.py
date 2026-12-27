@@ -103,7 +103,7 @@ def unpack(text):
     flag = unpack_flag(x["flag"])
     rule = rules.Rule(**(x["rule"] | {"paths": tuple(x["rule"]["paths"])})) if x["rule"] else None
     replay = rules.Replay(**x["replay"]) if x["replay"] else None
-    alert = run.Alert(flag.window + TEN, flag, rule, replay, x["history_days"], [unpack_flag(f) for f in x["again"]], None, x["held"])
+    alert = run.Alert(flag.window + TEN, flag, rule, replay, x["history_days"], again=[unpack_flag(f) for f in x["again"]], held=x["held"])
     return {k: x[k] for k in SAME} | {"alert": alert}
 
 

@@ -29,12 +29,12 @@ def good_bot_sql():
     return "(" + " OR ".join(parts) + ")"
 
 
-# Record numbers and hashes become * so that /Record/1 and /Record/2 count as one page.
+# Numbers and hashes become * so that /Record/1 and /Record/2, or photo-1.jpg and photo-2.jpg, count as one page.
 def template_sql(path):
     return f"""array_to_string(list_transform(string_split({path}, '/'), lambda s: CASE
         WHEN regexp_full_match(s, '[0-9]+|[0-9a-fA-F]{{16,}}') THEN '*'
         WHEN NOT contains(s, '.') AND length(regexp_replace(s, '[^0-9]', '', 'g')) >= 4 THEN '*'
-        ELSE regexp_replace(s, '^[0-9a-fA-F]{{16,}}\\.', '*.') END), '/')"""
+        ELSE regexp_replace(regexp_replace(s, '[0-9a-fA-F]{{16,}}', '*', 'g'), '[0-9]+', '*', 'g') END), '/')"""
 
 
 # Browsers update themselves and phones differ by model, so "Chrome 65 on this phone" counts as the same browser as "Chrome 64 on that one".
