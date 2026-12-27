@@ -265,6 +265,101 @@ def test_a_short_run_of_random_broken_files_finds_nothing_wrong(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+# Traces: AWAF-BROKEN-FILES, AWAF-WATCH
+def test_watch_leaves_nothing_behind_when_every_new_file_is_damaged(tmp_path):
+    write(tmp_path / "logs", visits(days=5))
+    until = START + timedelta(days=5)
+    kept.begin(aws_logs.load(tmp_path / "logs", str(tmp_path / "kept.duckdb"), until=until), until, until, []).con.close()
+    held = kept.reopen(tmp_path / "kept.duckdb", tmp_path)
+    tables = "SELECT table_name FROM duckdb_tables() ORDER BY 1"
+    before = held.con.execute(tables).fetchall()
+    (tmp_path / "new").mkdir()
+    (tmp_path / "new/torn.gz").write_bytes(gzip.compress(LINE)[:-9])
+    assert held.add(tmp_path / "new", until.date()) == [str(tmp_path / "new/torn.gz")]
+    assert held.con.execute(tables).fetchall() == before
+
+
+# Traces: AWAF-BROKEN-FILES
+@pytest.mark.parametrize("line", [aws.waf, lambda row: HEAD + aws.cloudfront_tsv(row), aws.cloudfront_json, aws.alb], ids=["waf", "cloudfront", "cloudfront_json", "alb"])
+def test_brackets_and_stars_in_a_name_never_make_the_tool_read_another_file(tmp_path, line):
+    names = ["log[1-9]", "log5", "[!x]og5", "in [ab]/log5", "in a/log5", "in [ab]/log[1-9]", *(["log*", "log?", "in */log5", "**"] if sys.platform != "win32" else [])]
+    wanted = {}
+    for i, name in enumerate(names):
+        file = tmp_path / name
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(line(ROW | {"ip": f"10.9.9.{i}"}) + "\n", encoding="utf-8")
+        wanted[f"10.9.9.{i}"] = 1
+    con, found = duckdb.connect(), aws_logs.sort_files(tmp_path)
+    if "waf" in found:
+        aws_logs.read_waf(con, found["waf"], table="got")
+    else:
+        aws_logs.read_access(con, found, "got")
+    assert dict(con.execute("SELECT ip, count(*) FROM got GROUP BY 1").fetchall()) == wanted
+
+
+# Traces: AWAF-BROKEN-FILES, AWAF-WATCH
+@pytest.mark.parametrize("relative", [True, False])
+@pytest.mark.parametrize("name", ["logs [prod]", "same [xy]", "it's [a]", *(["w*", "w?"] if sys.platform != "win32" else [])])
+def test_a_folder_with_brackets_in_its_own_name_is_read_and_no_folder_beside_it(tmp_path, monkeypatch, name, relative):
+    rows, until = visits(days=5), START + timedelta(days=5)
+    for beside in ("same x", "it's a", "ww"):
+        write(tmp_path / beside, rows[:50])
+    monkeypatch.chdir(tmp_path)
+    top = pathlib.Path(name) if relative else tmp_path / name
+    write(top / "logs", rows)
+    # DuckDB itself cannot keep a database in a folder with a question mark in its name.
+    data = (tmp_path if "?" in name else top) / "kept.duckdb"
+    kept.begin(aws_logs.load(top / "logs", str(data), until=until), until, until, []).con.close()
+    held = kept.reopen(data, top)
+    write(top / "new", [ROW | {"i": 10**6, "ts": until + timedelta(minutes=1)}], shape=None)
+    assert held.add(top / "new", until.date()) == [] and held.get("read") == 1
+    for other in ("same x", "it's a", "ww"):
+        file = next(p for p in (tmp_path / other).rglob("*") if p.is_file())
+        with pytest.raises(duckdb.PermissionException):
+            held.con.execute("SELECT * FROM read_text(?)", [str(file)])
+    held.con.close()
+    assert aws_logs.load(top / "logs").facts["requests"] == len(rows)
+
+
+# Traces: AWAF-BROKEN-FILES
+def test_a_damaged_file_with_brackets_in_its_name_is_the_one_that_is_named(tmp_path):
+    good, bad = tmp_path / "log5", tmp_path / "log[1-9]"
+    good.write_bytes(LINE + b"\n")
+    row = json.loads(LINE)
+    row["httpRequest"]["uri"] = "/" + "a" * 17_000_000
+    bad.write_text(json.dumps(row), encoding="utf-8")
+    assert aws_logs.broken(duckdb.connect(), {"waf": [str(good), str(bad)]}) == [str(bad)]
+
+
+# Traces: AWAF-BROKEN-FILES
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow a backslash in a file name")
+def test_a_name_that_cannot_be_opened_exactly_is_refused_and_no_other_file_is_read(tmp_path):
+    for name in ("\\x", "log5", "log[1-9]"):
+        (tmp_path / name).write_bytes(LINE + b"\n")
+    assert aws_logs.broken(duckdb.connect(), aws_logs.sort_files(tmp_path)) == [str(tmp_path / "log[1-9]")]
+
+
+# Traces: AWAF-BROKEN-FILES
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow a backslash in a file name")
+def test_the_random_run_looks_again_at_a_file_once_the_file_that_blocked_it_is_gone(tmp_path):
+    code = f"""import sys; sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tools')!r}]
+import broken_files, gzip
+broken_files.first_time()
+files = [("waf", [], chr(92) + "x", gzip.compress({LINE!r})[:-9]), ("waf", [], "log[1-9]", {LINE!r})]
+broken_files.broken_file = lambda rng, i: files[i]
+print(broken_files.batch((1, 0, 2, False))[1])"""
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=300)
+    assert done.stdout == "[]\n", done.stdout[-2000:] + done.stderr[-2000:]
+
+
+# Traces: AWAF-BROKEN-FILES
+@pytest.mark.parametrize("deep", [1500, 3000, 9000, 200_000])
+def test_the_random_run_leaves_a_very_deep_line_as_it_is_on_every_system(tmp_path, deep):
+    code = f"import sys, random; sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tools')!r}]\nimport broken_files\nline = '{{\"a\":' + '[' * {deep} + ']' * {deep} + '}}'\nprint(all(broken_files.damage_json(random.Random(n), line) == line for n in range(30)))"
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=300)
+    assert done.stdout == "True\n", done.stdout[-2000:] + done.stderr[-2000:]
+
+
 FAULTS = {
     "text that is not escaped in the report": ("report.escape = str", "report: "),
     "a damaged file that is not named": ("aws_logs.broken = lambda con, found: []", "InvalidInputException"),
