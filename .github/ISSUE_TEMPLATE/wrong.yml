@@ -1,0 +1,27 @@
+name: A wrong alarm, or a missed attack
+description: awaf called normal visitors an attack, or missed a real one
+labels: [detection]
+body:
+  - type: markdown
+    attributes:
+      value: Describe it in your own words. Please don't paste log lines or addresses. This page is public.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Which one?
+      options: [It called normal visitors an attack, It missed an attack, It suggested a rule that would hit normal visitors]
+    validations:
+      required: true
+  - type: textarea
+    id: traffic
+    attributes:
+      label: What was the traffic?
+      description: For example, a partner's tool asking for one page 4,000 times in ten minutes, all answered 200.
+    validations:
+      required: true
+  - type: textarea
+    id: site
+    attributes:
+      label: What kind of site is it, and about how many requests a day?
+    validations:
+      required: true
