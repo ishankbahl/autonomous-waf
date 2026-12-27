@@ -12,7 +12,7 @@ import pytest
 from conftest import BROWSER_TLS, CHROME, TOOL_TLS, WORDS, once_for_all_workers
 from fake_aws import ACCESS_BUCKET, FIREWALL_BUCKET, FakeAws
 
-from awaf import aws_logs, aws_setup, cli, places, rules, run, watch
+from awaf import aws_logs, aws_setup, cli, detect, places, rules, run, watch
 from awaf.messages import Stop
 from awaf.review import Verdict
 from bench import aws_files
@@ -686,6 +686,15 @@ def test_state_saved_by_version_0_2_0_still_loads(live):
     live.open()
     live.to(TODAY + timedelta(hours=6))
     assert len(live.told("burst")) == 2 and "scanner/1.0" in (live.out / "report.html").read_text("utf-8")
+
+
+# Traces: AWAF-RESTART, AWAF-ONE-ALERT
+def test_the_rule_that_was_turned_down_is_kept_over_a_restart():
+    flag, rule = detect.Flag(TODAY, "client", {"client": "99.9.0.1"}, 1.0, 60, {}), rules.Rule(prefix="/forms/", parts=(("ends", ".php"),))
+    for refused in (rule, None):
+        item = dict.fromkeys(watch.SAME) | {"alert": run.Alert(TODAY, flag, None, rules.Replay(7, 10, 5, 0, 1.0, refused=refused), 7.0)}
+        text = watch.pack(item)
+        assert watch.unpack(text)["alert"].replay == item["alert"].replay and ("refused" in json.loads(text)["replay"]) == bool(refused)
 
 
 # Traces: AWAF-RESTART, AWAF-STAGES-SHOWN, AWAF-LIMIT-ADVICE

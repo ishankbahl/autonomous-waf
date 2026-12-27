@@ -212,9 +212,9 @@ A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be tra
 
 **What stops it:** at most 6 attack messages go out in an hour. The rest are counted in one line, and all of them are in the report. The most suspicious go first. After 50 AI checks in a day, bursts are still sent, marked "not confirmed".
 
-**Checked by:** AWAF-ALERT, AWAF-CONFIRM, AWAF-WAIT-FOR-CODES, AWAF-RANK, `test_no_more_than_six_burst_messages_an_hour`, `test_after_the_daily_limit_of_ai_checks_bursts_go_out_unconfirmed`, `test_a_told_burst_hides_a_later_one_only_while_it_is_not_much_bigger`.
+**Checked by:** AWAF-ALERT, AWAF-CONFIRM, AWAF-WAIT-FOR-CODES, AWAF-RANK, `test_no_more_than_six_burst_messages_an_hour`, `test_after_the_daily_limit_of_ai_checks_bursts_go_out_unconfirmed`, `test_a_told_burst_hides_a_later_one_only_while_it_is_not_much_bigger`, `test_one_attack_whose_rule_is_turned_down_is_not_an_alert_for_each_visitor`.
 
-**Not covered:** the seventh attack in an hour gets no message of its own. After a message, a burst of the same kind in the next days is told only if it is more than 5 times bigger. When awaf says "and more", open the report.
+**Not covered:** the seventh attack in an hour gets no message of its own. Nor does an attacker who asks for the same pages in the same minutes as another one, when a rule for these pages isn't safe. The report counts the two together. After a message, a burst of the same kind in the next days is told only if it is more than 5 times bigger. When awaf says "and more", open the report.
 
 ### Copying your pages
 

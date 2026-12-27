@@ -151,6 +151,8 @@ class Replay:
     burst_days: int = 0
     # Good answers it would have hit on pages with too little use to judge: for a rule, by hardly anyone but visitors who look like the burst.
     own_hits: int = 0
+    # The rule this is about, when it was turned down.
+    refused: Rule | None = None
 
     @property
     def share(self):
@@ -453,7 +455,10 @@ def draft(con, flag, base, handled=(), fits=None, events="events", p=DEFAULTS):
             rep.worst_page_share, rep.own_hits = page_harm(con, rule, base, own)
         if rep.passed:
             return rule, rep
-    return None, min((t[1] for t in tests), key=lambda r: r.normal_hits, default=None)
+    if not tests:
+        return None, None
+    rule, rep = min(tests, key=lambda t: t[1].normal_hits)
+    return None, changed(rep, refused=rule)
 
 
 SECTION = "CASE WHEN regexp_matches(tmpl, '^/[^/*]+/') THEN regexp_extract(tmpl, '^/[^/*]+/') ELSE regexp_extract(tmpl, '^/[^*]*') END"

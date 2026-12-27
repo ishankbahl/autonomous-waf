@@ -122,6 +122,8 @@ def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
     if advice:
         # The same advice twice in a day is one alert, even when it stops only a part of the burst.
         earlier = next((a for a in reversed(drafted) if a.advice == advice and f.window - a.flag.window <= REPEAT_QUIET), None)
+    elif not earlier and rep and rep.refused:
+        earlier = next((a for a in alerts_that_count if turned_down_too(a, f, rep.refused)), None)
     if earlier and any(covers(a, f, bigger) for a in alerts if a is earlier or a.older is earlier):
         earlier.again.append(f)
         return None
@@ -184,6 +186,13 @@ def going_on(con, flag, alerts, drafted, events):
     # Usual forms to the page are in the table too, but are no part of the burst.
     share = told / (min(left, flag.n) if second else flag.n)
     return near[each.index(max(each))][0] if share >= 0.5 else None, share
+
+
+# Whether the alert is about the same attack at the same time, by the rule that was not safe for either of them.
+def turned_down_too(alert, flag, rule):
+    if alert.advice or not alert.replay or alert.replay.refused != rule or alert.small and flag.n >= SMALL:
+        return False
+    return any((g.since or g.window) <= flag.window and g.window >= (flag.since or flag.window) - detect.TEN for g in (alert.flag, *alert.again))
 
 
 # An alert without advice for the same visitor or name, from the past day, or the past week for a small one. A small one never stands in for a burst worth a message.

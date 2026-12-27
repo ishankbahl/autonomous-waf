@@ -654,6 +654,7 @@ Behind Cloudflare or CloudFront, every request reaches the firewall from the pro
 - A scan over a few pages, by many addresses, is one alert when one rule covers it.
 - Joining alerts never replaces a rule or a limit with nothing.
 - A burst that would get word for word the same rule or limit as an alert of the past day joins that alert, also when the rule stops only a part of it.
+- When no rule is safe for a burst, awaf remembers the rule that came closest. A later burst whose closest rule is word for word the same joins that alert, when it comes in the same ten minutes or right after them. So an attack from 20 addresses isn't an alert for each of them when its rule is turned down. A burst of 50 or more requests doesn't join an alert under 50, and one that gets a rule or a limit of its own is still an alert of its own.
 - A burst under 50 requests that comes back within a week is the same alert. It never hides a far bigger one.
 - An attack whose start was too small for any safe rule or limit is tried again when it is at least twice that size and bigger than ever. When there is safe advice then, that is a new alert.
 - In live watching, an attack that goes on over many checks, or over a restart, is still one alert.

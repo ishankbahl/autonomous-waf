@@ -448,9 +448,9 @@ def test_a_rule_may_hit_one_in_ten_of_a_page_at_most(sent, others, harm, passed)
 FORMS = tuple(f"/forms/{x}" for x in "signin signup reset contact quote refund claim invite verify leave report".split())
 
 
-def busy(con, times=99):
+def busy(con, times=99, until=DAY):
     """On a busy site a hundred good answers a week are less than 0.01% of everything."""
-    con.execute("INSERT INTO events SELECT e.* FROM events e, range(?) WHERE path = '/' AND ts < ?", [times, DAY])
+    con.execute("INSERT INTO events SELECT e.* FROM events e, range(?) WHERE path = '/' AND ts < ?", [times, until])
     return con
 
 
@@ -482,6 +482,34 @@ def test_small_pages_count_together(pages, harm):
     con.execute("CREATE TABLE hist (fam VARCHAR, ua VARCHAR, method VARCHAR, tmpl VARCHAR, n INTEGER, bad INTEGER, good_bot BOOLEAN)")
     con.executemany("INSERT INTO hist VALUES (?, ?, 'GET', ?, ?, 0, FALSE)", [row for page, (hit, every) in pages.items() for row in (("sync/#", "sync/1", page, hit), ("x", "x", page, every - hit))])
     assert rules.page_harm(con, rules.Rule(ua="sync/1"))[0] == pytest.approx(harm)
+
+
+def on_forms(visitor, n, minutes=0, folder="/forms", ua=USUAL):
+    """One visitor who asks for pages next to small ones that people use."""
+    return [(DAY + 5 * HOUR + timedelta(minutes=minutes, seconds=i * 540 / n), visitor, ua, "GET", f"{folder}/{chr(97 + i % 26)}{chr(97 + i // 26)}", 404, None) for i in range(n)]
+
+
+# Traces: AWAF-ONE-ALERT
+@pytest.mark.parametrize("bursts, told", [
+    ([on_forms(f"99.9.0.{v}", 30) for v in range(20)], [30]),
+    ([on_forms(f"99.9.0.{v}", 60) for v in range(12)], [60]),
+    ([on_forms(f"99.9.0.{v}", 60, 10 * (v % 3)) for v in range(21)], [60]),
+    ([on_forms("99.9.0.1", 60), on_forms("99.9.0.2", 60, 40)], [60, 60]),
+    ([on_forms("99.9.0.1", 40), on_forms("99.9.0.2", 90, 10)], [40, 90]),
+    ([on_forms("99.9.0.1", 60), on_forms("99.9.0.2", 60, folder="/account")], [60, 60]),
+], ids=["twenty small", "twelve worth a message", "over half an hour", "half an hour later", "small, then worth a message", "on other pages"])
+def test_one_attack_whose_rule_is_turned_down_is_not_an_alert_for_each_visitor(bursts, told):
+    past = [*answered(FORMS, 10), *answered(("/account/signin",), 27)]
+    con = busy(tls_site([*past, *(r for b in bursts for r in b)], tls="NULL"), until=DAY + timedelta(days=1))
+    found = [a for a in run.run(con, DAY, 1) if a.flag.kind == "client"]
+    assert [(a.flag.n, a.advice) for a in found] == [(n, None) for n in told]
+    assert sum(1 + len(a.again) for a in found) == len(bursts)
+
+
+# Traces: AWAF-ONE-ALERT
+def test_a_burst_with_a_rule_of_its_own_is_never_lost_in_one_without():
+    con = busy(tls_site([*answered(FORMS, 10), *on_forms("99.9.0.1", 90), *on_forms("99.9.0.2", 60, ua="probe/1")], tls="NULL"), until=DAY + timedelta(days=1))
+    assert rules.Rule(ua="probe/1") in [a.rule for a in run.run(con, DAY, 1)]
 
 
 def scanner(tls=TOOL_TLS, early=0, page="/search/", known=True, before="acme-scan/1.0"):
