@@ -96,7 +96,7 @@ def test_a_quiet_site_gets_no_rule_on_page_names_alone():
     assert [a.rule for a in alerts(scan, keep=4)] == [None]
 
 
-# Traces: AWAF-LIMIT
+# Traces: AWAF-QUIET
 def test_on_a_quiet_site_only_a_name_never_seen_before_is_slowed_down():
     reading = [tls_scan(ua, None, n=590, clients=1, path=lambda i: f"/item/{i}", status=status) for ua, status in (("Mozilla/5.0 (compatible; Gather/8.7)", 404), (USUAL, 200))]
     new, usual = (alerts(scan, keep=4)[0] for scan in reading)
@@ -104,7 +104,7 @@ def test_on_a_quiet_site_only_a_name_never_seen_before_is_slowed_down():
     assert usual.advice is None
 
 
-# Traces: AWAF-LIMIT
+# Traces: AWAF-LIMIT-SAFE
 def test_a_limit_that_stops_only_part_of_a_burst_is_better_than_none():
     pages = lambda i: f"/item/{i}"
     found = alerts([*tls_scan(USUAL, None, n=300, clients=1, path=pages), *tls_scan(USUAL, None, n=150, clients=150, path=pages)])

@@ -209,7 +209,7 @@ def score_range(con, start, end, base, params=None, events="events"):
     # A new fingerprint on a new browser version is an update, and not a tool.
     con.execute("""CREATE OR REPLACE TEMP TABLE update_ja4 AS SELECT w, ja4 FROM cells c LEFT JOIN names k ON k.ua = c.ua LEFT JOIN b_newest v ON v.fam = k.fam
         WHERE ja4 IS NOT NULL GROUP BY w, ja4 HAVING sum(n) FILTER (k.major > v.major) >= 0.5 * sum(n)""")
-    # Many visitors at once with a name or fingerprint the past week never saw are one tool on many addresses.
+    # Many visitors at once with a new name or fingerprint are one tool on many addresses. A few smaller days do not make a name old.
     # Forms are sent far less often than pages are read, so a smaller jump already means guessing.
     # A browser version not seen before is compared with the rest of its family, so an update is not a spike.
     con.execute(f"""CREATE OR REPLACE TEMP TABLE strong AS
@@ -217,7 +217,7 @@ def score_range(con, start, end, base, params=None, events="events"):
         j AS (SELECT g.*, coalesce(CASE WHEN g.ua IS NOT NULL AND o.a IS NULL THEN f.peak ELSE b.peak END, 0) AS before, coalesce(b.one, 0) AS one_before,
                 CASE WHEN known.tmpl IS NOT NULL AND g.refused >= {p['fails']} AND g.refused > coalesce(r.peak, 0) AND g.refused >= {p['fails_over']} * (coalesce(r.usual, 0) + 1) THEN ln((g.refused + 1.0) / (coalesce(r.usual, 0) + 1.0)) / ln(20) END AS refusals,
                 (g.kind = 'ua' AND ff.a IS NULL AND g.clients > 3) AS newagent,
-                (g.clients >= {p['crowd_from']} AND g.n >= {p['crowd_sends']} AND ((g.kind = 'ua' AND ff.a IS NULL) OR (g.kind = 'ja4' AND b.a IS NULL AND u.ja4 IS NULL))) AS crowd
+                (g.clients >= {p['crowd_from']} AND g.n >= {p['crowd_sends']} AND ((g.kind = 'ua' AND (ff.a IS NULL OR (ff.usual = 0 AND g.n > ff.peak AND g.n >= {p['surge_from']}))) OR (g.kind = 'ja4' AND b.a IS NULL AND u.ja4 IS NULL))) AS crowd
             FROM g LEFT JOIN b_peak b ON b.kind = g.kind AND b.a = coalesce(g.ua, g.ja4, g.method, g.tmpl) AND b.b IS NOT DISTINCT FROM CASE WHEN g.kind IN ('ua', 'tmpl', 'ja4') THEN NULL ELSE g.tmpl END
             LEFT JOIN b_peak o ON o.kind = 'ua' AND o.a = g.ua
             LEFT JOIN b_peak f ON f.kind = replace(g.kind, 'ua', 'fam') AND f.a = g.fam AND f.b IS NOT DISTINCT FROM g.tmpl

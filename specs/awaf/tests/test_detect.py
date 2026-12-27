@@ -166,3 +166,10 @@ def test_refused_requests_that_grow_day_by_day_do_not_become_normal():
 # Traces: AWAF-BASELINE
 def test_a_page_that_refuses_many_requests_every_day_is_not_flagged_for_a_few_more():
     assert flags(day_by_day([1, 40], 401, CHROME.format(140), usual=30)) == []
+
+
+# Traces: AWAF-SPREAD
+def test_a_new_name_that_many_visitors_use_more_each_day_is_still_new():
+    for sizes in ([1, 11, 115], [1, 4, 18, 72], [9, 18, 36, 72]):
+        assert flags(day_by_day(sizes, 200)), sizes
+    assert flags(day_by_day([40, 40, 40, 40, 40, 40], 200)) == []

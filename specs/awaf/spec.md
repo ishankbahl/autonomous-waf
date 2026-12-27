@@ -12,6 +12,11 @@ Each 10-minute window is compared with the 7 days before that day, for the same 
 **Acceptance criteria:**
 - Traffic from the day being scored is not part of its own baseline.
 - A user agent sending its usual volume to its usual pages is not flagged.
+- What a scanner did in the past week, and every burst people were told about, stays out of the usual traffic. A tool that attacked yesterday is still unusual today.
+- Refused requests on a page people use are compared with the usual day and not with the busiest one. So guessing that grows from day to day does not become normal.
+- A page that refuses many requests every day is not flagged for a few more.
+
+Known limits: an attacker who looks like a common browser and gets answers that look fine is not flagged while forms grow to less than 3 times as many a day, or page requests to less than 20 times. Neither are refused requests that grow to less than about 1.8 times as many a day.
 
 ### AWAF-FLAG: Flag before any AI call
 **Verification:** test
@@ -23,6 +28,34 @@ A window is flagged by plain arithmetic. If nothing is flagged, no reviewer is c
 - One user agent spread over many clients, one request each, is flagged.
 - A quiet window gives no flags.
 - A new version of a browser the site already sees is compared with that browser, not treated as new.
+- One visitor who fails again and again on a few pages is flagged, even if there are too few pages for a scan.
+- A big file fetched in pieces counts as one request, so watching a film is not flagged. For the same reason a flood made only of pieces of one file is not seen.
+
+### AWAF-SPREAD: One attack from many addresses
+**Verification:** test
+
+An attack can come from hundreds of addresses, each with one or two requests. No address stands out then, but the crowd does.
+
+**Acceptance criteria:**
+- 12 or more visitors in ten minutes who share a name or a fingerprint that the site has not seen in the past week, with 30 or more requests together, are flagged as one tool.
+- A new version of a known browser on many visitors is not flagged for that, and neither is its new fingerprint.
+- A name seen on fewer than half of the past days, and never in such numbers, is still new.
+- 30 or more forms sent to one page in ten minutes are flagged when that is 3 times as many as at any time in the past week.
+- A new name on many visitors can be a rule of its own when they do what readers don't: about one request each, mostly missing or failing pages, or only forms. When they read normal pages it can be the site's own new app, so it gets no such rule.
+- A name that belongs to a browser, or that says it is a crawler, never gets such a rule.
+
+Known limits: many visitors with a common browser name who send only a few forms each, no more than the page gets on a busy day, look like normal visitors. A fingerprint that a trained attacker showed on an earlier day is not new, because real browser updates reach people over several days.
+
+### AWAF-SLOW: Guessing that stays small
+**Verification:** test
+
+**Acceptance criteria:**
+- 30 or more forms sent to one page within an hour are flagged when that is 3 times as many as in that page's busiest hour of the past week, even if no ten minutes stand out.
+- They count only from visitors for whom these forms are at least a third of all they ask for. Someone at work loads many pages between the forms.
+- Guessing that goes on for hours is one alert, also when a fast burst came first or midnight is in between.
+- It stays out of the usual traffic of the next days.
+
+Known limit: slower attacks, such as a few requests an hour for days, are mostly not seen.
 
 ### AWAF-NO-AI-RULES: AI text never reaches a rule
 **Verification:** test
@@ -186,6 +219,39 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - A rule that hits more than 0.01% of normal requests in the past 7 days is rejected.
 - A rule on a user agent is replayed against every version of that browser, so a newly released version of a common browser is rejected.
 - With under 7 days of logs, the result says how many days were used.
+- A rule counts as covering a request only if AWS would match it. A request without a browser name is not covered by a rule on a browser name.
+
+### AWAF-PIECES: Rules on pieces of page names
+**Verification:** test
+
+**Acceptance criteria:**
+- An attack that looks like a common browser can still get a rule, on the parts of page names that only the attack asks for.
+- When it asks for the same pages as everybody else, it gets no such rule.
+
+### AWAF-NAMES: One rule for well-known sensitive names
+**Verification:** test
+
+`awaf/sensitive_names.txt` lists names that scanners look for and readers don't, such as `.git/`. Names that this site needs are taken off before the rule is tested.
+
+**Acceptance criteria:**
+- One rule holds the whole list, so it also covers the next name on the list that somebody tries.
+- Capitals are compared the way AWS does it: only A to Z.
+
+### AWAF-QUIET: Careful on a quiet site
+**Verification:** test
+
+With fewer than 30,000 requests in the past week, a test without a single hit does not show that a rule is safe.
+
+**Acceptance criteria:**
+- No rule is made of page names alone, except the listed sensitive names.
+- A visitor with a name the site never saw can get a low limit. One with a common browser name gets a limit only if most of the burst failed, and never under 100 requests.
+
+### AWAF-LIMIT-SAFE: Limits are tested like rules
+**Verification:** test
+
+**Acceptance criteria:**
+- A limit is offered only if it would have stopped at most 0.01% of the past week's normal requests.
+- A limit that stops only a part of a burst is offered when nothing better is safe, if that part is at least half.
 
 ### AWAF-HOSTILE-TEXT: Log text is data
 **Verification:** test
@@ -323,7 +389,9 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 
 **Acceptance criteria:**
 - A scan over many new pages is one alert, not one for each page.
-- Joining alerts never replaces a rule with no rule.
+- A scan next to a bigger burst is one alert too.
+- Joining alerts never replaces a rule or a limit with nothing.
+- A burst under 50 requests that comes back within a week is the same alert. It never hides a far bigger one.
 - In live watching, an attack that goes on over many checks, or over a restart, is still one alert.
 - In live watching, a later burst more than 5 times as big as the one already sent is a new alert. A report over past days lists it with the first one.
 - A burst that was not sent stands for later ones like it for a day at most, and only while they are not more than twice as big.

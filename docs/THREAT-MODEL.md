@@ -11,7 +11,7 @@ Names like `AWAF-HOSTILE-FILES` are promises in [the spec](../specs/awaf/spec.md
 If you read only one part, read this one.
 
 1. **awaf misses attacks.** It looks for sudden bursts. An attacker who stays small, or grows slowly, is not seen. On recorded attacks it had not seen before, it caught 24 of 60 (`bench/RESULT.md`). Do not use it as your only defence.
-2. **An attacker who does something every day teaches awaf that it is normal.** We measured this. See [A poisoned week](#a-poisoned-week).
+2. **An attacker who looks like your visitors and grows slowly teaches awaf that it is normal.** We measured this. See [A poisoned week](#a-poisoned-week).
 3. **An attacker who pretends to be some search engines, from the right network, is not looked at.** See [Fake crawlers](#fake-crawlers).
 4. **The saved logs are not encrypted by awaf**, and other people on the same computer may be able to read them. See [The saved data folders](#the-saved-data-folders).
 5. **One person makes awaf.** Whoever takes over that person's GitHub account can change the code. See [The code you install](#the-code-you-install).
@@ -128,20 +128,27 @@ Private text can also reach the AI. Addresses, emails, long numbers and random c
 
 **Could try:** sending the attack's own traffic in small amounts first, so that awaf learns it as normal.
 
-**What stops it:** little. A day is never compared with itself, so an attack does not hide itself on the day it starts. Fast growth is flagged on the way up.
+**What stops it:** a day is never compared with itself. Scans, and every burst that awaf told you about, stay out of the normal traffic of the next days. Refused requests on a page are compared with the usual day, and not with the busiest one. A tool's name stays new until it was there on half of the days.
 
-**Checked by:** AWAF-BASELINE, `test_same_day_traffic_is_not_in_its_own_baseline`.
+**Checked by:** AWAF-BASELINE, AWAF-SPREAD, `test_same_day_traffic_is_not_in_its_own_baseline`, `test_yesterdays_burst_does_not_make_todays_normal`, `test_refused_requests_that_grow_day_by_day_do_not_become_normal`, `test_a_new_name_that_many_visitors_use_more_each_day_is_still_new`.
 
-**Not covered:** patient attackers. We measured it on a made-up site, with one burst of ten minutes each day. The numbers are requests in that burst.
+We measured it on a made-up site, with one burst of ten minutes each day from 60 addresses. The numbers are requests in that burst. "Flagged" is a new alert. The bursts after it are added to that alert, or get a new one when they are far bigger.
 
 | What the attacker did | Sign-in page, answers look fine (200) | Sign-in page, refused (401) | Scan of old pages (404) |
 |---|---|---|---|
 | 1,152 at once | flagged | flagged | flagged |
-| 1,152, and the same again three days later | first one flagged, second not | first one flagged, second not | first one flagged, second not |
-| Ten times bigger each day: 1, 11, 115, 1,152 | flagged at 115, not at 1,152 | flagged at 11, then not again | flagged at 11, then not again |
-| Twice as big each day: 9, 18, 36 ... 1,152 | **never flagged** | flagged at 18, 72, 288 and 1,152 | flagged at 18, 72, 288 and 1,152 |
+| 1,152, and the same again three days later | flagged both times | flagged both times | flagged both times |
+| Ten times bigger each day: 1, 11, 115, 1,152 | flagged from 115 on | flagged from 115 on | flagged from 11 on |
+| Four times bigger each day: 1, 4, 18 ... 1,152 | flagged from 72 on | flagged from 72 on | flagged from 18 on |
+| Twice as big each day: 9, 18, 36 ... 1,152 | flagged from 72 on | flagged from 36 on | flagged from 18 on |
 
-So bursts that awaf told you about still count as normal later. Act on the first message, because a second one may not come. A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be trained. Use one as well. To run the measurement again: `python tools/train_week.py`.
+**Not covered:** patient attackers who look like your visitors. With the name and the fingerprint of a common browser, and answers that look fine, there is only the number of requests to go by:
+
+- Guessing that sends forms is still flagged at 115 and at 72 in the rows with ten and four times. **Twice as big each day is never flagged.**
+- Requests for pages are flagged only when they jump to 20 times as many. Smaller steps are **never flagged**, not even ten times as many each day.
+- Refused requests that grow to less than about 1.8 times as many a day are not flagged either.
+
+A fixed limit in AWS WAF (a rate-based rule) does not learn, so it cannot be trained. Use one as well. To run the measurement again: `python tools/train_week.py`, and with `--browser` or `--browser --forms` for the attacker who looks like your visitors.
 
 ### Fake crawlers
 
