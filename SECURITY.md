@@ -6,14 +6,10 @@ awaf reads text that attackers wrote, so mistakes in it matter. This page says h
 
 Please do not put the details in a public issue.
 
-GitHub has a private report form, but **it is not switched on for this project yet**. Until it is:
+Use GitHub's private form, [Report a vulnerability](https://github.com/ishankbahl/autonomous-waf/security/advisories/new). If GitHub says the page can't be found, the form isn't switched on yet. Then:
 
 1. Open a [normal issue](https://github.com/ishankbahl/autonomous-waf/issues/new) that says only: "I have a security report, please open a private place for it." No details, no example log lines.
 2. The maintainer opens a private security advisory on GitHub and adds you to it. Write the details there.
-
-When the form is on, it will be at [Report a vulnerability](https://github.com/ishankbahl/autonomous-waf/security/advisories/new), and this page will say so.
-
-Helpful in a report: the version (`awaf --version`), your system, what you did, what happened, and the smallest made-up log line that shows it. Never send real logs. They hold your visitors' addresses.
 
 ## What to expect
 

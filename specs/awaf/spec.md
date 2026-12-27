@@ -305,6 +305,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 - Two builds of the same commit, from two folders, are the same byte for byte.
 - GitHub signs the built files and the package list. The signature names this project, the workflow and the exact commit. No password or key of ours is involved.
 - A file changed by one byte, and a signature from another workflow, fail the check.
+- The page of the package has no link or picture that only works inside this project. They point at the files of that version on GitHub.
 - On Linux, Windows and Mac machines without a copy of this project, `awaf demo` runs from the built file and makes its report.
 
 **Verification (manual):** open the last run of the `package` workflow for the commit. It must be green, with the notes Package list, Signature, Demo on Linux, Demo on Windows and Demo on Mac.
