@@ -261,6 +261,7 @@ class Keeper:
                 facts = {"newest": w.kept.get("newest_firewall")}
                 if self.service.several:
                     w.kept.set(notes=w.page.logs.notes)
+                    w.put_by()
             if at:
                 problems = [p.what for p in seen.values() if p]
                 facts |= {"checked": f"{at:%Y-%m-%dT%H:%M:%S}", "problems": problems, "state": "failing" if problems else "ok"}

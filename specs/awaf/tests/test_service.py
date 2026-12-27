@@ -9,7 +9,7 @@ import duckdb
 import pytest
 from test_watch import BEGAN, FIRST, SECOND, Cloud, made  # noqa: F401 - made is a fixture
 
-from awaf import aws_setup, cli, health, kept, lock, places, service, store, told, watch
+from awaf import aws_setup, cli, detect, health, kept, lock, places, service, store, told, watch
 from awaf.messages import Stop
 
 BLOCKS = {"shop": "shop in Production", "blog": "blog in Test"}
@@ -126,6 +126,44 @@ def test_only_the_firewall_that_is_checked_has_its_saved_logs_open(office):
     office.patch.setattr(kept, "reopen", reopen)
     assert office.go(BEGAN + timedelta(minutes=20)) == 0
     assert max(most) == 1 and len(most) >= 8
+
+
+# Traces: AWAF-SEVERAL
+def test_what_is_normal_is_worked_out_once_a_day_for_each_firewall_and_not_at_every_check(office):
+    built, real, found = [], detect.build_baseline, {}
+    office.patch.setattr(detect, "build_baseline", lambda con, day, **more: built.append(day) or real(con, day, **more))
+    for words in (("--firewall", "shop"), ()):
+        shutil.rmtree(office.folder / "kept", ignore_errors=True)
+        office.ready()
+        assert office.go(FIRST + timedelta(hours=1), *words, start=BEGAN) == 0
+        found[words] = len(built), burst_lines(office.state("shop"))
+        built.clear()
+        # After a new start nothing is taken from the run before, because awaf itself may have changed.
+        office.go(FIRST + timedelta(minutes=90), *words)
+        assert len(built) == (1 if words else 2)
+        built.clear()
+    assert found[()] == (2 * found["--firewall", "shop"][0], found["--firewall", "shop"][1]) and found[()][0] == 2 and found[()][1]
+
+
+def burst_lines(path):
+    con = duckdb.connect(str(path), read_only=True)
+    try:
+        return con.execute("SELECT * FROM alerts ORDER BY n").fetchall()
+    finally:
+        con.close()
+
+
+# Traces: AWAF-SEVERAL
+def test_the_saved_picture_of_normal_traffic_goes_when_the_visits_go(office):
+    office.ready()
+    office.go(FIRST + timedelta(minutes=30))
+    k = kept.reopen(office.state("shop"), office.folder)
+    seen = "SELECT count(*) FROM duckdb_tables() WHERE schema_name = 'normal'"
+    k.forget_old(FIRST + timedelta(days=2))
+    assert k.con.execute(seen).fetchone()[0] > 5
+    k.forget_old(FIRST + timedelta(days=3))
+    assert k.con.execute(seen).fetchone()[0] == 0
+    k.con.close()
 
 
 def is_open(con):
@@ -329,7 +367,7 @@ def test_an_error_that_is_not_known_as_damage_leaves_the_file_alone_and_is_told(
     office.patch.setattr(store, "connect", connect)
     assert office.go(FIRST + timedelta(minutes=30)) == 0
     assert len(before) >= 3 and len(set(before)) == 1 and not list(path.parent.glob("*damaged*"))
-    [trouble], [fixed] = office.told("trouble"), office.told("fixed")
+    [trouble], [_] = office.told("trouble"), office.told("fixed")
     assert BLOCKS["shop"] in trouble["title"] and said.split('": ')[-1] in places.text(trouble) and "damaged" not in places.text(trouble)
     assert "was not changed" in places.text(trouble) and "tries again at the next check" in places.text(trouble)
     assert len(office.told("burst", "shop")) == 1 and len(office.told("start", "shop")) == 1

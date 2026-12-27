@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import duckdb
 
-from . import aws_logs, store
+from . import aws_logs, detect, store
 from .messages import Stop
 
 TEN = timedelta(minutes=10)
@@ -147,6 +147,27 @@ class Kept:
     def again(self, n, when):
         self.con.execute("UPDATE outbox SET tries = tries + 1, not_before = ? WHERE id = ?", [when, n])
 
+    def tables(self, where):
+        return [name for name, in self.con.execute(f"SELECT table_name FROM duckdb_tables() WHERE {where} AND regexp_full_match(table_name, 'names|[bd]_[a-z0-9_]+')").fetchall()]
+
+    # What detect.build_baseline works out is in temporary tables, and those are gone when the database is closed.
+    def put_by(self, day, made):
+        def work():
+            self.con.execute("DROP SCHEMA IF EXISTS normal CASCADE")
+            self.con.execute("CREATE SCHEMA normal")
+            for name in self.tables("temporary"):
+                self.con.execute(f"CREATE TABLE normal.{name} AS SELECT * FROM temp.{name}")
+            self.set(normal=day, normal_made=made)
+        self.together(work)
+
+    def put_back(self, day, made):
+        if (self.time("normal"), self.time("normal_made")) != (day, made):
+            return False
+        for name in self.tables("schema_name = 'normal'"):
+            self.con.execute(f"CREATE OR REPLACE TEMP TABLE {name} AS SELECT * FROM normal.{name}")
+        self.con.execute("CREATE OR REPLACE TEMP VIEW hist AS SELECT * FROM d_hist")
+        return True
+
     def forget_old(self, now):
         def work():
             raw_from = max(midnight(now) - timedelta(days=RAW_DAYS), self.time("raw_from"))
@@ -155,6 +176,9 @@ class Kept:
             self.con.execute("DELETE FROM events WHERE ts < ?", [midnight(now) - timedelta(days=EVENT_DAYS)])
             self.con.execute("DELETE FROM loaded WHERE day < ?", [(now - timedelta(days=EVENT_DAYS)).date()])
             self.con.execute("DELETE FROM alerts WHERE w < ?", [now - timedelta(days=ITEM_DAYS)])
+            if (day := self.time("normal")) and day < midnight(now) - timedelta(days=EVENT_DAYS - detect.BASE_DAYS):
+                self.con.execute("DROP SCHEMA IF EXISTS normal CASCADE")
+                self.set(normal=None)
             self.set(raw_from=raw_from)
         self.together(work)
         self.con.execute("CHECKPOINT")

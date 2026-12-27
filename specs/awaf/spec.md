@@ -228,6 +228,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 **Acceptance criteria:**
 - Each firewall has its own normal traffic, its own saved state, its own report and its own messages. Every message names the firewall, and the account if the file gives it a name.
 - They are checked one after another, and only the one being checked is open, so the memory needed does not grow with their number.
+- What is normal is worked out as often as with one firewall: once a day, and at most once an hour when late logs change it. Between two checks it lies in the saved state, and goes when the visits it came from go. A new start works it out again.
 - A firewall that fails (sign-in ran out, no logs, damaged state) is told in a message and tried again at the next check. The others are checked as always.
 - A firewall that could not be set up at the start is set up later, when the cause is gone, and a message says so. If none could be set up, awaf stops with exit code 1 and says why for each.
 

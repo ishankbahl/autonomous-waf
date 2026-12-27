@@ -138,6 +138,7 @@ class Watcher:
         self.find_places, self.ai, self.now, self.clock, self.sleep, self.say, self.on_error = find_places, ai, now, clock, sleep, quietly(say), quietly(on_error)
         self.label, self.log, self.passed_on, self.told, self.count, self.mends = label, log or output.Log(self.say), passed_on, told, count, mends
         self.places, self.kept, self.shouted = find_places(), open_kept(), None
+        self.base_day: datetime | None = None
         self.load()
 
     def load(self):
@@ -155,7 +156,14 @@ class Watcher:
             item["alert"].older = by_number.get(item["older"])
             if item["aws"] and not (self.out / "rules" / f"{item['name']}.json").exists():
                 self.page.save_rule(item["name"], item["aws"])
-        self.number, self.base_day, self.base_made = k.get("number", 0), None, start
+        self.number = k.get("number", 0)
+        if not (self.base_day and k.put_back(self.base_day, self.base_made)):
+            self.base_day, self.base_made = None, start
+
+    # For a run that closes the database between two checks. What is normal takes minutes to work out on a busy site.
+    def put_by(self):
+        if self.base_day and self.kept.time("normal_made") != self.base_made:
+            self.kept.put_by(self.base_day, self.base_made)
 
     def loop(self):
         while True:
