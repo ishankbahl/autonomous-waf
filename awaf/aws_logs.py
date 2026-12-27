@@ -21,6 +21,7 @@ WAF_COLUMNS = {"timestamp": "BIGINT", "action": "VARCHAR", "httpSourceName": "VA
 CLOUDFRONT = ["date", "time", "c-ip", "cs-method", "cs-uri-stem", "sc-status", "cs(User-Agent)", "x-edge-request-id"]
 ALB = r'^(\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) "([^"]*)" "([^"]*)" (\S+) (\S+) (\S+) "([^"]*)"'
 ALB_FIELDS = ["type", "time", "elb", "client", "target", "t1", "t2", "t3", "status", "target_status", "got", "sent", "request", "ua", "cipher", "tls", "group", "trace"]
+PLAIN_TEXT = "header=false, quote='', escape='', auto_detect=false, strict_mode=false"
 ACCESS = "ts TIMESTAMP, site VARCHAR, ip VARCHAR, id VARCHAR, status INTEGER, ua VARCHAR, method VARCHAR, path VARCHAR"
 
 
@@ -35,11 +36,24 @@ class Logs:
     access_by_site: bool = False
 
 
+def zipped(path):
+    with open(path, "rb") as raw:
+        return raw.read(2) == b"\x1f\x8b"
+
+
+# DuckDB goes by the file name, but a saved log can have any name.
+def packs(files):
+    if len(files) < 100:
+        marks = [zipped(p) for p in files]
+    else:
+        with ThreadPoolExecutor(16) as pool:
+            marks = list(pool.map(zipped, files))
+    return [(paths, pack) for pack, mark in (("gzip", True), ("none", False)) if (paths := [p for p, m in zip(files, marks) if m == mark])]
+
+
 def first_line(path):
     try:
-        with open(path, "rb") as raw:
-            zipped = raw.read(2) == b"\x1f\x8b"
-        with (gzip.open(path, "rb") if zipped else open(path, "rb")) as f:
+        with (gzip.open(path, "rb") if zipped(path) else open(path, "rb")) as f:
             line, fields = f.readline(200_000), b""
             if line.startswith(b"#Version"):
                 fields = f.readline(20_000)
@@ -56,7 +70,7 @@ def kind(path):
         if '"httpRequest"' in line and '"webaclId"' in line:
             return "waf" if line.count('"webaclId"') == 1 else "waf_joined"
         return "cloudfront_json" if '"cs-uri-stem"' in line or '"x-edge-request-id"' in line else None
-    if line.startswith("#Version") and "cs-uri-stem" in fields:
+    if line.startswith("#Version") and fields.startswith("#Fields:") and "cs-uri-stem" in fields:
         return fields
     return "alb" if re.match(ALB, line) else None
 
@@ -77,9 +91,8 @@ def sort_files(folder):
 
 def damaged(path):
     try:
-        with open(path, "rb") as raw:
-            if raw.read(2) != b"\x1f\x8b":
-                return False
+        if not zipped(path):
+            return False
         with gzip.open(path, "rb") as f:
             while f.read(1 << 20):
                 pass
@@ -88,20 +101,41 @@ def damaged(path):
         return True
 
 
-# Records joined on one line can't be skipped one by one, so such a file is read whole or not at all.
+# DuckDB does not check the checksum, and then fills a damaged part with whatever is in memory.
+def all_damaged(files):
+    with ThreadPoolExecutor(16) as pool:
+        return [str(path) for path, bad in zip(files, pool.map(damaged, files)) if bad]
+
+
+# DuckDB's message quotes the damaged part, and Python cannot always read that as text.
+UNREADABLE = (duckdb.IOException, duckdb.InvalidInputException, UnicodeDecodeError)
+
+
+def readable(con, kind, paths):
+    try:
+        if kind in ("waf", "waf_joined"):
+            read_waf(con, *((paths, []) if kind == "waf" else ([], paths)), "alone", "TEMP TABLE")
+        else:
+            read_access(con, {kind: paths}, "alone", "TEMP TABLE")
+        return True
+    except UNREADABLE:
+        return False
+
+
+# DuckDB's own message does not always name the file, so the files are read again in halves until each bad one is alone.
 def broken(con, found):
-    bad = [p for files in found.values() for p in files if damaged(p)]
-    for path in found.get("waf_joined", []):
-        try:
-            if path not in bad:
-                read_waf(con, [], [path], "alone", "TEMP TABLE")
-        except duckdb.InvalidInputException:
-            bad.append(path)
-    con.execute("DROP TABLE IF EXISTS alone")
+    bad: list = []
+    groups = list(found.items())
+    while groups:
+        kind, paths = groups.pop()
+        if not readable(con, kind, paths):
+            half = len(paths) // 2
+            groups += [(kind, paths[half:]), (kind, paths[:half])] if half else []
+            bad += [] if half else paths
+    con.execute("DROP TABLE IF EXISTS alone; DROP TABLE IF EXISTS reject_errors; DROP TABLE IF EXISTS reject_scans")
     return bad
 
 
-# One line with a wrong clock would otherwise move the newest request, and with it every later check.
 def drop_unread(con, table):
     latest = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=2)
     return con.execute(f"DELETE FROM {table} WHERE ts IS NULL OR ip IS NULL OR ts NOT BETWEEN TIMESTAMP '2006-01-01' AND ?", [latest]).fetchone()[0]
@@ -118,15 +152,15 @@ def header(name):
 
 def read_waf(con, files, joined=(), table="waf", kind="TABLE"):
     con.execute(f"CREATE OR REPLACE {kind} {table} (ts TIMESTAMP, action VARCHAR, source VARCHAR, site VARCHAR, ip VARCHAR, id VARCHAR, ua VARCHAR, method VARCHAR, path VARCHAR, ja4 VARCHAR, forwarded VARCHAR, behind BOOLEAN, verified BOOLEAN, asn BIGINT)")
-    for paths, shape in ((files, "newline_delimited"), (joined, "unstructured")):
-        if paths:
+    for group, shape in ((files, "newline_delimited"), (joined, "unstructured")):
+        for paths, pack in packs(group):
             con.execute(f"""INSERT INTO {table} SELECT try(epoch_ms("timestamp")), action, httpSourceName, coalesce(httpSourceId, '-'), httpRequest.clientIp, httpRequest.requestId, {header('user-agent')},
                 httpRequest.httpMethod, split_part(httpRequest.uri, '?', 1), nullif(nullif(ja4Fingerprint, ''), '-'),
                 coalesce({header('cf-connecting-ip')}, trim(string_split({header('x-forwarded-for')}, ',')[-1])),
                 {header('x-amz-cf-id')} IS NOT NULL OR {header('cf-connecting-ip')} IS NOT NULL,
                 coalesce(list_has_any(list_transform(labels, lambda l: l.name), ['awswaf:managed:aws:bot-control:bot:verified', 'awswaf:managed:aws:bot-control:bot:web_bot_auth:verified']), FALSE),
                 nullif(try_cast(coalesce(clientAsn, httpRequest.clientAsn) AS BIGINT), 0)
-                FROM read_json(?, format='{shape}', columns={WAF_COLUMNS}, ignore_errors={'true' if shape == 'newline_delimited' else 'false'})""", [list(paths)])
+                FROM read_json(?, format='{shape}', compression='{pack}', columns={WAF_COLUMNS}, ignore_errors={'true' if shape == 'newline_delimited' else 'false'})""", [paths])
     return drop_unread(con, table)
 
 
@@ -136,10 +170,10 @@ def decoded(field):
 
 
 # CloudFront writes a space in a browser name as %20, and some older files do it twice.
-def cloudfront_select(source):
+def cloudfront_select(source, whole="TRUE"):
     ua = decoded('"cs(User-Agent)"')
-    return f"""SELECT try_cast("date" || ' ' || "time" AS TIMESTAMP), coalesce(nullif(regexp_extract(filename, '([A-Z0-9]{{8,}})[./]\\d{{4}}[-/]\\d\\d[-/]\\d\\d', 1), ''), '-'), "c-ip", "x-edge-request-id", coalesce(try_cast("sc-status" AS INTEGER), 0),
-        nullif(CASE WHEN contains({ua}, '%20') THEN {decoded(ua)} ELSE {ua} END, '-'), "cs-method", split_part("cs-uri-stem", '?', 1) FROM {source} WHERE coalesce("date", '') NOT LIKE '#%'"""
+    return f"""SELECT CASE WHEN {whole} THEN try_cast("date" || ' ' || "time" AS TIMESTAMP) END, coalesce(nullif(regexp_extract(filename, '([A-Z0-9]{{8,}})[./]\\d{{4}}[-/]\\d\\d[-/]\\d\\d', 1), ''), '-'), "c-ip", "x-edge-request-id", coalesce(try_cast("sc-status" AS INTEGER), 0),
+        nullif(CASE WHEN contains({ua}, '%20') THEN {decoded(ua)} ELSE {ua} END, '-'), "cs-method", split_part("cs-uri-stem", '?', 1) FROM {source}"""
 
 
 # Load balancers write a quote mark as \x22 and a backslash as \x5C.
@@ -156,24 +190,25 @@ def rejected(con):
 def read_access(con, found, table="access", kind="TABLE"):
     lost = 0
     con.execute(f"CREATE OR REPLACE {kind} {table} ({ACCESS})")
-    if files := found.get("cloudfront_json"):
+    for files, pack in packs(found.get("cloudfront_json", [])):
         cols = dict.fromkeys(CLOUDFRONT, "VARCHAR")
-        con.execute(f"INSERT INTO {table} {cloudfront_select(f'read_json(?, format=$$newline_delimited$$, columns={cols}, ignore_errors=true, filename=true)')}", [files])
-    for fields, files in found.items():
+        con.execute(f"INSERT INTO {table} {cloudfront_select(f'read_json(?, format=$$newline_delimited$$, compression=$${pack}$$, columns={cols}, ignore_errors=true, filename=true)')}", [files])
+    for fields, group in found.items():
         if fields.startswith("#Fields:"):
             # This line comes from the log file, so only names we know may go into the query.
             raw = fields.removeprefix("#Fields:").split()
             names = [n if n in CLOUDFRONT and raw.index(n) == i else f"unused_{i}" for i, n in enumerate(raw)]
             missing = [c for c in CLOUDFRONT if c not in names]
             absent = "".join(f", NULL::VARCHAR AS \"{c}\"" for c in missing)
-            types = dict.fromkeys(names, "VARCHAR")
-            source = f"read_csv(?, delim='\t', header=false, skip=2, quote='', escape='', auto_detect=false, columns={types}, null_padding=true, store_rejects=true, filename=true)"
-            con.execute(f"INSERT INTO {table} {cloudfront_select(f'(SELECT *{absent} FROM {source})')}", [files])
-            lost += rejected(con)
-    if files := found.get("alb"):
+            types = dict.fromkeys([*names, "too_many"], "VARCHAR")
+            for files, pack in packs(group):
+                source = f"read_csv(?, delim='\t', {PLAIN_TEXT}, skip=2, compression='{pack}', columns={types}, null_padding=true, store_rejects=true, filename=true)"
+                con.execute(f"""INSERT INTO {table} {cloudfront_select(f'(SELECT *{absent} FROM {source})', 'too_many IS NULL')} WHERE coalesce("date", '') NOT LIKE '#%'""", [files])
+                lost += rejected(con)
+    for files, pack in packs(found.get("alb", [])):
         con.execute(f"""INSERT INTO {table} SELECT try_cast(replace(f."time", 'Z', '') AS TIMESTAMP), f.elb, regexp_extract(f.client, '^\\[?(.*?)\\]?:\\d+$', 1), {key('f.trace')}, coalesce(try_cast(f.status AS INTEGER), 0),
             nullif({plain('f.ua')}, '-'), split_part(f.request, ' ', 1), regexp_extract({plain('f.request')}, '^\\S+ [a-zA-Z]+://[^/]*(/[^?]*?)(?:\\?.*)?(?: HTTP/[0-9.]+)?$', 1)
-            FROM (SELECT regexp_extract(line, ?, {ALB_FIELDS}) AS f FROM read_csv(?, delim='\x01', header=false, quote='', escape='', auto_detect=false, columns={{'line': 'VARCHAR'}}, store_rejects=true) WHERE line <> '')""", [ALB, files])
+            FROM (SELECT regexp_extract(line, ?, {ALB_FIELDS}) AS f FROM read_csv(?, delim='\x01', {PLAIN_TEXT}, compression='{pack}', columns={{'line': 'VARCHAR'}}, store_rejects=true) WHERE line <> '')""", [ALB, files])
         lost += rejected(con)
     return lost + drop_unread(con, table)
 
@@ -250,6 +285,8 @@ def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=(), un
     folder = pathlib.Path(folder)
     if not folder.is_dir():
         raise Stop("no_folder", folder=folder)
+    if bad := all_damaged(log_files(folder)):
+        raise Stop("damaged_files", files=some(bad))
     found = sort_files(folder)
     parquet = found.pop("parquet", None)
     if not found:
@@ -261,7 +298,7 @@ def load(folder, db=":memory:", site=None, memory="4GB", threads=4, notes=(), un
     try:
         return prepare(con, folder, found, site, list(notes), until)
     except BaseException as error:
-        bad = broken(con, found) if isinstance(error, (duckdb.IOException, duckdb.InvalidInputException)) else []
+        bad = broken(con, found) if isinstance(error, UNREADABLE) else []
         con.close()
         if bad:
             raise Stop("damaged_files", files=some(bad)) from None

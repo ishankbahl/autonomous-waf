@@ -38,7 +38,7 @@ STOPS = {
     "extra_words": ("`awaf start` takes one folder, but got more words after it: {extra}.", 'If the folder name has a space in it, put quotes around it: awaf start "{whole}"'),
     "file_not_folder": ("{folder} is a file, not a folder.", "Put the log files in a folder, and run `awaf start` with the name of that folder."),
     "no_files": ("There are no AWS log files in {folder}.", "Put the AWS WAF log files (.log.gz) in it. CloudFront or load balancer access logs also work, alone or beside them."),
-    "damaged_files": ("Some log files are damaged or only partly copied: {files}.", "Copy them again or delete them, then run it again."),
+    "damaged_files": ("Some log files are damaged, only partly copied, or packed in an unusual way: {files}.", "Copy them again, unpack them or delete them, then run it again."),
     "only_parquet": ("The log files in {folder} are Parquet files, which this tool cannot read.", "In the log delivery settings, choose JSON as the output format, or ask for the AWS WAF logs instead."),
     "no_such_site": ("The logs have no site called {site}.", "Run it again with one of these: {names}."),
     "no_visitor_requests": ("The logs only have requests the firewall already stopped, so there is no normal traffic to compare with.",

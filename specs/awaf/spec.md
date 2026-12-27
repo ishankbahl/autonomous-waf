@@ -165,7 +165,7 @@ Whether reviewers can be talked out of an alert is measured in `bench/`, not uni
 - While logs are read, the database cannot open a file outside the log folder and its own work file, reach a web address, install an add-on or undo these limits.
 - Visitor text with script tags, formulas, database commands or terminal codes still gives a report. Nothing in it becomes a live part of the report page.
 - Reading a log folder changes nothing in it, and writes only to the report folder and the tool's own work file.
-- Printed text cannot send control codes to the terminal.
+- Printed text cannot send control codes to the terminal. In the report page they are shown as `?`.
 
 ### AWAF-BROKEN-FILES: A broken log file is read or refused, never a crash
 **Verification:** test
@@ -176,7 +176,8 @@ One visitor must not be able to stop the tool with an odd request, and nobody sh
 - Every file in the log folder is read, or refused with one of the tool's own messages.
 - A line that cannot be read, or whose clock is before 2006 or more than two days ahead, is left out. The report says how many there were.
 - A file that is not an AWS log is left out. The report names it.
-- A damaged gzip file, or a broken file of records joined on one line, stops `awaf start` with a message that names it. `awaf watch` leaves that file out and reads the others.
+- A gzip file is known by its content, not its name. Lines may end in any of the usual ways, also mixed in one file.
+- A gzip file that cannot be unpacked or does not match its own checksum, a broken file of records joined on one line, or a file with a record over 16 MB stops `awaf start` with a message that names it. `awaf watch` leaves that file out and reads the others.
 - Requests more than 30 days away from the rest do not stretch the period. The report says how many were left out.
 - A browser name that is not valid text is kept as it stands in the log.
 - `python tools/broken_files.py` makes damaged files from a printed seed and checks all this. A short run of it is part of the tests.

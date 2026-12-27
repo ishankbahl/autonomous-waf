@@ -2,12 +2,12 @@
 import base64
 import csv
 import hashlib
+import html
 import json
 import os
 import pathlib
 import re
 from datetime import timedelta
-from html import escape
 from importlib import resources
 
 from . import __version__, aws_logs, aws_rules, compare, detect, model, review
@@ -18,6 +18,10 @@ KINDS = {
 }
 RISKY_START = ("=", "+", "-", "@", "\t", "\r")
 CSV_ROWS = 2000
+
+
+def escape(text):
+    return html.escape("".join(ch if ch.isprintable() or ch == "\n" else "?" for ch in text))
 
 
 def rough(n):

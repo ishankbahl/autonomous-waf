@@ -65,16 +65,16 @@ class Kept:
     def add(self, folder, day):
         folder = pathlib.Path(folder)
         names = [p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file() and not p.name.endswith(".part")]
-        found, bad = aws_logs.sort_files(folder), []
+        bad = aws_logs.all_damaged(aws_logs.log_files(folder))
+        found = {k: good for k, paths in aws_logs.sort_files(folder).items() if (good := [p for p in paths if p not in bad])}
         try:
             self.read(found)
-        except duckdb.Error:
-            bad = aws_logs.broken(self.con, found)
-            if not bad:
+        except aws_logs.UNREADABLE:
+            refused = aws_logs.broken(self.con, found)
+            if not refused:
                 raise
-            self.read({k: good for k, paths in found.items() if (good := [p for p in paths if p not in bad])})
-        known = set(sum(found.values(), []))
-        bad += [str(folder / n) for n in names if str(folder / n) not in known and aws_logs.damaged(folder / n)]
+            bad += refused
+            self.read({k: good for k, paths in found.items() if (good := [p for p in paths if p not in refused])})
         self.together(self.put, names, day)
         self.con.execute("DROP TABLE new_waf; DROP TABLE new_access; DROP TABLE new_visits")
         return bad
