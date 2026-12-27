@@ -7,6 +7,7 @@ What changed for people who use awaf. Newest first. Versions follow [semantic ve
 Finding bursts
 
 - A new detector. It looks for signs of an attack, such as many failed requests or pages that only scanning tools ask for, and no longer only for something new. [The benchmark](bench/README.md) has the numbers.
+- A new benchmark compares awaf with eleven simple methods, such as a limit on failed requests and the OWASP lists. Its final part is locked and is scored once.
 - When no rule is safe, awaf can suggest a limit on requests from one visitor.
 - Small bursts without safe advice are listed once a day. They don't send a message of their own.
 - A crawler's name is trusted only from its owner's own addresses.
