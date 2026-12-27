@@ -13,9 +13,9 @@ import evidence
 
 REPO = "ishankbahl/autonomous-waf"
 SYSTEMS = ("Linux, Python 3.12", "Windows, Python 3.12", "Mac, Python 3.12")
-DETECTOR = ("awaf/detect.py", "awaf/rules.py", "awaf/store.py", "awaf/model.py", "awaf/models.json")
-REVIEWERS = ("awaf/review.py", "awaf/model.py", "awaf/models.json")
-PROGRAM = ("awaf/*.py", "awaf/models.json")
+DETECTOR = tuple("awaf/" + n for n in ("detect.py", "run.py", "stages.py", "rules.py", "store.py", "model.py", "models.json", "sensitive_names.txt"))
+REVIEWERS = ("awaf/review.py", *DETECTOR)
+PROGRAM = ("awaf/*.py", "awaf/*.json", "awaf/*.txt", "awaf/page/*", "awaf/sample/*")
 
 MAX_NORMAL_HIT = 0.0001
 MAX_FALSE_ALARMS = 1.0

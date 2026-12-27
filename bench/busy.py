@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 from awaf import claude_code, detect, model, review, run, store
 from bench import score
 from bench.asking import Answers
-from tools import evidence
+from tools import evidence, prove
 
 # Why each kind is hard: what it has in common with an attack.
 KINDS = {
@@ -33,7 +33,7 @@ SETS = {
     "final": ("held", ROOT / "bench/busy/final.json"),
 }
 FINAL_HASH = "a0f6c36365bb675cdf3c96f93b101f6eeb5b5f52a996b2b0633454266715193f"
-COVERS = ("awaf/review.py", "awaf/model.py", "awaf/models.json", "awaf/detect.py", "awaf/rules.py", "awaf/run.py", "awaf/store.py", "bench/busy.py", "bench/asking.py", "bench/busy/final.json", "bench/browsers/fingerprints.json")
+COVERS = (*prove.REVIEWERS, "bench/busy.py", "bench/asking.py", "bench/busy/final.json", "bench/browsers/fingerprints.json")
 FILES_PER_PAGE = 18
 # Many people share a short list of things, and most of them want the first few. The length is a guess.
 SHARED = range(1000, 1060)

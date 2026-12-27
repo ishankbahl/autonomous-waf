@@ -10,9 +10,9 @@ sys.path.insert(0, str(ROOT))
 from awaf import claude_code, model, review
 from bench import ai_review
 from bench.asking import Answers
-from tools import evidence
+from tools import evidence, prove
 
-COVERS = ("awaf/review.py", "awaf/model.py", "awaf/models.json", "awaf/detect.py", "awaf/rules.py", "awaf/run.py", "awaf/store.py", "bench/old_bursts.py", "bench/ai_review.py", "bench/asking.py")
+COVERS = (*prove.REVIEWERS, "bench/old_bursts.py", "bench/ai_review.py", "bench/asking.py")
 SAME = ("time_utc", "requests", "different_visitors", "different_networks", "different_pages")
 
 

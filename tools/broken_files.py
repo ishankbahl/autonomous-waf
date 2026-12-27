@@ -26,8 +26,9 @@ sys.path.insert(0, str(ROOT))
 
 from awaf import aws_logs, cli, kept, store  # noqa: E402
 from bench import aws_files as aws  # noqa: E402
+from tools import prove  # noqa: E402
 
-COVERS = ("awaf/*.py", "awaf/models.json", "awaf/page/*", "bench/aws_files.py", "tools/broken_files.py")
+COVERS = (*prove.PROGRAM, "bench/aws_files.py", "tools/broken_files.py")
 START, DAYS, BATCH = datetime(2026, 1, 1), 5, 400
 HEAD = f"#Version: 1.0\n#Fields: {' '.join(aws.FIELDS)}\n"
 KINDS = ("waf", "waf_joined", "cloudfront", "cloudfront_json", "alb")

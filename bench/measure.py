@@ -9,12 +9,12 @@ from datetime import datetime, timedelta
 from awaf import detect, model, store
 from awaf import run as runner
 from bench import parts, simple
-from tools import evidence
+from tools import evidence, prove
 from tools.prove import difference, missed_marks
 
 HALF = 0.5
 TRIES = parts.ROOT / "bench/tries"
-COVERS = [*("awaf/" + n for n in ("detect.py", "rules.py", "store.py", "model.py", "models.json", "run.py")), "bench/final/*.json"]
+COVERS = [*prove.DETECTOR, "bench/final/*.json"]
 
 
 def load(part, site, ja4=True, memory="7GB", threads=4):
