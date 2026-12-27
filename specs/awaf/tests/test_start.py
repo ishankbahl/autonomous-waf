@@ -182,6 +182,20 @@ def test_no_ai_is_asked_unless_the_person_chose_it(cloud, monkeypatch, capsys, a
     assert cli.AI_OFF in capsys.readouterr().out
 
 
+# Traces: AWAF-EASY-START
+@pytest.mark.parametrize("gigabytes, files, group, says", [
+    (0.001, 12, None, "at most about $0.01"),
+    (200, 1_000_000, None, "at most about $18.40"),
+    (0, 0, "aws-waf-logs-shop", "The cost isn't known"),
+])
+def test_the_question_says_what_the_copy_can_cost(gigabytes, files, group, says):
+    day = datetime(2026, 12, 1, tzinfo=UTC).date()
+    each = aws_setup.File("logs", "k", int(gigabytes * 1024**3 / files) if files else 0, day, "n")
+    plan = aws_setup.Plan(None, [aws_setup.Source("Firewall logs", "somewhere", "us-east-1", [each] * files, group)], [day], [])
+    told = aws_setup.describe(plan, "awaf-data")
+    assert says in told and "$0.09 a GB" in told and "Nothing in AWS is changed" in told
+
+
 def test_a_second_run_copies_only_what_is_missing(cloud, tmp_path):
     assert start("--yes") == 0
     copied = sorted((tmp_path / "awaf-data/shop-acl/logs").rglob("*.gz"))

@@ -21,6 +21,7 @@ from awaf import aws_logs
 from awaf.messages import Stop, note
 
 DAYS, FEWER_DAYS, BIG = 14, 8, 10 * 1024**3
+A_GB, A_THOUSAND = 0.09, 0.0004  # AWS's public price list, us-east-1, 2026-12-16
 MOST_ACCESS_LOGS = 3
 # Measured: 10 million requests in 1.3 GB of log files needed 5.9 GB in all.
 DISK_FACTOR = 5
@@ -367,11 +368,20 @@ def known_gaps(plan):
     return plan.notes + ([] if len(plan.sources) > 1 or explained else [note("no_access_logs")])
 
 
+def cost(plan):
+    each = f"${A_GB:.2f} a GB copied out and ${A_THOUSAND} per 1,000 files read"
+    free = "The first 100 GB you copy out of AWS each month are free."
+    if any(s.group for s in plan.sources):
+        return f"The cost isn't known, because CloudWatch doesn't say how big these logs are. AWS's list price in US East is {each}. {free}"
+    most = plan.size / 1024**3 * A_GB + len(plan.files) / 1000 * A_THOUSAND
+    return f"It can cost at most about ${max(most, 0.01):,.2f}, at AWS's list price in US East ({each}). Other regions can cost more. {free}"
+
+
 def describe(plan, folder):
     rows = [(s.label, f"{len(s.files):,} files" if s.files else "size not known", size(sum(f.size for f in s.files)) if s.files else "", s.place) for s in plan.sources]
     wide = [max(len(r[i]) for r in rows) for i in range(3)]
     lines = [f"  {a:<{wide[0]}}  {b:>{wide[1]}}  {c:>{wide[2]}}  {d}" for a, b, c, d in rows]
-    return "\n".join([*lines, "", f"This copies {len(plan.days)} days ({plan.days[0]:%b %d} to {plan.days[-1]:%b %d}){f', {size(plan.size)}' if plan.size else ''} to {folder}", "Nothing in AWS is changed. AWS can charge for copying data out, after the first 100 GB a month."])
+    return "\n".join([*lines, "", f"This copies {len(plan.days)} days ({plan.days[0]:%b %d} to {plan.days[-1]:%b %d}){f', {size(plan.size)}' if plan.size else ''} to {folder}", f"Nothing in AWS is changed. {cost(plan)}"])
 
 
 class Copying:

@@ -369,6 +369,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 **Acceptance criteria:**
 - `awaf demo` makes a full report with no AWS account, and never replaces a real report.
 - `awaf start` finds the firewall, site and logs, says what it will copy and how big it is, and asks before copying.
+- It also says what the copy can cost at most, at AWS's list price for US East, with the price it used. When the size isn't known, it says the cost isn't known.
 - Before it asks, it says what will be missing from the results and why, such as no access logs.
 - A second run copies only what is missing.
 - `awaf start` deletes its working database at the end, also when the run fails. `awaf watch` keeps its own until `--forget`.
