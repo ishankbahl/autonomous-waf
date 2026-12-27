@@ -94,6 +94,8 @@ def test_the_first_run_writes_its_record_before_it_scores(pretend, capsys):
     assert [(r["tool"], r["ours"]) for r in held["result"]["without_name_list"]["tools"]] == [("secret-tool-name", 1.0)]
     assert len(held["result"]["stages_simple"]) == 11 and set(held["result"]["stages_simple_hits"]) == {"small"}
     assert evidence.load("detection", locked.COVERS) == held["result"]
+    # Answers kept on disk are for the tuning part. None is read or left behind for a locked one.
+    assert not measure.KEPT.exists()
 
 
 @pytest.mark.parametrize("harm", ["a changed log", "a changed list of attacks", "a missing log", "a log too many", "no committed fingerprints", "changed stages"])

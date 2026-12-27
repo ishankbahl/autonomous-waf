@@ -288,7 +288,11 @@ def test_awaf_is_scored_again_without_the_rule_from_the_name_list(part, monkeypa
             return [alert(65, flag(60, ua="evil/1"), rule=names), alert(120, flag(120, path="/login"), limit=LOGIN)]
         return [alert(65, flag(60, ua="evil/1"), rule=EVIL), alert(699, flag(700, path="/shop"), rule=rules.Rule(paths=("/shop",)))]
     monkeypatch.setattr(measure.runner, "run", played)
+    asked, load = [], measure.load
+    monkeypatch.setattr(measure, "load", lambda part, site, ja4: asked.append(ja4) or load(part, site, ja4))
     found = measure.measure("tune")[0]
+    # Both runs, at two sites each, are without fingerprints.
+    assert asked == [False] * 4
     assert {r["tool"]: r["ours"] for r in found["tools"]} == {"a": 0.5, "b": 1.0, "d": 0.0}
     # With the list only the limit hits somebody normal: the sixth and seventh sign-in of one visitor.
     assert [(s["site"], s["hit"], s["false_alarms"]) for s in found["sites"]] == [("small", 2, 0), ("quiet", 0, 0)]
@@ -389,6 +393,25 @@ def test_the_simple_methods_on_attacks_in_several_stages(staged):
     assert found["stages_simple_hits"]["small"]["OWASP lists"] == 0
 
 
+def test_the_simple_methods_are_added_up_over_all_sites(monkeypatch):
+    # The two stages of one attack are at two sites, which no real part has, so that both sites have to count.
+    camps = [stage("t-00", 0) | {"site": "one"}, stage("t-00", 1) | {"site": "two"}, stage("t-01", 0) | {"site": "one"}, stage("t-01", 1) | {"site": "one"}]
+    at = {"one": {"caught": ["t-00/0", "t-01/0"], "safe": {"t-01/0": 10}, "hit": 0.1}, "two": {"caught": ["t-00/1"], "safe": {"t-00/1": 10}, "hit": 0.2}}
+    monkeypatch.setattr(measure, "camps_of", lambda name: camps)
+    monkeypatch.setattr(measure, "rivals", lambda name, sites, fresh=False: {s: {"methods": {"a limit": at[s]}} for s in sites})
+    found = measure.measure_simple_stages("tune")
+    assert found["stages_simple"]["a limit"]["stages caught"] == {"count": 3, "of": 4}
+    assert found["stages_simple"]["a limit"]["multi-stage attacks with a safe rule"] == {"count": 2, "of": 2}
+    assert found["stages_simple_hits"] == {"one": {"a limit": 0.1}, "two": {"a limit": 0.2}}
+
+
+# Traces: AWAF-BENCH
+def test_only_the_stage_part_is_checked_for_safe_days(part, staged):
+    usual, stages = (measure.rivals(name, ["small"])["small"]["methods"] for name in ("tune", "stages-tune"))
+    assert not any("safe" in m for m in usual.values()) and all("safe" in m for m in stages.values())
+
+
+# Traces: AWAF-BENCH
 def test_a_line_that_needs_an_alert_is_not_measured_and_never_zero(staged, capsys, monkeypatch):
     monkeypatch.setattr(measure.runner, "run", lambda *a, **k: [])
     found = measure.measure_simple_stages("tune")
