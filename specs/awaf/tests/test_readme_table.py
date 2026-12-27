@@ -110,6 +110,15 @@ def test_the_readme_names_the_best_simple_method_on_each_stage_line(repo):
 
 
 # Traces: AWAF-PROOF, AWAF-BENCH
+def test_no_simple_method_is_named_where_all_of_them_score_nothing(repo):
+    result = found()
+    for lines in result["stages_simple"].values():
+        lines["one rule for two or more stages"] = {"count": 0, "of": 10}
+    line = next(x for x in readme_table.block(result).splitlines() if x.startswith("| one rule for two or more stages |") and x.endswith("none of them |"))
+    assert " | 0 of 10 | none of them |" in line
+
+
+# Traces: AWAF-PROOF, AWAF-BENCH
 def test_the_stage_lines_come_without_fingerprints_first(repo):
     text = readme_table.block(found())
     assert "| Attacks in several stages | Without fingerprints | Mark, held against the column before | With fingerprints |" in text

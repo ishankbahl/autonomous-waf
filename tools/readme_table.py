@@ -66,7 +66,8 @@ def simple_on_stages(found):
     lines = ["", f"| Held against no mark | awaf, without fingerprints | awaf, with fingerprints | Most by any of the {len(methods)} simple methods | Which one, and the normal requests it hits |", "|---|---|---|---|---|"]
     for name in prove.WITHOUT_ALERTS:
         top = min(methods, key=lambda m, name=name: (-methods[m][name]["count"], worst[m]))
-        lines.append(f"| {name} | {prove.of(found['stages_same_yardstick'][name])} | {prove.of(found['stages_same_yardstick_with_fingerprints'][name])} | {prove.of(methods[top][name])} | {top}, up to {worst[top]:.4%} |")
+        which = f"{top}, up to {worst[top]:.4%}" if methods[top][name]["count"] else "none of them"
+        lines.append(f"| {name} | {prove.of(found['stages_same_yardstick'][name])} | {prove.of(found['stages_same_yardstick_with_fingerprints'][name])} | {prove.of(methods[top][name])} | {which} |")
     return [*lines, "", "This table was added on 2026-12-27, before any new locked part was scored. It takes the best simple method anew for each line, which is kind to them. "
             "A simple method makes no alerts, so stages found, stages joined and wrongly joined can't be measured for it."]
 
