@@ -121,6 +121,34 @@ def test_guessing_that_stays_small_in_every_hour_is_flagged_by_the_day():
     assert flags(slowly(300, 6, 1440, DAY)) == []
 
 
+# Traces: AWAF-SLOW, AWAF-BASELINE
+@pytest.mark.parametrize("hour", [8, 12, 16])
+def test_slow_guessing_that_begins_during_the_day_is_flagged_on_the_next_one(hour):
+    found = run.run(tls_site(slowly(1000, 6, 2 * 1440, DAY + hour * HOUR), tls="NULL"), DAY, 2)
+    assert len(found) == 1 and found[0].flag.window <= DAY + timedelta(hours=hour + 21)
+
+
+# Traces: AWAF-SLOW, AWAF-BASELINE
+def test_the_hour_before_midnight_counts_for_a_burst_that_ends_just_after_it():
+    found = run.run(tls_site(slowly(50, 20, 50, DAY + timedelta(hours=23, minutes=20)), tls="NULL"), DAY, 2)
+    assert len(found) == 1 and found[0].again[-1].window == DAY + timedelta(days=1)
+
+
+# Traces: AWAF-SLOW, AWAF-BASELINE
+def test_slow_guessing_told_after_midnight_is_kept_out_of_the_day_it_began_on():
+    found = run.run(tls_site(slowly(1000, 6, 2 * 1440, DAY + 14 * HOUR), tls="NULL"), DAY, 3)
+    assert len(found) == 1 and found[0].flag.window.date() == (DAY + timedelta(days=1)).date()
+    assert found[0].again[-1].window >= DAY + timedelta(days=2)
+
+
+# Traces: AWAF-SLOW, AWAF-ONE-ALERT
+def test_a_fast_burst_is_compared_with_the_busiest_ten_minutes_of_a_slow_one():
+    fast = slowly(100, 40, 9, DAY + 9 * HOUR)[len(signing_in(0, 1)):]
+    slow, fast = run.run(tls_site(slowly(60, 20, 60) + fast, tls="NULL"), DAY, 1)
+    assert slow.flag.since and not fast.flag.since and fast.flag.n < run.BIGGER * slow.flag.n
+    assert not run.covers(slow, fast.flag, run.BIGGER) and run.covers(fast, slow.flag, run.BIGGER)
+
+
 # Traces: AWAF-SLOW, AWAF-ONE-ALERT
 def test_guessing_that_goes_on_slowly_for_days_is_one_alert():
     found = run.run(tls_site(slowly(1500, 6, 3 * 1440, DAY), tls="NULL"), DAY, 4)

@@ -139,7 +139,7 @@ We measured it on a made-up site, with one burst of ten minutes each day from 60
 | What the attacker did | Sign-in page, answers look fine (200) | Sign-in page, refused (401) | Scan of old pages (404) |
 |---|---|---|---|
 | 1,152 at once | flagged | flagged | flagged |
-| 1,152, and the same again three days later | flagged both times | flagged both times | flagged both times |
+| 1,152, and the same again three days later | flagged, the second one is added to that alert | flagged, the second one is added | flagged, the second one is added |
 | Ten times bigger each day: 1, 11, 115, 1,152 | flagged from 115 on | flagged from 115 on | flagged from 11 on |
 | Four times bigger each day: 1, 4, 18 ... 1,152 | flagged from 72 on | flagged from 72 on | flagged from 18 on |
 | Twice as big each day: 9, 18, 36 ... 1,152 | flagged from 72 on | flagged from 36 on | flagged from 18 on |

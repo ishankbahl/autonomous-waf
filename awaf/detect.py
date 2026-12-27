@@ -183,7 +183,8 @@ def build_baseline(con, day, events="events", again_from=None, bursts=()):
     # The level that half of the days reach, because one or two days can be an attacker getting us used to more.
     full = con.execute(f"SELECT count(*) FROM (SELECT sum(n) AS n FROM d_hist GROUP BY day QUALIFY sum(n) >= least({FULL_DAY}, {FULL_SHARE} * max(sum(n)) OVER ()))").fetchone()[0]
     half = full // 2 + 1 if full >= MIN_DAYS else 1
-    con.execute(f"CREATE OR REPLACE TEMP TABLE b_peak AS SELECT kind, a, b, max(peak) AS peak, max(one) AS one, min(day) AS first, coalesce(max(peak, {half})[{half}], 0) AS usual FROM d_peak GROUP BY kind, a, b")
+    # The past 24 hours reach into yesterday, so for them yesterday can't be the usual level too.
+    con.execute(f"CREATE OR REPLACE TEMP TABLE b_peak AS SELECT kind, a, b, max(peak) FILTER (kind <> 'day' OR day < {at(day - DAY)}) AS peak, max(one) AS one, min(day) AS first, coalesce(max(peak, {half})[{half}], 0) AS usual FROM d_peak GROUP BY kind, a, b")
     con.execute("CREATE OR REPLACE TEMP TABLE b_newest AS SELECT fam, max(major) AS major FROM names WHERE ua IN (SELECT a FROM b_peak WHERE kind = 'ua') GROUP BY fam")
     peak = con.execute("""SELECT coalesce(min(n), 0) FROM (SELECT n, sum(sum(windows)) OVER (ORDER BY n) / sum(sum(windows)) OVER () AS upto FROM d_visit GROUP BY n) WHERE upto >= 0.999""").fetchone()[0]
     n, bad, ja4, asn, a, z = con.execute("SELECT coalesce(sum(requests), 0), sum(bad), sum(with_ja4), sum(with_asn), min(a), max(z) FROM d_day").fetchone()
