@@ -26,6 +26,8 @@ A release is a pushed tag. The [package workflow](../.github/workflows/package.y
    ```
    python tools/release.py v0.3.0
    ```
+
+   Before the first release it also stops at each page that still says there is no release or nothing on PyPI. Correct that sentence and run it again.
 3. Commit, push, and wait until the tests on `main` are green.
 4. Push the tag:
 

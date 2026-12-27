@@ -2,6 +2,7 @@
 *
 !awaf
 !deploy/health.py
+!hatch_build.py
 !LICENSE
 !pyproject.toml
 !README.md

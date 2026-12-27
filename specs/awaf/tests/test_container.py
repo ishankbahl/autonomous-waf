@@ -86,6 +86,13 @@ def test_only_named_files_reach_the_build():
 
 
 # Traces: AWAF-CONTAINER
+def test_the_image_gets_every_file_the_package_is_built_from():
+    copied = {x for word, rest in steps(DOCKERFILE)[1] if word == "COPY" and "--from" not in rest for x in rest.split()[:-1]}
+    for name in ("pyproject.toml", "README.md", "LICENSE", "hatch_build.py"):
+        assert (ROOT / name).exists() and name in copied, name
+
+
+# Traces: AWAF-CONTAINER
 @pytest.mark.parametrize("report, running, wrong", [
     (4 * MINUTE, 9 * HOUR, None),
     (29 * MINUTE, 9 * HOUR, None),

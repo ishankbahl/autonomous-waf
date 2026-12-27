@@ -5,7 +5,7 @@ FROM python:3.12.16-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_NO_CACHE=1 UV_PYTHON=/usr/local/bin/python3.12 UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 WORKDIR /src
-COPY pyproject.toml uv.lock README.md LICENSE ./
+COPY pyproject.toml uv.lock README.md LICENSE hatch_build.py ./
 COPY tools/build-packages.txt tools/
 COPY awaf awaf
 RUN uv build --wheel --build-constraints /src/tools/build-packages.txt --require-hashes -o /files \
