@@ -63,6 +63,20 @@ def yours(item):
     return bool(said) and said["label"] == "unclear" and "visitors" in data and model.only_reads(data)
 
 
+# The same, but its answer codes have not come yet.
+def yours_later(item):
+    said, data = item["review"], item["summary"]
+    return bool(said) and said["label"] == "unclear" and "visitors" in data and model.lacks_codes(data)
+
+
+def no_codes(item):
+    known = item["alert"].codes
+    if known is None or not item["review"]:
+        return []
+    came = f"only {known:.0%} of them came" if known >= 0.005 else "they did not come"
+    return [f"awaf waited for the answer codes (such as 200 or 404) from your access logs, but {came} in time for the AI check. So it was not known how many of these requests worked."]
+
+
 def copied(item, when=""):
     data, flag = item["summary"], item["alert"].flag
     return f"{count(data['different_visitors'], 'IP address', 'IP addresses')} read {data['different_pages']:,} different pages in {length(review.lasted(flag))}{when}, and most of them worked"
@@ -494,7 +508,7 @@ class Report:
             reasons_ = "".join(f"<li>{escape(r)}</li>" for r in i["review"]["reasons"])
             level = f", severity {i['review']['severity']}" if i["review"]["severity"] in model.ALERT else ""
             words = f"<p>{escape(i['review']['words'])}</p>" if i["review"]["words"] else ""
-            out = f"<p>The AI reviewers say: <b>{escape(i['review']['label'])}</b>{level}.</p>{words}<ul>{reasons_}</ul>" + out
+            out = f"<p>The AI reviewers say: <b>{escape(i['review']['label'])}</b>{level}.</p>{words}<ul>{reasons_}</ul>{''.join(f'<p>{x}</p>' for x in no_codes(i))}" + out
         if yours(i):
             out = f"<p><b>Is this yours?</b> {copied(i)}. If it isn't a tool that you or a partner runs, somebody may be copying your site.</p>" + out
         return out

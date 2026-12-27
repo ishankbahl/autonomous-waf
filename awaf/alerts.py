@@ -74,7 +74,7 @@ def burst(item, site, folder, now, logged=None):
     title = f"Attack confirmed on {site}: {f.n:,} requests in {span}" if sure else f"Unusual traffic on {site}, not confirmed: {f.n:,} requests in {span}"
     lines = [
         f"{start:%A %d %B, %H:%M} to {end:%H:%M}{f' on {end:%A}' if f.since and end.date() != start.date() else ''} UTC, {report.count(f.facts['clients'], 'visitor')}. What stood out: {about(f)}.",
-        *continues(item["alert"]), *report.reasons(f), *checked(said),
+        *continues(item["alert"]), *report.reasons(f), *checked(said), *report.no_codes(item),
         f"Pages asked for most: {most(words['pages'][:3])}", f"Browser name used most: {most(words['browser_names'][:1])}",
         rule(item, folder, logged), f"Nothing was blocked. The full report: {folder / 'report.html'} (burst {item['n']})",
     ]

@@ -27,6 +27,8 @@ class Alert:
     held: bool = False
     # Other stages of the same attack, each a detect.Flag.
     stages: list = field(default_factory=list)
+    # The share of answer codes that had come when the wait for them was over. None when that is no news.
+    codes: float | None = None
 
     @property
     def advice(self):

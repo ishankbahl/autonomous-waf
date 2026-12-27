@@ -6,7 +6,7 @@
 - `awaf watch --log json --yes` writes them to standard output, between the other log lines. A container needs no file then. Pick the lines with `"event": "finding"`. They have one more field, `level`.
 - The webhook message about a burst has the same object under `finding`.
 
-A burst gets one line when it is found, with `"status": "new"`. When something about it changes later, for example because it went on or the AI reviewers answered, it gets one more line with the same `id`, `"status": "changed"` and the next number in `update`. The line with the highest `update` is the full and current one. Lines are never taken back.
+A burst gets one line when it is found, with `"status": "new"`. When something about it changes later, for example because it went on or the AI reviewers answered, it gets one more line with the same `id`, `"status": "changed"` and the next number in `update`. The line with the highest `update` is the full and current one. A burst that [waits for its answer codes](WATCH.md#how-long-it-takes) gets its first line when the wait is over. Lines are never taken back.
 
 The lines are plain JSON, so any tool that reads JSON lines should take them. We did not try them with a particular one. They do not follow a shared security format such as OCSF, so a data lake that asks for one needs a conversion.
 

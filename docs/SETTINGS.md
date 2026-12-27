@@ -156,6 +156,7 @@ With `log = "json"`, every line on standard output and standard error is one JSO
 | `check` | A check is done. `read` has the number of new requests and `bursts` the new bursts. |
 | `finding` | A burst, with its whole rule. See [findings](FINDINGS.md). |
 | `message` | A message that is sent. `kind` says which. |
+| `waiting` | A burst that seems to only read pages [waits for its answer codes](WATCH.md#how-long-it-takes) before the AI is asked. |
 | `problem` | Something went wrong. awaf goes on where it can. |
 | `unread`, `left_out` | Log lines or files it could not read, or does not read. |
 | `late` | A round took longer than five minutes. |

@@ -647,13 +647,14 @@ NEW_FIELDS = {"flag": ("since", "role", "because", "match"), "rule": ("parts", "
 def test_the_daily_message_asks_about_a_burst_whose_answer_codes_came_later(live, tmp_path):
     live.close()
     live.open(lambda con, alert: Verdict("unclear", "medium", 0.6))
+    live.cloud.late[ACCESS_BUCKET] = timedelta(hours=1)
     rows = tool(THIRD + timedelta(minutes=1), "copier/1.0", TOOL_TLS[:-4] + "cafe")
     more_files(live, tmp_path, [r | {"ip": "99.9.1.7", "status": 200, "path": f"/book/{i}"} for i, r in enumerate(rows)])
-    live.to(THIRD + timedelta(minutes=30))
+    live.to(THIRD + timedelta(minutes=95))
     [item] = [i for i in live.w.page.items if i["alert"].flag.window == THIRD]
     assert item["summary"]["share_with_a_known_status"] == 0
-    live.w.kept.set(next_daily=(THIRD + timedelta(hours=2)).isoformat())
-    live.to(THIRD + timedelta(hours=2, minutes=10))
+    live.w.kept.set(next_daily=(THIRD + timedelta(hours=3)).isoformat())
+    live.to(THIRD + timedelta(hours=3, minutes=10))
     [daily] = live.told("daily")
     assert [line for line in daily["lines"] if line.startswith("Is this yours?")] == [
         f"Is this yours? 1 IP address read 300 different pages in 10 minutes, starting at 10 Jan 06:00 UTC, and most of them worked (burst {item['n']})."]

@@ -15,7 +15,7 @@ A message for each burst says what happened, how serious it is, and which rule o
 
 With [the AI check](AI.md) on, you get a message when the reviewers confirm an attack. If the AI fails, takes too long, or has checked 50 bursts that day, the message still goes out, marked "not confirmed", so a broken AI check can't hide an attack. With the AI check off, you get a message for every burst except the small ones, also marked "not confirmed". A small burst has under 50 requests and no safe rule or limit.
 
-Once a day, a message says that awaf is still watching, how much it read, and which bursts were small or not confirmed. When a few addresses read many of your pages, it asks "Is this yours?", because only you know if that was a tool of yours or of a partner. If this message doesn't come, `awaf watch` isn't running. PagerDuty doesn't get it, because it would page someone every day.
+Once a day, a message says that awaf is still watching, how much it read, and which bursts were small or not confirmed. When a few addresses read many of your pages, it asks "Is this yours?", because only you know if that was a tool of yours or of a partner. If the answer codes for such a burst come too late for one daily message, a later one asks, once. If this message doesn't come, `awaf watch` isn't running. PagerDuty doesn't get it, because it would page someone every day.
 
 When something is wrong, such as no new logs, an AWS sign-in that ran out or a full disk, you get a message, and one more when it is fixed. Where it can, awaf goes on watching with what still works.
 
@@ -24,6 +24,8 @@ You get at most 6 attack messages an hour. The rest are counted in one line and 
 ## How long it takes
 
 AWS saves firewall logs in files, about every 5 minutes. Expect a message about 10 to 30 minutes after a burst starts. We worked that out from how AWS saves logs, and haven't measured it on a real account. CloudFront's access logs usually come within an hour, but can take a day. A burst that only shows up as failed requests can take that long too.
+
+With the AI check on, one kind of burst waits: a few addresses that seem to do nothing but read many different pages. To judge those, awaf needs the answer codes (such as 200 or 404) from your access logs. If they aren't there yet, it waits for them, at most 60 minutes after it found the burst. Then it asks the AI with what it has, and the message says that the codes were missing. Because awaf checks every 5 minutes, the longest delay is about 65 minutes on top of the usual 10 to 30, so 75 to 95 minutes after the burst starts. It can only be longer if awaf was off, or if you run `awaf watch --once` less often than every 5 minutes. No other burst waits, and nothing waits if you have no access logs.
 
 ## Run it day and night
 
