@@ -4,6 +4,36 @@ What changed for people who use awaf. Newest first. Versions follow [semantic ve
 
 ## Not released yet
 
+Finding bursts
+
+- A new detector. It looks for signs of an attack, such as many failed requests or pages that only scanning tools ask for, and no longer only for something new. [The benchmark](bench/README.md) has the numbers.
+- When no rule is safe, awaf can suggest a limit on requests from one visitor.
+- Small bursts without safe advice are listed once a day. They don't send a message of their own.
+- A crawler's name is trusted only from its owner's own addresses.
+
+Rules
+
+- Each suggested rule is also written as Terraform code. Like the AWS JSON, it only counts.
+- `awaf rules` says what a rule you added has counted, and what to do next.
+
+AI check
+
+- It can use Amazon Bedrock. We tested this against a stand-in, not yet against the real service.
+- `awaf questions` prints exactly what would be sent, and sends nothing.
+- A burst is never confirmed when the reviewer who looks for an attack found little.
+
+Running it
+
+- A container that runs as an ordinary user on a read-only disk, and a Terraform module for AWS Fargate. We ran it against a fake AWS, not yet on a real account.
+- `awaf start` says what the copy from AWS can cost before it asks to go on.
+- A broken log file is skipped by name, and dropped lines are counted.
+- On Windows, a log named `a.log.` or `a.log ` no longer makes awaf count `a.log` twice.
+
+Trust
+
+- [How awaf could be attacked](docs/THREAT-MODEL.md), [every connection it makes](docs/NETWORK.md) and [how to report a problem](SECURITY.md).
+- Every test runs on Linux, Windows and Mac. Builds come with a package list and a signature you can check.
+
 ## 0.2.0, 2026-12-26
 
 - `awaf watch` keeps watching and sends a message for each attack.
