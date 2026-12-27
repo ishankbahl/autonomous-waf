@@ -118,6 +118,13 @@ def test_a_limit_that_stops_only_part_of_a_burst_is_better_than_none():
     assert found[0].limit and rules.HALF <= found[0].replay.covers < rules.MIN_COVER
 
 
+# Traces: AWAF-ONE-ALERT, AWAF-LIMIT-SAFE
+def test_a_burst_that_goes_on_is_one_alert_even_when_its_limit_stops_only_part_of_it():
+    pages = lambda i: f"/item/{i}"
+    found = alerts([r for part in range(4) for r in (*tls_scan(USUAL, None, n=300, clients=1, path=pages, at=DAY + 5 * HOUR + part * HOUR / 6), *tls_scan(USUAL, None, n=150, clients=150, path=pages, at=DAY + 5 * HOUR + part * HOUR / 6))])
+    assert len(found) == 1 and len(found[0].again) >= 3
+
+
 # Traces: AWAF-ONE-ALERT
 def test_a_tool_that_comes_back_from_other_addresses_for_something_else_is_the_same_alert_when_its_rule_covers_it():
     scan = tls_scan("Collector/2.0", None, n=240, clients=40)

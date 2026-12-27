@@ -80,6 +80,11 @@ def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
     alerts_that_count = [a for a in alerts if not a.held or covers(a, f)]
     drafted = [a for a in alerts_that_count if a.advice and f.window - a.flag.window <= timedelta(days=detect.BASE_DAYS)]
     earlier = covering(con, f, drafted, events) or going_on(con, f, alerts_that_count, events) or repeated(f, alerts_that_count)
+    advice = rep = None
+    if not earlier:
+        advice, rep = rules.suggest(con, f, base, [a.rule for a in drafted if a.rule], fits, events)
+        # The same advice twice in a day is one alert, even when it stops only a part of the burst.
+        earlier = next((a for a in reversed(drafted) if advice and a.advice == advice and f.window - a.flag.window <= REPEAT_QUIET), None)
     if earlier and any(covers(a, f, bigger) for a in alerts if a is earlier or a.older is earlier):
         earlier.again.append(f)
         return None
@@ -87,7 +92,6 @@ def judge(con, f, alerts, base, fits=None, bigger=None, events="events"):
         a = Alert(f.window + timedelta(minutes=10), f, None, None, base["days"], older=earlier)
         alerts.append(a)
         return a
-    advice, rep = rules.suggest(con, f, base, [a.rule for a in drafted if a.rule], fits, events)
     limit = advice if isinstance(advice, rules.Limit) else None
     a = Alert(f.window + timedelta(minutes=10), f, None if limit else advice, rep, base["days"], limit=limit)
     if a.rule is None:
