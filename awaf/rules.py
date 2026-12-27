@@ -35,6 +35,8 @@ READER = 3
 HALF = 0.5
 GOOD = "(status BETWEEN 200 AND 299 OR status = 304)"
 NOT_APART = "NOT EXISTS (FROM d_apart x WHERE x.heavy AND x.client = e.client AND x.w = time_bucket(INTERVAL 10 MINUTE, e.ts))"
+# AWS lowers only A to Z, and lower() would also turn a few foreign letters into plain ones.
+LOWER = "translate({}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
 MATCH = {"starts": "starts_with({0}, {1})", "ends": "ends_with({0}, {1})", "has": "contains({0}, {1})", "is": "{0} = {1}"}
 
 
@@ -71,7 +73,7 @@ class Rule:
             parts.append("(" + " OR ".join(MATCH[how].format("tmpl", "?") for how, _ in self.parts) + ")")
             vals += [text for _, text in self.parts]
         if self.listed:
-            parts.append(f"regexp_matches(lower({'tmpl' if grouped else 'path'}), ?)")
+            parts.append(f"regexp_matches({LOWER.format('tmpl' if grouped else 'path')}, ?)")
             vals.append("|".join(re.escape(re.sub("[0-9]+", "*", w) if grouped else w) for w in self.listed))
         if self.ja4 is not None:
             parts.append("coalesce(ja4 = ?, FALSE)")
@@ -212,7 +214,7 @@ def quiet_names(con, base, events):
     if "names" not in base:
         day = base["day"]
         rows = con.execute(f"""WITH e AS (SELECT * FROM {events} e WHERE ts >= ? AND ts < ? AND {NOT_APART}),
-            ask AS (SELECT lower(path) AS page, client, count(*) AS n, bool_or(good_bot OR {GOOD}) AS needed FROM e WHERE regexp_matches(lower(path), ?) GROUP BY ALL),
+            ask AS (SELECT {LOWER.format('path')} AS page, client, count(*) AS n, bool_or(good_bot OR {GOOD}) AS needed FROM e WHERE regexp_matches({LOWER.format('path')}, ?) GROUP BY ALL),
             readers AS (SELECT client FROM e WHERE {GOOD} AND client IN (SELECT client FROM ask) GROUP BY client HAVING count(DISTINCT tmpl) >= {READER})
             SELECT page, bool_or(needed) OR count(r.client) >= 3, coalesce(sum(n) FILTER (r.client IS NOT NULL), 0) FROM ask LEFT JOIN readers r USING (client) GROUP BY page""",
             [day - timedelta(days=7), day, Rule(listed=known_names()).sql()[1][0]]).fetchall()

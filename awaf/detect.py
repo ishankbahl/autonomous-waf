@@ -41,7 +41,6 @@ GROUPS = {
     "ja4_tmpl": ("ja4", "tmpl"),
 }
 KEYS = ("client", "ua", "method", "tmpl", "ja4")
-COLUMNS = ("client", "net", "ua", "ja4", "method", "tmpl", "path")
 
 
 @dataclass
@@ -52,25 +51,16 @@ class Flag:
     score: float
     n: int
     facts: dict = field(default_factory=dict)
-    # Set when the requests are spread over more than one window. The span ends ten minutes after `window` starts.
+    # Set when the requests are spread over up to a day instead of one window.
     since: object = None
-    # Which part of an attack this is, and the plain reasons why it belongs to the others.
+    # Its part in a longer attack ("look", "guess" or "use"), and plain reasons why it belongs, never an address.
     role: str = ""
     because: tuple = ()
-    # Exactly which requests, when the keys only describe them. Each is (column, values). May hold addresses, so it is never shown.
+    # Its own condition and values, when the keys alone don't pick out the requests.
     match: tuple | None = None
 
-    @property
-    def start(self):
-        return self.window if self.since is None else self.since
-
     def sql(self):
-        """The condition and values that pick out these requests."""
-        if self.match is None:
-            return where(self.keys)
-        if any(col not in COLUMNS for col, _ in self.match):
-            raise ValueError("unknown column")
-        return " AND ".join(f"{col} IN ({', '.join('?' * len(vs))})" for col, vs in self.match), [v for _, vs in self.match for v in vs]
+        return self.match or where(self.keys)
 
 
 def at(t):
@@ -101,7 +91,7 @@ def set_apart(con, day, events, bursts):
     for flag in bursts:
         if day <= flag.window < day + DAY:
             cond, vals = flag.sql()
-            con.execute(f"INSERT INTO burst SELECT time_bucket({WINDOW}, ts), client, count(*) FROM {events} WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY ALL", [flag.start, flag.window + TEN, *vals])
+            con.execute(f"INSERT INTO burst SELECT time_bucket({WINDOW}, ts), client, count(*) FROM {events} WHERE ts >= ? AND ts < ? AND NOT good_bot AND {cond} GROUP BY ALL", [flag.since or flag.window, flag.window + TEN, *vals])
     # A visitor who sent only a few of the burst's requests may be a real one, so a rule must still answer for hitting them.
     con.execute(f"""INSERT INTO d_apart SELECT {d}, w, client, bool_or(heavy) FROM (
         SELECT w, client, n >= {DEFAULTS['min_requests']} AS heavy FROM burst UNION ALL
@@ -122,17 +112,17 @@ def summarise(con, day, events, bursts=()):
         WHERE client IN (SELECT client FROM cell GROUP BY client HAVING sum(bad) <= 0.2 * sum(n)) GROUP BY tmpl""")
     set_apart(con, day, events, bursts)
     con.execute(f"INSERT INTO d_hist SELECT {d}, ua, fam, method, tmpl, ja4, asn, good_bot, sum(n), sum(bad) FROM cell ANTI JOIN (SELECT * FROM d_apart WHERE heavy) USING (w, client) GROUP BY ALL")
-    con.execute("CREATE OR REPLACE TEMP TABLE calm AS SELECT * FROM cell ANTI JOIN d_apart USING (w, client)")
-    con.execute(f"INSERT INTO d_visit SELECT {d}, n, count(*) FROM (SELECT sum(n) AS n FROM calm WHERE NOT good_bot GROUP BY client, w) GROUP BY n")
+    con.execute("CREATE OR REPLACE TEMP TABLE cell_normal AS SELECT * FROM cell ANTI JOIN d_apart USING (w, client)")
+    con.execute(f"INSERT INTO d_visit SELECT {d}, n, count(*) FROM (SELECT sum(n) AS n FROM cell_normal WHERE NOT good_bot GROUP BY client, w) GROUP BY n")
     for kind, cols in {**GROUPS, "fam": ("fam",), "fam_tmpl": ("fam", "tmpl")}.items():
         a, b = cols[0], cols[1] if len(cols) > 1 else "NULL"
         only = f" WHERE {a} IS NOT NULL"
         if kind == "client":
             continue
         if kind == "method_tmpl":
-            inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, max(n) AS one FROM (SELECT method, tmpl, w, client, sum(n) AS n FROM calm{only} GROUP BY ALL) GROUP BY method, tmpl, w"
+            inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, max(n) AS one FROM (SELECT method, tmpl, w, client, sum(n) AS n FROM cell_normal{only} GROUP BY ALL) GROUP BY method, tmpl, w"
         else:
-            inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, NULL AS one FROM calm{only} GROUP BY {', '.join(cols)}, w"
+            inner = f"SELECT {a} AS a, {b} AS b, sum(n) AS n, NULL AS one FROM cell_normal{only} GROUP BY {', '.join(cols)}, w"
         con.execute(f"INSERT INTO d_peak SELECT {d}, '{kind}', a, b, max(n), max(one) FROM ({inner}) GROUP BY a, b")
 
 
@@ -252,7 +242,7 @@ def inside(flag, events=None):
     cond, vals = flag.sql()
     if events is None and flag.since is None:
         return "cur", f"w = ? AND {cond}", [flag.window, *vals]
-    return f"({rows_sql(events or 'events', f'e.ts >= {at(flag.start)} AND e.ts < {at(flag.window + TEN)}')})", cond, vals
+    return f"({rows_sql(events or 'events', f'e.ts >= {at(flag.since or flag.window)} AND e.ts < {at(flag.window + TEN)}')})", cond, vals
 
 
 def merge(con, flags):

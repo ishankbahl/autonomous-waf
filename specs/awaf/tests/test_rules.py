@@ -123,3 +123,11 @@ def test_a_network_that_ordinary_visitors_use_is_not_blocked_alone():
     con = site(attack)
     con.execute("UPDATE events SET asn = 64500")
     assert all(a.rule is None or a.rule.asn is None for a in run.run(con, DAY, 1))
+
+
+# Traces: AWAF-NAMES
+def test_listed_names_match_the_letters_aws_would_match():
+    con = site(scan("x", 3, 3, lambda i: ("/.KuBe/config", "/.\u212aube/config", "/.%6bube/config")[i]))
+    for grouped in (False, True):
+        cond, vals = rules.Rule(listed=(".kube/",)).sql(grouped=grouped)
+        assert con.execute(f"SELECT path FROM events WHERE ua = 'x' AND {cond}", vals).fetchall() == [("/.KuBe/config",)]
