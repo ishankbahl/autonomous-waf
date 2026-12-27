@@ -268,12 +268,16 @@ def add_status(con, visits="visits", access="access", by_id=None):
         span = con.execute("SELECT min(ts), max(ts) FROM a").fetchone()
         both, same = con.execute("SELECT count(*), count(*) FILTER (id IN (SELECT id FROM a)) FROM w WHERE ts BETWEEN ? AND ?", span).fetchone()
         by_id = both == 0 or same >= 0.5 * both
+    # Access logs are stamped when the answer went out and only to the second, so the match may be slightly later than the request.
+    by_time = """SELECT w.* EXCLUDE (rn), CASE WHEN a.ts <= w.ts + INTERVAL 60 SECOND THEN a.status END AS status
+        FROM {} w ASOF LEFT JOIN (SELECT ts + INTERVAL 1 SECOND AS late, * FROM {}) a ON w.ip = a.ip AND w.path = a.path AND a.late >= w.ts"""
     if by_id:
-        con.execute("CREATE OR REPLACE TABLE joined AS SELECT w.* EXCLUDE (rn), a.status FROM w LEFT JOIN a ON w.id = a.id AND w.rn = a.rn")
+        # A visitor may be able to choose this number, so one that is in a single log must not hide how the request ended.
+        same = "w.id = a.id AND w.rn = a.rn"
+        rest = by_time.format(f"(SELECT * FROM w ANTI JOIN a ON {same})", f"(SELECT * FROM a ANTI JOIN w ON {same})")
+        con.execute(f"CREATE OR REPLACE TABLE joined AS SELECT w.* EXCLUDE (rn), a.status FROM w JOIN a ON {same} UNION ALL {rest}")
     else:
-        # Access logs are stamped when the answer went out and only to the second, so the match may be slightly later than the request.
-        con.execute("""CREATE OR REPLACE TABLE joined AS SELECT w.* EXCLUDE (rn), CASE WHEN a.ts <= w.ts + INTERVAL 60 SECOND THEN a.status END AS status
-            FROM w ASOF LEFT JOIN (SELECT ts + INTERVAL 1 SECOND AS late, * FROM a) a ON w.ip = a.ip AND w.path = a.path AND a.late >= w.ts""")
+        con.execute("CREATE OR REPLACE TABLE joined AS " + by_time.format("w", "a"))
     con.execute("DROP TABLE a; DROP TABLE w")
     return by_id
 

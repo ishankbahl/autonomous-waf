@@ -99,6 +99,15 @@ def test_ids_that_differ_fall_back_to_time_visitor_and_page(tmp_path):
     assert [s for s, in logs.con.execute("SELECT status FROM events ORDER BY ts").fetchall()] == [r["status"] for r in rows]
 
 
+def test_a_request_number_found_in_one_log_only_does_not_hide_the_answer(tmp_path):
+    rows = visits(days=5)
+    aws.write_waf(tmp_path, [r | {"ts": utc(r["ts"])} for r in rows], minutes=60)
+    aws.write_access(tmp_path, [r | {"i": -r["i"] - 1 if 300 <= n < 400 else r["i"]} for n, r in enumerate(rows)], "tsv")
+    logs = aws_logs.load(tmp_path)
+    assert "ids_differ" not in names(logs)
+    assert [s for s, in logs.con.execute("SELECT status FROM events ORDER BY ts").fetchall()] == [r["status"] for r in rows]
+
+
 def test_visitor_address_comes_from_the_proxy_header(tmp_path):
     rows = [r | {"ip": "172.70.1.1", "ja4": TOOL_TLS} for r in visits(days=5)]
     aws.write_waf(tmp_path, [r | {"ts": utc(r["ts"])} for r in rows], minutes=60, source="ALB", site="123456789012-app/shop/50dc6c495c0c9188", headers=[("cf-connecting-ip", "203.0.113.9"), ("X-Forwarded-For", "6.6.6.6, 203.0.113.9")])

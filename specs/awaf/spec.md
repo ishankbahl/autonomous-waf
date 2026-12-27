@@ -374,7 +374,7 @@ Every build comes with a list of the packages awaf installs, in the CycloneDX fo
 
 **Acceptance criteria:**
 - AWS WAF logs, CloudFront logs (old and new style) and load balancer logs are read, alone or together.
-- A request in both the firewall and access logs is counted once, matched by its ID, or by time, visitor and page when the IDs differ.
+- A request in both the firewall and access logs is counted once, matched by its ID, or by time, visitor and page when the IDs differ. A request whose ID is in one log only is matched by time, visitor and page too, so a visitor who sends a made-up ID can't hide that a sign-in failed.
 - Query text, cookies and other headers are never stored.
 - Only whole days are scored.
 
@@ -511,7 +511,7 @@ The tests read the Dockerfile. The workflow `container.yml` builds the image and
 - The health check fails when no check has finished for 30 minutes. A container that has just started gets 3 hours.
 - Only a pushed version tag publishes the image, after every check in the workflow. It publishes the image that was checked and builds nothing.
 
-### AWAF-TERRAFORM: Always on in AWS, with the rights `awaf permissions` prints
+### AWAF-ALWAYS-ON: Always on in AWS, with the rights `awaf permissions` prints
 **Verification:** test
 
 The module is in `deploy/terraform`. The workflow `container.yml` also validates it, runs its own tests against a made-up AWS, and scans it.
