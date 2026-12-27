@@ -52,7 +52,9 @@ def decide(first, answers):
         return None
     second = WEIGHTS["second"]
     p = chance(second["weights"], second["bias"], votes(first, answers))
-    if p >= second["confirm"]:
+    weak = answers.get("attack") and RANK[answers["attack"]["case_strength"]] <= 1
+    # The first model never outvotes a reviewer who looked for an attack and found little.
+    if p >= second["confirm"] and not weak:
         harm = answers.get("damage") and RANK[answers["damage"]["if_left_alone"]] >= 2
         return p, "critical" if harm else "high"
     return p, "medium" if p >= second["confirm"] / 2 else "low"

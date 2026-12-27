@@ -61,6 +61,16 @@ def test_votes_for_normal_traffic_are_not_overruled_by_the_first_model():
 
 
 # Traces: AWAF-CONFIRM
+def test_a_weak_case_for_an_attack_is_never_confirmed():
+    for case in ("none", "weak"):
+        for business in ("none", "weak", None):
+            for harm in ("low", "medium", "high"):
+                assert model.decide(0.997, answers(case, business, harm))[1] not in model.ALERT
+    assert model.decide(0.997, answers("weak", "weak"))[1] == "medium"
+    assert model.decide(0.997, answers("fair", "weak"))[1] in model.ALERT
+
+
+# Traces: AWAF-CONFIRM
 def test_the_first_model_settles_a_tie():
     assert model.decide(0.85, answers("fair", "fair"))[1] == "high"
     assert model.decide(0.4, answers("fair", "fair"))[1] not in model.ALERT

@@ -108,6 +108,7 @@ With the AI check on, three reviewers answer, and a second small model turns the
 - The reviewers are told that a page is new, and what share of the new pages worked. They are never told that the site lacks a page unless its status says so.
 - A status that has not arrived yet is given as "unknown", never as zero failures. The shares count only the requests whose status is known, and that share is given too.
 - One missing answer still gives a decision. With two missing, the burst is "not reviewed".
+- When the attack reviewer itself finds the case for an attack weak or missing, the burst is never confirmed. At most it is "unclear".
 - If the AI fails, is too slow, loses its sign-in or reaches its daily limit, the alert still goes out, marked "not confirmed".
 - With the AI check off, every burst except small ones (AWAF-SMALL) is sent, marked "not confirmed".
 - The AI's explanation is written only for confirmed attacks, and never changes a rule.
