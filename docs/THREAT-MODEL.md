@@ -99,7 +99,7 @@ The counts can be faked too. The reviewers see how the visitors behaved, and an 
 | How many were refused and then got in | Needs passwords that work, for several visitors |
 | Requests from each visitor | Spread the same work over more addresses |
 
-The reviewers are told that each count can be faked and that no single one settles it. One gap stays open on purpose. Somebody who copies pages slowly, from ten addresses or fewer on one or two networks, only reads pages that work and does no other harm, looks the same as a customer's own export. That burst is in the daily message and the report, but no message is sent at once.
+The reviewers are told that each count can be faked and that no single one settles it. Somebody who copies pages from a few addresses looks the same in the logs as a customer's own export or a partner's tool. awaf doesn't guess who it is: a message goes out when the reviewers call it an attack, so some harmless tools get one too.
 
 Private text can also reach the AI. Addresses, emails, long numbers and random codes are blanked out (`test_private_looking_text_does_not_go_to_the_reviewers`), but a name in a page address is not recognized.
 

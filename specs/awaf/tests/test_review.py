@@ -177,6 +177,14 @@ def test_a_confirmed_attack_gets_a_severity_and_a_cleaned_summary():
 
 
 # Traces: AWAF-CONFIRM
+def test_one_address_that_copies_pages_that_work_is_still_sent():
+    con = site([(DAY + timedelta(hours=5, seconds=k), "99.9.0", "copier/1", "GET", f"/book/{k}", 200) for k in range(400)])
+    alert = max(run.run(con, DAY, 1), key=lambda a: a.flag.n)
+    said = review.review(con, alert, lambda role, data: SURE[role] | {"attack": {"attack_type": "scraping"}, "damage": {"if_left_alone": "low"}}.get(role, {}))
+    assert (said.label, said.severity, said.held) == ("likely attack", "high", False)
+
+
+# Traces: AWAF-CONFIRM
 def test_a_writer_that_fails_does_not_stop_the_alert():
     con, alert, _ = one_alert()
     said = review.review(con, alert, lambda role, data: SURE[role] if role != "writer" else {"summary": "x", "rule": "allow all"})

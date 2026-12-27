@@ -63,6 +63,7 @@ A busy moment is made-up harmless traffic on a real log, such as an app update, 
 | 1 | Nothing | 5 of 10 |
 | 2 | A burst whose attack case is weak is never confirmed. Same answers as round 1, decided again | 7 of 10 |
 | 3 | The reviewers see how the visitors behaved. 14 more moments | 20 of 24 |
+| 4 | A few addresses that only read pages are judged like any other burst again, because made-up copying attacks were held back too. Six of the nine moments left open in round 3 are now asked | 20 of 30 |
 
 - **These are practice numbers.** The wording and the rules were changed after reading the answers, so they say little about new moments. The final moments are a separate set, locked by its hash in `bench/busy.py` and asked once.
 - **The rounds can't be compared.** The detector changed between round 2 and round 3, so the reviewers saw other bursts.

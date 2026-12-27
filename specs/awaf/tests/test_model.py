@@ -100,35 +100,3 @@ def test_one_answer_alone_decides_nothing_but_two_can():
     assert model.decide(0.99, {}) is None
     assert model.decide(0.9, answers("strong", None))[1] == "high"
     assert model.decide(0.9, answers(None, "strong"))[1] not in model.ALERT
-
-
-def reading(**other):
-    return {"requests": 900, "different_visitors": 1, "different_networks": 1, "different_pages": 900, "share_with_a_known_status": 1.0, "share_that_failed": 0.03, "visitor_text": {"methods": [{"text": "GET", "requests": 900}]}} | other
-
-
-def scraping(harm="medium", kind="scraping"):
-    said = answers("strong", "fair", harm)
-    return said | {"attack": said["attack"] | {"attack_type": kind}}
-
-
-# Traces: AWAF-CONFIRM
-def test_a_few_visitors_who_only_read_are_unclear_unless_the_harm_is_high():
-    assert model.decide(0.99, scraping())[1] == "critical"
-    for harm in ("none", "low", "medium"):
-        assert model.decide(0.99, scraping(harm), reading())[1] == "medium"
-        assert model.decide(0.99, scraping(harm), reading(different_visitors=10, different_networks=2))[1] == "medium"
-    assert model.decide(0.99, scraping("high"), reading())[1] == "critical"
-
-
-# Traces: AWAF-CONFIRM
-@pytest.mark.parametrize("other", [
-    {"different_visitors": 11}, {"different_visitors": 3, "different_networks": 3}, {"different_pages": 449}, {"share_that_failed": 0.21}, {"share_that_failed": "unknown"}, {"share_with_a_known_status": 0.89}, {"earlier_stages": {}},
-    {"visitor_text": {"methods": [{"text": "GET", "requests": 890}, {"text": "POST", "requests": 10}]}}])
-def test_anything_more_than_a_few_visitors_reading_is_still_confirmed(other):
-    assert model.decide(0.99, scraping(), reading(**other))[1] == "critical"
-
-
-# Traces: AWAF-CONFIRM
-def test_reading_is_no_excuse_for_another_kind_of_attack_or_a_missing_answer():
-    assert model.decide(0.99, scraping(kind="scan"), reading())[1] == "critical"
-    assert model.decide(0.99, scraping() | {"damage": None}, reading())[1] == "high"

@@ -261,7 +261,7 @@ def review(con, alert, ask=ask_api, failed=None):
     with ThreadPoolExecutor(len(ROLES)) as pool:
         both = dict(zip(ROLES, pool.map(one, ROLES)))
     answers = {role: answer for role, (answer, _) in both.items()}
-    decided = model.decide(model.first(alert.flag), answers, data)
+    decided = model.decide(model.first(alert.flag), answers)
     if not decided:
         why = next(why for _, why in both.values() if why)
         if failed is not None:

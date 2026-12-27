@@ -46,24 +46,15 @@ def votes(first, answers):
     }
 
 
-# A partner's tool or a crawler and a stranger copying the site look the same in logs.
-def only_reads(data):
-    return (
-        "earlier_stages" not in data and data["different_visitors"] <= 10 and data["different_networks"] <= 2 and data["different_pages"] >= data["requests"] / 2
-        and data["share_that_failed"] != "unknown" and data["share_with_a_known_status"] >= 0.9 and data["share_that_failed"] <= 0.2
-        and all(m["text"] in ("GET", "HEAD") for m in data["visitor_text"]["methods"]))
-
-
 # One reviewer alone may neither confirm nor dismiss a burst.
-def decide(first, answers, data=None):
+def decide(first, answers):
     if sum(bool(a) for a in answers.values()) < 2:
         return None
     second = WEIGHTS["second"]
     p = chance(second["weights"], second["bias"], votes(first, answers))
     weak = answers.get("attack") and RANK[answers["attack"]["case_strength"]] <= 1
     # The first model never outvotes a reviewer who looked for an attack and found little.
-    harm = RANK[answers["damage"]["if_left_alone"]] if answers.get("damage") else None
-    copying = data and harm is not None and harm < RANK["high"] and answers.get("attack") and answers["attack"]["attack_type"] == "scraping" and only_reads(data)
-    if p >= second["confirm"] and not weak and not copying:
-        return p, "critical" if harm and harm >= 2 else "high"
+    if p >= second["confirm"] and not weak:
+        harm = answers.get("damage") and RANK[answers["damage"]["if_left_alone"]] >= 2
+        return p, "critical" if harm else "high"
     return p, "medium" if p >= second["confirm"] / 2 else "low"
