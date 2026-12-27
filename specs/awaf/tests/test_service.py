@@ -1,5 +1,7 @@
 """`awaf watch` for several firewalls at once, with a settings file and a made-up clock (2026-12-27)."""
+import gzip
 import io
+import json
 import pathlib
 import re
 import shutil
@@ -9,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 import duckdb
 import pytest
 from fake_aws import acl_arn
-from test_watch import BEGAN, FIRST, S3, SECOND, Cloud, made  # noqa: F401 - made is a fixture
+from test_watch import BEGAN, FIREWALL_BUCKET, FIRST, S3, SECOND, Cloud, browsers, files, made  # noqa: F401 - made is a fixture
 
 from awaf import aws_setup, cli, detect, health, kept, lock, metrics, places, service, store, told, watch
 from awaf.messages import Stop
@@ -194,6 +196,46 @@ def burst_lines(path):
         return con.execute("SELECT * FROM alerts ORDER BY n").fetchall()
     finally:
         con.close()
+
+
+# The same logs as if Cloudflare were in front: its address connects, and the visitor's address is in a header.
+def behind_cloudflare(stored):
+    out = {}
+    for (bucket, key), (when, data) in stored.items():
+        lines = gzip.decompress(data).decode("utf-8").splitlines()
+        for n, line in enumerate(lines):
+            if bucket == FIREWALL_BUCKET:
+                request = json.loads(line)
+                asked = request["httpRequest"]
+                asked["headers"].append({"name": "CF-Connecting-IP", "value": asked["clientIp"]})
+                asked["clientIp"] = "172.70.1.1"
+                lines[n] = json.dumps(request)
+            elif not line.startswith("#"):
+                parts = line.split("\t")
+                lines[n] = "\t".join([*parts[:4], "172.70.1.1", *parts[5:]])
+        out[bucket, key] = when, gzip.compress(("\n".join(lines) + "\n").encode())
+    return out
+
+
+# Traces: AWAF-SEVERAL, AWAF-PROXY
+def test_each_firewall_keeps_its_own_answer_about_what_is_in_front_of_it(office):
+    normal = browsers(BEGAN - timedelta(days=8), SECOND)
+    guesses = [normal[0] | {"ts": (FIRST + timedelta(seconds=i / 4)).replace(tzinfo=UTC), "ip": f"99.9.0.{i % 3}", "method": "POST", "path": "/login", "status": 401} for i in range(900)]
+    # Without a fingerprint, which awaf ignores behind a proxy, a limit is the best step for both.
+    plain = files(office.folder / "logs", [r | {"ja4": None} for r in sorted(normal + guesses, key=lambda r: r["ts"])])
+    office.clouds["blog"].stored = plain
+    office.clouds["shop"].stored = behind_cloudflare(plain)
+    assert office.go(FIRST + timedelta(minutes=20), start=FIRST - timedelta(minutes=8)) == 0
+    found = {}
+    for name in BLOCKS:
+        con = duckdb.connect(str(office.state(name)), read_only=True)
+        found[name] = {c for c, in con.execute("SELECT DISTINCT client FROM visits WHERE client LIKE '99.9.%' OR client LIKE '172.%'").fetchall()}
+        con.close()
+        rule, = (office.folder / "report" / name / "rules").glob("awaf-2*.json")
+        limit = json.loads(rule.read_text("utf-8"))["Statement"]["RateBasedStatement"]
+        by = {"shop": ("FORWARDED_IP", {"HeaderName": "CF-Connecting-IP", "FallbackBehavior": "NO_MATCH"}), "blog": ("IP", None)}[name]
+        assert (limit["AggregateKeyType"], limit.get("ForwardedIPConfig")) == by
+    assert found == dict.fromkeys(BLOCKS, {"99.9.0.0", "99.9.0.1", "99.9.0.2"})
 
 
 # Traces: AWAF-SEVERAL

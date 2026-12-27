@@ -88,6 +88,14 @@ def key(facts):
     return facts.get("limit_by", None if facts["behind_proxy"] else "IP")
 
 
+# awaf 0.2.0 saw no proxy in front of a CloudFront distribution, also when every address in the logs was Cloudflare's.
+def key_before(con, facts):
+    """What a limit must count by in a week that an older version saved: "IP", or None when a proxy was in front."""
+    known = inside("client", " ".join(RANGES.values()))
+    most = con.execute(f"SELECT avg(n) > 0.5 FROM (SELECT round(avg({known}::INT)) AS n FROM events GROUP BY ts::DATE)").fetchone()[0]
+    return None if facts["behind_proxy"] or most else "IP"
+
+
 def no_limit(facts):
     """Why there can be no limit and what to do about it, or nothing when there can be one."""
     return "" if key(facts) else NO_LIMIT[facts.get("proxy")]

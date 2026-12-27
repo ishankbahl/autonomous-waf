@@ -254,6 +254,9 @@ def reopen(path, folder, memory="4GB", threads=4):
             if kept.get("layout", LAYOUT) > LAYOUT:
                 con.close()
                 raise Stop("kept_newer", folder=where)
+            facts = kept.get("facts")
+            if "limit_by" not in facts:
+                kept.set(facts=facts | {"limit_by": proxies.key_before(con, facts)})
             return kept
     except duckdb.CatalogException:
         pass

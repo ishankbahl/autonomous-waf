@@ -240,6 +240,28 @@ def test_watching_stops_giving_limits_once_somebody_goes_around_cloudflare(tmp_p
     k.con.close()
 
 
+# awaf 0.2.0 saw no proxy in front of a CloudFront distribution, also when every address in the logs was Cloudflare's.
+# Traces: AWAF-PROXY, AWAF-RESTART
+@pytest.mark.parametrize("way,flood_way,behind,can", [
+    ("none", "none", False, True), ("none", "Cloudflare", False, True), ("Cloudflare", "none", False, False), ("Cloudflare", "none", True, False)])
+def test_a_week_saved_by_an_older_version_gets_a_limit_only_without_a_proxy(tmp_path, monkeypatch, way, flood_way, behind, can):
+    from awaf import aws_rules, kept, proxies
+    from awaf.rules import Limit
+    today, db = datetime(2026, 1, 1 + DAYS), tmp_path / "watch.duckdb"
+    if not behind:
+        monkeypatch.setattr(proxies, "in_front", lambda *a: "")
+    flood = [r | {"way": flood_way} for r in rush(3000)]
+    write(tmp_path / "logs", sent([*reading(600), *flood], way), source="CF", site="123456789012:EDFDVBD6EXAMPLE")
+    k = kept.begin(aws_logs.load(tmp_path / "logs", db=db, until=today), today, today, [])
+    k.set(proxy=behind, facts={n: v for n, v in k.get("facts").items() if n not in ("proxy", "limit_by")} | {"behind_proxy": behind})
+    k.con.close()
+    for _ in range(2):
+        k = kept.reopen(db, tmp_path / "logs")
+        facts = k.get("facts")
+        assert aws_rules.fits_for(facts)(Limit(50)) is can and ("awaf watch --forget" in proxies.no_limit(facts)) is not can
+        k.con.close()
+
+
 def test_terraform_refuses_a_limit_key_it_does_not_know():
     with pytest.raises(terraform.DoesNotFit):
         terraform.statement({"RateBasedStatement": {"Limit": 50, "EvaluationWindowSec": 300, "AggregateKeyType": "FORWARDED_IP", "ForwardedIPConfig": {"HeaderName": "X", "FallbackBehavior": "NO_MATCH", "More": 1}}}, terraform.LEVELS)

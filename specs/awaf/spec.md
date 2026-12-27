@@ -235,7 +235,7 @@ When the detector links a burst to earlier ones, each part has a time, a size, a
 **Verification:** test
 
 **Acceptance criteria:**
-- Each firewall has its own normal traffic, its own saved state, its own report and its own messages. Every message names the firewall, and the account if the file gives it a name.
+- Each firewall has its own normal traffic, its own answer about what is in front of it, its own saved state, its own report and its own messages. Every message names the firewall, and the account if the file gives it a name.
 - They are checked one after another, and only the one being checked is open, so the memory needed does not grow with their number.
 - What is normal is worked out as often as with one firewall: once a day, and at most once an hour when late logs change it. Between two checks it lies in the saved state, and goes when the visits it came from go. A new start works it out again.
 - A firewall that fails (sign-in ran out, no logs, damaged state) is told in a message and tried again at the next check. The others are checked as always.
@@ -493,6 +493,7 @@ Behind Cloudflare or CloudFront, every request reaches the firewall from the pro
   - with no known proxy in front: the address that connected;
   - behind Cloudflare: `CF-Connecting-IP`, but only when every allowed request came through Cloudflare. A visitor who can go around Cloudflare can write any address there. `awaf watch` keeps checking this, and stops giving limits when it is no longer true;
   - behind CloudFront: no limit. AWS counts by the first address in `X-Forwarded-For`, which the visitor can choose. The next step is a web ACL on the CloudFront distribution itself, where the visitor's address is the one that connects.
+- A week saved by an older version doesn't say what a limit must count by. If it says that there was a proxy, or if most addresses on most days are Cloudflare's or CloudFront's own, there is no limit. The reason says to run `awaf watch --forget`.
 
 ### AWAF-JA4: Connection fingerprints
 **Verification:** test
