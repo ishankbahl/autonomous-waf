@@ -72,6 +72,28 @@ Two other counts look less good for awaf:
 - Counted from the moment a method reacts, each tool counted once, `814afe0` stopped 0.436 of the attack requests and the OWASP lists 0.425. That is about the same. The simple methods together stopped more: 0.520 within the 0.01%, and 0.647 without that limit. awaf reacts to a burst after it has started, and assumes that somebody adds its rule at once.
 - Of the 88 attacks, 59 were caught by awaf and by at least one of the eleven simple methods, 8 only by awaf, 9 only by a simple method, and 12 by nothing. So all simple methods together caught 68 and awaf 67.
 
+### awaf without the list it borrowed
+
+Added on 2026-12-27 and measured that day at `7a20a8a`, where every number in the tables above is still the same. No mark is held against it. awaf ships a changed copy of an OWASP list of file names and can make a rule from it. Here that rule is switched off and everything else stays the same.
+
+| | With the rule from the list | Without it | OWASP lists |
+|---|---|---|---|
+| Tools caught | 0.720 | 0.648 | 0.476 |
+| Ahead of the OWASP lists by (95% range) | +0.245 (+0.126 to +0.376) | +0.172 (+0.040 to +0.315) | |
+| Attack requests stopped, from the moment it reacts | 0.436 | 0.272 | 0.425 |
+| Normal requests hit, library | 0.0022% | 0.0022% | 0.0010% |
+| Normal requests hit, shop | 0.0020% | 0.0020% | 0.0077% |
+| Normal requests hit, homepage | 0.0071% | 0.0071% | 0.2630% |
+| False alarms a day, library | 0.04 | 0.04 | |
+| False alarms a day, shop | 0.19 | 0.19 | |
+| False alarms a day, homepage | 0.33 | 0.33 | |
+| False alarms a day, homepage, with bursts that are only listed | 0.89 | 0.89 | |
+
+- Without the list, awaf still catches more tools than the OWASP lists, but the lead is smaller and the low end of its range is close to zero.
+- Counted from the moment a method reacts, awaf without the list stops far fewer attack requests than the OWASP lists. So on that count awaf owes its result to the borrowed list.
+- Without the list, awaf catches 59 of the 88 attacks. 8 are caught only by awaf and 17 only by a simple method.
+- The rule from the list costs nothing here: as many normal requests are hit with it as without it, and there are as many false alarms.
+
 ## Attacks in several stages
 
 This is a second tuning part, with attacks in several stages, attacks from many addresses and slow attacks, planted in the library and the shop. Measured on 2026-12-27 at `379784a`. The marks are held against the column without fingerprints, which is the harder one.
@@ -89,6 +111,33 @@ This is a second tuning part, with attacks in several stages, attacks from many 
 
 `814afe0` doesn't join stages at all, so it is far below most of these marks. "Wrongly joined" says nothing here, because nothing was joined.
 
+### The simple methods on the same attacks
+
+Added on 2026-12-27 and measured that day at `7a20a8a`. No mark is held against it. awaf and the simple methods are counted by the same code. "Stages caught" is not the same as "stages found" above: it counts what a rule or limit covers, not what an alert mentions.
+
+| Method | Spread-out attacks caught | Slow attacks caught | Stages caught | Multi-stage attacks with a safe rule | One rule for two or more stages | Normal requests hit |
+|---|---|---|---|---|---|---|
+| awaf without fingerprints | 3 of 18 | 1 of 12 | 34 of 92 | 19 of 34 | 2 of 20 | library 0.0027%, shop 0.0001% |
+| awaf with fingerprints | 7 of 18 | 2 of 12 | 48 of 92 | 22 of 34 | 10 of 20 | library 0.0022%, shop 0.0001% |
+| Failed-request limit, 5 minutes, set on the site's own week | 0 of 18 | 0 of 12 | 23 of 92 | 17 of 34 | 0 of 20 | library 0.0116%, shop 0.0038% |
+| Failed-request limit, one setting for all | 0 of 18 | 0 of 12 | 21 of 92 | 17 of 34 | 0 of 20 | library 0.0000%, shop 0.0000% |
+| Failed-request limit, 1 hour, set on the site's own week | 0 of 18 | 0 of 12 | 16 of 92 | 14 of 34 | 0 of 20 | library 0.0111%, shop 0.0409% |
+| Failed-request limit, 24 hours, set on the site's own week | 0 of 18 | 0 of 12 | 14 of 92 | 12 of 34 | 0 of 20 | library 0.0154%, shop 0.1131% |
+| Request limit, 5 minutes, set on the site's own week | 0 of 18 | 0 of 12 | 11 of 92 | 11 of 34 | 0 of 20 | library 0.0409%, shop 0.0060% |
+| Request limit, 1 hour, set on the site's own week | 0 of 18 | 0 of 12 | 11 of 92 | 11 of 34 | 0 of 20 | library 0.0454%, shop 0.0428% |
+| OWASP lists | 0 of 18 | 0 of 12 | 13 of 92 | 4 of 34 | 0 of 20 | library 0.0010%, shop 0.0077% |
+| OWASP lists, only those quiet in the site's own week | 0 of 18 | 0 of 12 | 13 of 92 | 4 of 34 | 0 of 20 | library 0.0010%, shop 0.0077% |
+| Request limit, 24 hours, set on the site's own week | 0 of 18 | 0 of 12 | 3 of 92 | 3 of 34 | 0 of 20 | library 0.3492%, shop 0.6083% |
+| List of script names | 6 of 18 | 4 of 12 | 19 of 92 | 0 of 34 | 0 of 20 | library 0.0097%, shop 0.0436% |
+| Request limit, one setting for all | 0 of 18 | 0 of 12 | 0 of 92 | 0 of 34 | 0 of 20 | library 0.0000%, shop 0.0000% |
+
+Stages found, stages joined and wrongly joined are not measured for a simple method. They count alerts and the links between them, and a simple method makes none.
+
+- **Spread-out and slow attacks:** the list of script names does better than awaf without fingerprints, 6 of 18 against 3, and 4 of 12 against 1. On slow attacks it's also ahead of awaf with fingerprints, 4 against 2. It hits 0.0436% of the shop's normal requests, more than the 0.01% that is allowed. No other simple method catches any of these attacks.
+- **Multi-stage attacks with a safe rule:** two failed-request limits come close to awaf without fingerprints, 17 of 34 against 19. One of them has the same setting for every site and hit no normal request at all. So on this line awaf is hardly better than a simple limit.
+- **Stages caught:** awaf catches 34 of 92, the best simple method 23.
+- **One rule for two or more stages:** no simple method has one. awaf has 2 of 20 without fingerprints and 10 of 20 with them.
+
 ## Why the detector changed
 
 The old version looked for something new on the site. A small site gets something new every day, so there it flagged ordinary visitors and suggested rules that hit more than a third of the normal requests. The newer version asks for a sign of an attack: many pages that don't exist, many guesses, repeated failures or a flood.
@@ -102,4 +151,4 @@ The old version looked for something new on the site. A small site gets somethin
 
 ## Run it again
 
-`uv run --group bench python -m bench.measure tune` prints the numbers of awaf, of the best simple method and of the methods together, and the lines about stages, for the version you have checked out. `uv run --group bench python -m bench.simple tune` prints the table of simple methods and chooses their settings again. [README.md](README.md) says how to get the data. The versions in between were never committed, so they are not in the tables.
+`uv run --group bench python -m bench.measure tune` prints the numbers of awaf, of the best simple method and of the methods together, awaf without the rule from the OWASP name list, and the lines about stages for awaf and for the simple methods, for the version you have checked out. `uv run --group bench python -m bench.simple tune` prints the table of simple methods and chooses their settings again. [README.md](README.md) says how to get the data. The versions in between were never committed, so they are not in the tables.
