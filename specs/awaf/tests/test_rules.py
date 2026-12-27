@@ -137,11 +137,11 @@ def test_listed_names_match_the_letters_aws_would_match():
         assert con.execute(f"SELECT path FROM events WHERE ua = 'x' AND {cond}", vals).fetchall() == [("/.KuBe/config",)]
 
 
-def crowd(ua, method="POST", n=240, clients=40, before=(), status=200):
+def crowd(ua, method="POST", n=240, clients=40, before=(), status=200, params=None):
     pages = (lambda i: "/signin") if method == "POST" else (lambda i: ("/", "/search")[i % 2])
     usual = [(DAY - timedelta(hours=h), f"10.1.{h}", CHROME, "POST", "/signin", 200) for h in range(1, 168)]
     sent = [(ts, client, name, method, path, status) for ts, client, name, _, path, status in scan(ua, n, clients, pages, status=status)]
-    return run.run(site([*usual, *before, *sent]), DAY, 1)
+    return run.run(site([*usual, *before, *sent]), DAY, 1, params)
 
 
 # Traces: AWAF-SPREAD
@@ -161,6 +161,15 @@ def test_a_tool_name_used_before_is_a_rule_only_together_with_the_forms_it_sends
         assert len(found) == 1 and found[0].rule.ua == ua and (found[0].rule.method or found[0].rule.paths) and found[0].replay.normal_hits == 0
         assert all(a.rule is None for a in [*crowd(ua, "GET", before=feed), *crowd(ua, before=feed)])
     assert all(a.rule is None for a in crowd(CHROME))
+
+
+# Traces: AWAF-SPREAD
+def test_the_rule_uses_the_same_numbers_as_the_search():
+    ua = "python-requests/2.31.0"
+    feed = [(DAY - timedelta(hours=8 * h), "10.1.200.1", ua, "GET", "/search", 200) for h in range(1, 20)]
+    assert [a.rule.ua for a in crowd(ua, before=feed, status=401)] == [ua]
+    # 240 forms in ten minutes are 120 times that page's usual peak of one.
+    assert [a.rule for a in crowd(ua, before=feed, status=401, params={"posts_over": 200})] == [None]
 
 
 # Traces: AWAF-SPREAD

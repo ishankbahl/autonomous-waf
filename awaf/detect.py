@@ -17,6 +17,10 @@ FULL_DAY = 300
 FULL_SHARE = 0.05
 # Three days in a row always hold a working day, so fewer can't show how busy a page gets.
 MIN_DAYS = 3
+# A tool may load the form before each try and one page after it. A person at work loads far more: about 50 for each form.
+PER_FORM = 3
+# When a name has more than this many requests for each form, its visitors mostly read.
+READS_TOO = 2
 
 # Tuned only on the tuning part of the benchmark, never on a locked part.
 DEFAULTS = {
@@ -29,15 +33,23 @@ DEFAULTS = {
     "threshold": 1.4,
     "probes": 8,
     "fails": 30,
+    # Times the usual day. In 128 days no ordinary refused requests got there, even counting from 10 on; five times happened six times.
     "fails_over": 10,
     "surge": 1.0,
+    # Also for a name seen before: from 30 on, two more self-named crawlers were false alarms.
     "surge_from": 50,
+    # Together with w_newagent this flags 30 requests for up to 10 pages, or 42 that are all for different pages.
     "w_crowd": 0.5,
+    # Fewer visitors can be one office or one class; the smallest spread-out attack we tuned on had 12.
     "crowd_from": 12,
+    # With fewer requests, a crawler that says its own name was a false alarm.
     "crowd_sends": 30,
+    # With this weight, 30 forms at 3 times the page's peak just reach the threshold.
     "w_posts": 0.6,
+    # Ordinary forms passed both lines twice in 128 days, and nine times with 1.5 times the peak.
     "posts_from": 30,
     "posts_over": 3,
+    # At least four forms an hour, day and night. Slower guessing can't be told from people.
     "day_from": 100,
     # One page every six seconds for ten minutes is more than a person at work loads or sends.
     "one_from": 100,
@@ -277,17 +289,18 @@ def by_the(long, step, con, kind, before, least, people, start, end, base, p, ev
     cols = ", ".join(GROUPS[kind])
     same = " AND ".join(f"c.{k} = s.{k}" for k in GROUPS[kind])
     parts, back = minutes(long - step), minutes(long - TEN)
-    enough = f"least(n, now * {long // step}) >= greatest({least}, {p['posts_over']} * (peak + 1))"
+    # As many as in the last ten minutes all hour long, or as in the last hour all day long.
+    pace = f"now * {long // step}"
+    enough = f"least(n, {pace}) >= greatest({least}, {p['posts_over']} * (peak + 1))"
     con.execute(f"""CREATE OR REPLACE TEMP TABLE busy_long AS SELECT * FROM (SELECT h.*, coalesce(b.peak, 0) AS peak
         FROM ({trailing('(SELECT *, 1 AS n FROM forms_long)', cols + (', fam' if kind == 'ua' else ''), 'part', parts)}) h LEFT JOIN b_peak b ON {before}) WHERE w >= {at(start)} AND w < {at(end)} AND {enough}""")
-    # A person at work loads pages between the forms. A tool may load the form before each try and one page after it.
     con.execute(f"""CREATE OR REPLACE TEMP TABLE cur_long AS WITH sent AS (SELECT c.* REPLACE (s.w AS w), c.w AS ten, s.peak FROM busy_long s JOIN forms_long c ON {same} AND c.part BETWEEN s.w - INTERVAL {parts} AND s.w),
             who AS (SELECT DISTINCT w, client FROM sent), everything AS (SELECT o.w, client, count(*) AS total FROM {events} e JOIN who o USING (client) WHERE e.ts >= o.w - INTERVAL {back} AND e.ts < o.w + INTERVAL 10 MINUTE GROUP BY ALL)
-        SELECT s.* FROM sent s JOIN everything a ON a.w = s.w AND a.client = s.client QUALIFY 3 * count(*) OVER (PARTITION BY s.w, s.client, {', '.join('s.' + k for k in GROUPS[kind])}) >= a.total""")
+        SELECT s.* FROM sent s JOIN everything a ON a.w = s.w AND a.client = s.client QUALIFY {PER_FORM} * count(*) OVER (PARTITION BY s.w, s.client, {', '.join('s.' + k for k in GROUPS[kind])}) >= a.total""")
     if kind == "ua":
         # A name whose visitors mostly read describes the readers too, so only the page can tell the forms apart.
         con.execute(f"""DELETE FROM cur_long WHERE (w, ua) IN (SELECT o.w, o.ua FROM (SELECT w, ua, count(*) AS n FROM cur_long GROUP BY w, ua) o JOIN {events} e ON e.ua = o.ua
-            AND e.ts >= o.w - INTERVAL {back} AND e.ts < o.w + INTERVAL 10 MINUTE GROUP BY o.w, o.ua HAVING count(*) > 2 * any_value(o.n))""")
+            AND e.ts >= o.w - INTERVAL {back} AND e.ts < o.w + INTERVAL 10 MINUTE GROUP BY o.w, o.ua HAVING count(*) > {READS_TOO} * any_value(o.n))""")
     # One person's job on a page that got no forms all week is not guessing.
     alone = "" if long == HOUR else " AND (clients >= 3 OR peak > 0)"
     con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_long AS SELECT '{kind}' AS kind, w, {keys_of(kind)}, n, 0 AS probes, FALSE AS newagent, {people > 1} AS crowd, TRUE AS posts, peak, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)) AS volume

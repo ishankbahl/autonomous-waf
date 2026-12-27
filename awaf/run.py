@@ -42,7 +42,7 @@ class Alert:
             out.append(f"There {'was no full day' if not days else 'was only 1 full day' if days == 1 else f'were only {days} full days'} of traffic to compare with, so this can be ordinary traffic that the log had not shown before.")
         fine, clients = facts.get("fine"), facts.get("clients", 0)
         unknown = fine == 0 and not facts.get("errors") and not (self.rule and self.rule.listed)
-        if fine is not None and (fine >= rules.FINE or unknown) and clients >= rules.SWARM and self.flag.n < rules.FEW_EACH * clients:
+        if fine is not None and (fine >= rules.FINE or unknown) and clients >= detect.DEFAULTS["crowd_from"] and self.flag.n < rules.FEW_EACH * clients:
             out.append(f"Many visitors sent only a few requests each, and {'the log does not say how the site answered' if unknown else 'nearly all of them got a normal answer'}. This can be a new page, form or app of your own site, so check that first.")
         other = len({round((f.window - self.flag.window) / detect.DAY) for f in self.again} - {0})
         bursts, on = len(self.again) + (self.replay.bursts if self.replay else 0), other + (self.replay.burst_days if self.replay else 0)
@@ -65,6 +65,7 @@ def run(con, first_day, days, params=None, events="events", on_alert=None, fits=
         yesterday = day - detect.DAY
         before = any(f.since and f.since < yesterday <= f.window for f in bursts)
         base = detect.build_baseline(con, day, events, again_from=yesterday - before * detect.DAY if i else None, bursts=bursts)
+        base["params"] = {**detect.DEFAULTS, **(params or {})}
         flags = detect.score_range(con, day, day + timedelta(days=1), base, params, events)
         for _, found in groupby(detect.merge(con, flags), key=lambda f: f.window):
             for a in judge_all(con, found, alerts, base, fits, events=events):
