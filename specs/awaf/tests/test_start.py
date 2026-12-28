@@ -20,6 +20,18 @@ DAYS = 9
 S3 = f"arn:aws:s3:::{FIREWALL_BUCKET}"
 
 
+class Noon(datetime):
+    # The made-up logs are dated once, so a run that passes midnight needs the same day all through.
+    @classmethod
+    def now(cls, tz=None):
+        return TODAY + timedelta(hours=12)
+
+
+@pytest.fixture(autouse=True)
+def same_day(monkeypatch):
+    monkeypatch.setattr(aws_setup, "datetime", Noon)
+
+
 def traffic(days=DAYS):
     rows = []
     for i in range(days * 288):
