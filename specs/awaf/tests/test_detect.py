@@ -152,6 +152,14 @@ def test_a_slow_new_name_that_may_be_a_reader_is_not_flagged(calm):
     assert flags(looking(**calm)) == []
 
 
+# Traces: AWAF-SLOW, AWAF-ONE-ALERT
+@pytest.mark.parametrize("n, again", [(29, True), (30, False)])
+def test_a_burst_that_ten_minutes_already_show_is_not_flagged_again_later_in_the_day(n, again):
+    found = [f for f in flags(looking(n=n, hours=n / 360)) if f.keys == {"ua": "Finder/3.1"}]
+    assert any(f.since for f in found) == again
+    assert again or [f.window for f in found] == [DAY + 5 * HOUR]
+
+
 # Traces: AWAF-SLOW, AWAF-BASELINE
 @pytest.mark.parametrize("hour", [8, 12, 16])
 def test_slow_guessing_that_begins_during_the_day_is_flagged_on_the_next_one(hour):

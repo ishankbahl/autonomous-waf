@@ -258,7 +258,8 @@ def failing(con, start, end, base, p, events):
     con.execute(f"""CREATE OR REPLACE TEMP TABLE cur_slow AS SELECT c.* REPLACE (s.part AS w), c.w AS ten FROM (SELECT DISTINCT part, ua FROM new_long WHERE part >= {at(start)} AND part < {at(end)}) s
         JOIN new_long c ON c.ua = s.ua AND c.part BETWEEN s.part - INTERVAL 23 HOUR AND s.part""")
     con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_slow AS SELECT 'ua' AS kind, w, {keys_of('ua')}, count(*) AS n, 0 AS probes, 0 AS fails, TRUE AS newagent, TRUE AS crowd, FALSE AS posts, 0 AS peak, 0 AS volume
-        FROM cur_slow GROUP BY w, ua HAVING count(DISTINCT client) >= {p['crowd_from']} AND count(*) >= {p['slow_from']} AND avg(missing::INT) >= 0.8""")
+        FROM cur_slow GROUP BY w, ua HAVING count(DISTINCT client) >= {p['crowd_from']} AND count(*) >= {p['slow_from']} AND avg(missing::INT) >= 0.8
+            AND (w, ua) NOT IN (SELECT (w, ua) FROM cur_slow GROUP BY w, ua, ten HAVING count(*) >= {p['crowd_sends']})""")
     flags = scored(con, "ua", base, p, "strong_slow", "cur_slow", "(SELECT *, 1 AS n FROM cur_slow)")
     for f in flags:
         f.since = f.window - DAY + TEN
