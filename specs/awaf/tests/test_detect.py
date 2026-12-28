@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 from conftest import BROWSER_TLS, CHROME, DAY, TOOL_TLS, tls_scan, tls_site
 
-from awaf import detect, rules, run
+from awaf import detect, report, rules, run
 
 HOUR = timedelta(hours=1)
 ONE = ("client = ?", ["99.9.0.1"])
@@ -127,6 +127,37 @@ def test_fewer_than_a_hundred_forms_in_a_day_are_not_guessing_on_a_page_with_few
     usual = [(DAY - timedelta(days=d) + timedelta(hours=2 * i), f"10.4.0.{i}", CHROME.format(140), "POST", "/signin", 200, None) for d in range(1, 8) for i in range(10)]
     found = [flags(usual + [(DAY + timedelta(days=1) * (i / n), f"99.9.0.{i % 6}", CHROME.format(140), "POST", "/signin", 200, None) for i in range(n)]) for n in (80, 160)]
     assert not found[0] and found[1]
+
+
+def looking(n=24, clients=24, ua="Finder/3.1", status=404, path=lambda i: f"/old{chr(97 + i % 26)}.php", hours=12):
+    return [(DAY + 5 * HOUR + timedelta(hours=hours) * (i / n), f"99.9.0.{i % clients}", ua, "GET", path(i), status, None) for i in range(n)]
+
+
+# Traces: AWAF-SLOW
+def test_a_new_name_that_slowly_asks_many_missing_pages_from_many_addresses_is_flagged():
+    found = flags(looking())
+    assert found and all(f.keys == {"ua": "Finder/3.1"} and f.window - f.since == timedelta(hours=23, minutes=50) for f in found)
+    assert found[0].window == DAY + 14 * HOUR + timedelta(minutes=50) and max(f.n for f in found) == 24
+    assert report.reasons(found[0])[0].endswith("too few at a time to stand out in any 10 minutes. There was nothing like it in the days before.")
+    (alert,) = run.run(tls_site(looking(), tls="NULL"), DAY, 2)
+    assert alert.rule == rules.Rule(ua="Finder/3.1")
+
+
+# Traces: AWAF-SLOW
+@pytest.mark.parametrize("calm", [
+    {"clients": 11}, {"n": 19, "clients": 19}, {"status": 200}, {"path": lambda i: f"/item/{i}"}, {"ua": CHROME.format(150)},
+    {"path": lambda i: "/search" if i % 4 == 0 else f"/old{chr(97 + i % 26)}.php"},
+], ids=["few visitors", "few requests", "answered", "known pages", "a known browser", "a quarter on pages in use"])
+def test_a_slow_new_name_that_may_be_a_reader_is_not_flagged(calm):
+    assert flags(looking(**calm)) == []
+
+
+# Traces: AWAF-SLOW, AWAF-ONE-ALERT
+@pytest.mark.parametrize("n, again", [(29, True), (30, False)])
+def test_a_burst_that_ten_minutes_already_show_is_not_flagged_again_later_in_the_day(n, again):
+    found = [f for f in flags(looking(n=n, hours=n / 360)) if f.keys == {"ua": "Finder/3.1"}]
+    assert any(f.since for f in found) == again
+    assert again or [f.window for f in found] == [DAY + 5 * HOUR]
 
 
 # Traces: AWAF-SLOW, AWAF-BASELINE

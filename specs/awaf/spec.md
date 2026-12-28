@@ -65,13 +65,14 @@ Known limits: many visitors with a common browser name who send only a few forms
 - They count only from visitors for whom these forms are at least a third of all they ask for. Someone at work loads many pages between the forms.
 - 30 or more forms sent under one name by 12 or more visitors within an hour are flagged when that is 3 times as many as in the busiest hour of that name's family in the past week. This also works on a busy page, or when the forms go to several pages. It is not used for a name whose visitors mostly read.
 - 100 or more forms sent to one page within a day are flagged when that is 3 times as many as on that page's busiest day of the past week, and they still come at that pace in the last hour. These 24 hours reach into yesterday, so yesterday is not one of the days they are compared with. The page must have had forms in the past week, or they must come from 3 or more visitors: one person's long job is not guessing. This needs 3 known days, because fewer may hold no working day.
+- A new name on 12 or more visitors that sends 20 or more requests within a day is flagged when at least 8 in 10 of them are for missing pages that nobody asked for in the past week, even if no ten minutes stand out. The name must still be in use in the last hour. This is looked at once an hour. A name that sent 30 or more requests in some ten minutes of that day is left to the check of those ten minutes, so one burst is not told twice.
 - A program with a new name, on one to three visitors, is also flagged when it takes up to an hour to ask for that many pages.
 - Guessing that goes on for hours or days is one alert, also when a fast burst came first or midnight is in between.
 - A longer burst says nothing new when earlier alerts already have 90% of its requests, so it is not added to them.
 - Slow guessing does not hide behind a fast tool on the same page. When the rules and limits so far leave enough forms to be a burst of their own, those are compared with the earlier alerts, and get their own alert when these say too little about them.
 - It stays out of the usual traffic of the next days.
 
-Known limits: slower attacks, such as a few requests an hour for days, are mostly not seen. A guesser who loads 3 or more pages for each form is not counted, because people at work do the same. A program that copies pages over several hours, or under a browser's name, is not seen either. Many visitors with a new name who slowly read pages look the same as a new search engine, so they are not flagged.
+Known limits: slower attacks, such as a few requests an hour for days, are mostly not seen. A guesser who loads 3 or more pages for each form is not counted, because people at work do the same. A program that copies pages over several hours, or under a browser's name, is not seen either. Many visitors with a new name who slowly read pages that exist look the same as a new search engine, so they are not flagged.
 
 ### AWAF-NO-AI-RULES: AI text never reaches a rule
 **Verification:** test

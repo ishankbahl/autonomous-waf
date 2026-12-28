@@ -59,6 +59,7 @@ DEFAULTS = {
     "one_from": 100,
     # Times the busiest reader. In 128 days two crawlers got past twice, and nobody else whose name was new.
     "copy_over": 2,
+    "slow_from": 20,
 }
 
 GROUPS = {
@@ -247,6 +248,26 @@ def copying(con, start, end, base, p, events):
     return flags
 
 
+def failing(con, start, end, base, p, events):
+    """A new name on many visitors that asks for little but missing pages, too slowly for ten minutes to show it. It must still be going on."""
+    # Looked at once an hour, like the forms of a day.
+    if start + (HOUR - TEN - timedelta(minutes=start.minute)) % HOUR >= end:
+        return []
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE new_long AS SELECT *, time_bucket(INTERVAL 1 HOUR, ts) + INTERVAL 50 MINUTE AS part FROM ({rows_sql(events, f'e.ts >= {at(start - DAY + TEN)} AND e.ts < {at(end)}')}) r
+        WHERE r.ua IS NOT NULL AND NOT EXISTS (FROM b_peak b WHERE b.kind = 'fam' AND b.a = r.fam AND b.usual > 0)""")
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE cur_slow AS SELECT c.* REPLACE (s.part AS w), c.w AS ten FROM (SELECT DISTINCT part, ua FROM new_long WHERE part >= {at(start)} AND part < {at(end)}) s
+        JOIN new_long c ON c.ua = s.ua AND c.part BETWEEN s.part - INTERVAL 23 HOUR AND s.part""")
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE strong_slow AS SELECT 'ua' AS kind, w, {keys_of('ua')}, count(*) AS n, 0 AS probes, 0 AS fails, TRUE AS newagent, TRUE AS crowd, FALSE AS posts, 0 AS peak, 0 AS volume
+        FROM cur_slow GROUP BY w, ua HAVING count(DISTINCT client) >= {p['crowd_from']} AND count(*) >= {p['slow_from']} AND avg(missing::INT) >= 0.8
+            AND (w, ua) NOT IN (SELECT (w, ua) FROM cur_slow GROUP BY w, ua, ten HAVING count(*) >= {p['crowd_sends']})""")
+    flags = scored(con, "ua", base, p, "strong_slow", "cur_slow", "(SELECT *, 1 AS n FROM cur_slow)")
+    for f in flags:
+        f.since = f.window - DAY + TEN
+        f.facts["busiest"] = con.execute("SELECT max(n) FROM (SELECT count(*) AS n FROM cur_slow WHERE w = ? AND ua = ? GROUP BY ten)", [f.window, f.keys["ua"]]).fetchone()[0]
+        f.facts["line"] = p["slow_from"]
+    return flags
+
+
 def strongest(f):
     """The order in which bursts are taken. A name says more to a person than a fingerprint, so it wins a tie."""
     return -f.score, -f.n, f.kind.startswith("ja4"), f.kind, str(f.keys)
@@ -298,7 +319,7 @@ def score_range(con, start, end, base, params=None, events="events"):
                 AND (n >= {p['posts_over']} * (before + 1) OR (clients >= {p['crowd_from']} AND usual > 0 AND n > before AND n >= {p['fails_over']} * (usual + 1)))) AS posts, CASE WHEN kind = 'client' OR clients <= 3 THEN greatest(before, {base['client_peak']}) ELSE before END AS peak FROM j)
         SELECT *, greatest(0, least(2, ln((n + 1.0) / (peak + 1.0)) / ln(20)), least(2, coalesce(refusals, 0)), CASE WHEN kind = 'method_tmpl' AND one >= {p['one_from']} THEN least(2, ln((one + 1.0) / (one_before + 1.0)) / ln(20)) ELSE 0 END) AS volume
         FROM v WHERE probes >= {p['probes']} OR (fails >= {p['fails']} AND fails >= 0.8 * n) OR (n >= {p['surge_from']} AND volume >= {p['surge']}) OR posts OR crowd OR refusals IS NOT NULL OR (newagent AND n >= {copy_line(base, p)})""")
-    flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_longer(con, start, end, base, p, events) + copying(con, start, end, base, p, events)
+    flags = [f for kind in kinds for f in scored(con, kind, base, p)] + over_longer(con, start, end, base, p, events) + copying(con, start, end, base, p, events) + failing(con, start, end, base, p, events)
     return sorted(flags, key=lambda f: (f.window, *strongest(f)))
 
 
